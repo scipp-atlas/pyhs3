@@ -102,7 +102,7 @@ def analyze_optimization_stages():
 
     # Apply constant folding
     try:
-        out2in(constant_folding).optimize(fg)
+        out2in(constant_folding).rewrite(fg)
         print(f"Nodes after constant folding: {len(fg.apply_nodes)}")
         print("\n2. AFTER CONSTANT FOLDING:")
         debugprint(fg.outputs[0])

@@ -1,11 +1,10 @@
-
 """Plot a graph showing the progression of offset and residual
 between qf and pyhs3 nll values.
 consumed by eval_simple_muscan --plot-resid
 """
+
 from __future__ import annotations
 
-import math
 import re
 from pathlib import Path
 
@@ -13,7 +12,6 @@ import matplotlib as mpl
 
 mpl.use("Agg")
 
-import numpy as np
 from matplotlib import pyplot as plt
 
 # Positional schema for the workspace naming convention, e.g.
@@ -49,15 +47,16 @@ def _label_sort_key(label: str):
     m = re.match(r"\D*(\d+)", label)
     return (0, int(m.group(1))) if m else (1, label)
 
+
 def numeric_of(token: str) -> int | None:
     """Pull the first integer out of a field value, or None if there isn't one.
- 
+
     1ch -> 1, 30ch -> 30, yield1x -> 1, bkgRooExp -> None
     """
     m = re.search(r"\d+", token)
     return int(m.group()) if m else None
- 
- 
+
+
 def _numeric_for(workspace: str, label_field: str | list[str]) -> int | None:
     """Numeric x value for a workspace, only defined for a single numeric field."""
     if isinstance(label_field, list):
@@ -66,6 +65,7 @@ def _numeric_for(workspace: str, label_field: str | list[str]) -> int | None:
         label_field = label_field[0]
     token = parse_workspace(workspace).get(label_field, "")
     return numeric_of(value_of(token))
+
 
 def describe_fixed(workspaces, label_field) -> list[str]:
     """Summarise the fields held constant across the workspaces,
@@ -80,13 +80,14 @@ def describe_fixed(workspaces, label_field) -> list[str]:
         parts.append(f"{key}={vals.pop()}" if len(vals) == 1 else f"{key}=mixed")
     return parts
 
+
 def plot_residual_and_offset(
     results: list[dict],
     output_pdf: Path,
     label_field: str | list[str] = "channels",
     numeric_x: bool | str = "auto",
     log_x: bool = False,
-    log_y: bool = True
+    log_y: bool = True,
 ) -> Path:
     """Plot mean offset and max residual per workspace.
 
@@ -105,7 +106,7 @@ def plot_residual_and_offset(
             result["max_abs_resid"],
             result["workspace"],
             label_for(result["workspace"], label_field),
-            _numeric_for(result["workspace"], label_field)
+            _numeric_for(result["workspace"], label_field),
         )
         for result in results
     ]
@@ -115,21 +116,19 @@ def plot_residual_and_offset(
     use_numeric = have_all_numeric if numeric_x == "auto" else bool(numeric_x)
     if use_numeric and not have_all_numeric:
         use_numeric = False  # asked for it, but some field value has no number
- 
+
     if use_numeric:
         rows.sort(key=lambda r: r[4])  # ascending by the numeric value
     elif sort_by == "label":
         rows.sort(key=lambda r: _label_sort_key(r[3]))
     else:  # default: preserve the original sort by max residual
         rows.sort(key=lambda r: r[1])
- 
+
     diffs, resids, workspaces, names, values = zip(*rows)
     # diffs = [abs(diff) for diff in diffs]
- 
-    axis_label = (
-        label_field if isinstance(label_field, str) else ", ".join(label_field)
-    )
- 
+
+    axis_label = label_field if isinstance(label_field, str) else ", ".join(label_field)
+
     if use_numeric:
         x = list(values)
         ax1.scatter(x, diffs)
@@ -143,17 +142,17 @@ def plot_residual_and_offset(
         ax2.plot(x, resids, label="resids")
         ax2.set_xticks(list(x))
         ax2.set_xticklabels(names, rotation=45, ha="right")
- 
+
     ax1.set_title("mean offset by workspace")
     ax1.grid(True, alpha=0.25)
     ax1.set_yscale("log") if log_y else None
- 
+
     ax2.set_title("max residual by workspace")
     ax2.grid(True, alpha=0.25)
     ax2.set_xlabel(axis_label)
     ax2.set_yscale("log") if log_y else None
     ax2.set_xscale("log") if log_x else None
- 
+
     varied_label = (
         label_field if isinstance(label_field, str) else ", ".join(label_field)
     )
@@ -162,7 +161,4 @@ def plot_residual_and_offset(
 
     fig.tight_layout(rect=(0, 0, 1, 0.94))  # leave headroom for suptitle
     plt.savefig(output_pdf)
-    return output_pdf 
-
-
-
+    return output_pdf

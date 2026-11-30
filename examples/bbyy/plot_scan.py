@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: T201
 """Plot pyhs3 scan NLL vs quickFit reference NLL on the same canvas.
 
 Reads scan results from runs/latest/scan_summary.json (omitting the last two
@@ -29,9 +28,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 _DEFAULT_SCAN = Path("runs/latest/scan_summary.json")
-_DEFAULT_SCRIPT = (
-    Path(__file__).resolve().parent.parent / "minimization_dihiggs.py"
-)
+_DEFAULT_SCRIPT = Path(__file__).resolve().parent.parent / "minimization_dihiggs.py"
 
 
 def extract_reference(script_path: Path) -> dict[str, list[float]]:

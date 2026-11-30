@@ -1,4 +1,3 @@
-# ruff: noqa: T201
 """Plot pyhs3 vs quickFit NLL scan curves into a single multi-panel PDF.
 
 Each workspace gets its own axis showing two ΔNLL curves -- one from pyhs3 and
@@ -37,7 +36,7 @@ def plot_nll_curves(results: list[dict], output_pdf: Path) -> Path:
     Each result needs ``mus``, ``qf_nlls``, ``pyhs3_nlls`` and ``workspace``.
     """
     n = len(results)
-    ncols = 1 if n == 1 else 2 
+    ncols = 1 if n == 1 else 2
     nrows = math.ceil(n / ncols)
 
     fig, axes = plt.subplots(

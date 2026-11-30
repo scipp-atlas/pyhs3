@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: T201
 """Evaluate the pyhs3 NLL at each scan point in quickFit/muscan.json.
 
 Loads simple_workspace.json, builds one Model per per-channel likelihood
@@ -45,12 +44,11 @@ from pathlib import Path
 
 import numpy as np
 import pytensor
+from plot_residuals import FIELDS
 from pytensor.graph.traversal import explicit_graph_inputs
 
 from pyhs3 import Workspace
 from pyhs3.model import Model
-
-from plot_residuals import FIELDS
 
 _HERE = Path(__file__).resolve().parent
 # workspace-scripts is a sibling of the pyhs3 repo (git-projects/workspace-scripts),
@@ -70,10 +68,11 @@ def _default_nll_plot_path(results: list[dict]) -> Path:
 
     Uses the first workspace's name when several are plotted together.
     """
-    return _HERE / f"all_nll_comparisons.pdf"
+    return _HERE / "all_nll_comparisons.pdf"
+
 
 def _default_resid_plot_path(results: list[dict]) -> Path:
-    return _HERE / f"residual_comparison.pdf"
+    return _HERE / "residual_comparison.pdf"
 
 
 def build_channel_models(ws_path: Path) -> list[tuple[Model, dict]]:
@@ -142,7 +141,9 @@ def run_scan(ws_path: Path, scan_path: Path, *, verbose: bool = True) -> dict:
 
     num_channels = len(channel_models)
     num_events = sum(
-        int(np.asarray(arr).size) for model, _ in channel_models for arr in model.data.values()
+        int(np.asarray(arr).size)
+        for model, _ in channel_models
+        for arr in model.data.values()
     )
 
     if verbose:
@@ -190,7 +191,7 @@ def run_scan(ws_path: Path, scan_path: Path, *, verbose: bool = True) -> dict:
     diff_arr = np.asarray(diffs, dtype=np.float64)
     mean_offset = float(diff_arr.mean())
     resid = diff_arr - mean_offset
-    max_abs_resid = float(resid[np.abs(resid).argmax()]) 
+    max_abs_resid = float(resid[np.abs(resid).argmax()])
 
     if verbose:
         pyhs3_nll_min = min(pyhs3_nlls)
@@ -256,7 +257,7 @@ def main() -> None:
         default=["channels"],
         choices=FIELDS,
         metavar="FIELD",
-        help= "specify the field for x labels on data",
+        help="specify the field for x labels on data",
     )
     parser.add_argument(
         "--plot-resid-log-x",
@@ -302,14 +303,28 @@ def main() -> None:
     if args.plot_nll is not None:
         from plot_muscan_nll import plot_nll_curves  # noqa: PLC0415
 
-        out = _default_nll_plot_path(results) if args.plot_nll is _PLOT_DEFAULT else args.plot_nll
+        out = (
+            _default_nll_plot_path(results)
+            if args.plot_nll is _PLOT_DEFAULT
+            else args.plot_nll
+        )
         plot_nll_curves(results, out)
 
     if args.plot_resid is not None:
-        from plot_residuals import plot_residual_and_offset 
+        from plot_residuals import plot_residual_and_offset
 
-        out = _default_resid_plot_path(results) if args.plot_resid is _PLOT_DEFAULT else args.plot_resid
-        plot_residual_and_offset(results, out, label_field=args.plot_resid_field, log_x=args.plot_resid_log_x, log_y=args.plot_resid_log_y)
+        out = (
+            _default_resid_plot_path(results)
+            if args.plot_resid is _PLOT_DEFAULT
+            else args.plot_resid
+        )
+        plot_residual_and_offset(
+            results,
+            out,
+            label_field=args.plot_resid_field,
+            log_x=args.plot_resid_log_x,
+            log_y=args.plot_resid_log_y,
+        )
 
     # Rank by how flat the diff is: smaller max |residual| == closer to constant.
     results.sort(key=lambda r: abs(r["max_abs_resid"]))
@@ -325,7 +340,9 @@ def main() -> None:
     print("-" * len(header))
     for r in results:
         name = r["workspace"].name
-        print(f"{name:<{name_width}}  {r['mean_offset']:>{off_width}.3e}  {r['max_abs_resid']:>{res_width}.3e}")
+        print(
+            f"{name:<{name_width}}  {r['mean_offset']:>{off_width}.3e}  {r['max_abs_resid']:>{res_width}.3e}"
+        )
 
 
 if __name__ == "__main__":

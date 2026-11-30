@@ -1,4 +1,3 @@
-# ruff: noqa: T201
 """Benchmark multiple minimizers on any HS3 workspace POI scan.
 
 Demonstrates how to:

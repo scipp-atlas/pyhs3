@@ -1,4 +1,3 @@
-# ruff: noqa: T201
 """NLL validation for the ATLAS diHiggs bbyy workspace (issue #41).
 
 Demonstrates two approaches to computing NLL over a mu_HH scan grid:

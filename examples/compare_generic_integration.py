@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: T201
 """Compare how pyhs3 and RooFit normalize generic_dist / RooGenericPdf.
 
 Both engines must divide a generic PDF by its integral over the observable

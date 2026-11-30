@@ -1,4 +1,3 @@
-# ruff: noqa: T201
 """Profile-likelihood scan over mu_HH using pyhs3 + JAX + optimistix.
 
 Reproduces the diHiggs bbyy validation from tests/test_manual.py at lower

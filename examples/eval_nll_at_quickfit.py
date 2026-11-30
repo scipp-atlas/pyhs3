@@ -1,4 +1,3 @@
-# ruff: noqa: T201
 """Evaluate the pyhs3 NLL at postfit parameter values taken from quickFit logs.
 
 Instead of minimising, this script:
@@ -63,7 +62,9 @@ _REPO_ROOT = (
     Path(__file__).resolve().parent.parent.parent
 )  # examples/ -> pyhs3/ -> repo root
 _DEFAULT_LOG_DIR = _REPO_ROOT / "quickFit" / "output__workspace_FINAL_ISOBUGFIX"
-_DEFAULT_WORKSPACE_PATH = Path("/home/mhance/pyhs3/pyhs3/data/WS-bbyy-non-resonant-non-param-isofix_unbinnedFix_withaux_nobounds.json")
+_DEFAULT_WORKSPACE_PATH = Path(
+    "/home/mhance/pyhs3/pyhs3/data/WS-bbyy-non-resonant-non-param-isofix_unbinnedFix_withaux_nobounds.json"
+)
 _DEFAULT_CACHE_DIR = (
     _REPO_ROOT
     / "pyhs3"
@@ -511,7 +512,11 @@ def main() -> None:
     # ------------------------------------------------------------------
     # Offset term: N_total * ln(n_channels) from the workspace (if given)
     # ------------------------------------------------------------------
-    offset = compute_offset(args.workspace) if args.workspace else compute_offset(_DEFAULT_WORKSPACE_PATH)
+    offset = (
+        compute_offset(args.workspace)
+        if args.workspace
+        else compute_offset(_DEFAULT_WORKSPACE_PATH)
+    )
 
     # ------------------------------------------------------------------
     # Collect log files to process

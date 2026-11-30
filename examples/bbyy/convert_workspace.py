@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: T201
 """Strip dummy near-zero-weight events from combData_* entries in a pyhs3 workspace.
 
 The original workspace file stores unbinned datasets using a workaround: real

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: T201
 """Compare post-fit nuisance-parameter values between a pyhs3 results file
 and the corresponding quickFit log.
 

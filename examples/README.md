@@ -150,7 +150,9 @@ pixi run -e minimize python examples/exploring_minimization.py \
 
 Completes in under a minute. On the second run, the combined cache
 (`simplemodel_uncorrelated-background_hs3.cache.pkl`) is reloaded from disk —
-both the model build and the compile step are skipped.
+both the model build and the compile step are skipped. A cache written by
+another version of pyhs3, PyTensor or Python, or for another workspace file,
+analysis or set of parameter points, is rebuilt instead of reused.
 
 ### Run (full benchmark — diHiggs workspace)
 

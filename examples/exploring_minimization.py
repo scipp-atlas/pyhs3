@@ -26,6 +26,7 @@ from typing import Any, Self
 
 import numpy as np
 import psutil
+import pytensor
 from iminuit import minimize as iminuit_minimize
 from pytensor import function
 from pytensor.graph.traversal import explicit_graph_inputs
@@ -207,6 +208,42 @@ def _atomic_pickle(payload: dict, path: Path) -> None:
     tmp.replace(path)
 
 
+def _cache_key(
+    ws_path: Path, analysis_name: str, parameter_points_names: list[str]
+) -> dict[str, Any]:
+    """What a cached model and compiled function depend on.
+
+    A pickled PyTensor function only loads correctly with the PyTensor,
+    pyhs3 and Python versions that wrote it, and the model depends on the
+    workspace file, the analysis and the parameter points.
+    """
+    stat = ws_path.stat()
+    return {
+        "pyhs3": pyhs3.__version__,
+        "pytensor": pytensor.__version__,
+        "python": platform.python_version(),
+        "workspace": str(ws_path.resolve()),
+        "workspace_mtime_ns": stat.st_mtime_ns,
+        "workspace_size": stat.st_size,
+        "analysis": analysis_name,
+        "parameter_points": list(parameter_points_names),
+    }
+
+
+def _load_cache(cache_path: Path, key: dict[str, Any]) -> dict | None:
+    """Return the cached payload, or None if it is stale or unreadable."""
+    try:
+        with cache_path.open("rb") as f:
+            payload = pickle.load(f)
+    except Exception as exc:
+        print(f"  Cache {cache_path} could not be loaded ({exc}); rebuilding.")
+        return None
+    if not isinstance(payload, dict) or payload.get("key") != key:
+        print(f"  Cache {cache_path} was built for different inputs; rebuilding.")
+        return None
+    return payload
+
+
 def load_or_build_cache(
     ws_path: Path,
     analysis_name: str,
@@ -216,18 +253,20 @@ def load_or_build_cache(
 ) -> tuple[dict, float, float]:
     """Return (cache_dict, build_time_s, compile_time_s).
 
-    cache_dict keys: "model", "log_prob", "input_names".
-    If loading from disk, build_time_s and compile_time_s are 0.0.
+    cache_dict keys: "model", "log_prob", "input_names", "key".
+    If loading from disk, build_time_s and compile_time_s are 0.0.  A cache
+    written for other versions or other inputs (see _cache_key) is rebuilt.
     """
+    key = _cache_key(ws_path, analysis_name, parameter_points_names)
     if cache_path.exists() and not force_rebuild:
         print(f"Loading model + compiled log_prob from cache {cache_path} ...")
-        with cache_path.open("rb") as f:
-            payload = pickle.load(f)
-        print(
-            f"  Loaded {len(payload['input_names'])} inputs, "
-            f"{len(payload['model'].free_params)} free params"
-        )
-        return payload, 0.0, 0.0
+        payload = _load_cache(cache_path, key)
+        if payload is not None:
+            print(
+                f"  Loaded {len(payload['input_names'])} inputs, "
+                f"{len(payload['model'].free_params)} free params"
+            )
+            return payload, 0.0, 0.0
 
     ws, analysis, param_set = load_workspace(
         ws_path, analysis_name, parameter_points_names
@@ -247,6 +286,7 @@ def load_or_build_cache(
         "model": model,
         "log_prob": log_prob_fn,
         "input_names": [v.name for v in inputs],
+        "key": key,
     }
     _atomic_pickle(payload, cache_path)
     print(f"  Cache written to {cache_path}")

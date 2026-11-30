@@ -638,7 +638,7 @@ def test_inverse_hessian_matches_pyhf_covariance():
 # Auxiliary data of the specs whose every constraint term pyhs3 keeps (no
 # bin pyhf fixes with a dummy term): each pyhs3 constraint name with the
 # name of pyhf's modifier, whose slice of pyhf's auxdata it matches.
-AUXILIARY_DATA_SPECS = {
+AUXDATA_SPECS = {
     "1bin_normsys": {"constraint_bkg_norm": "bkg_norm"},
     "2bin_histosys": {"constraint_bkg_norm": "bkg_norm"},
     "2bin_2channel": {
@@ -661,14 +661,14 @@ AUXILIARY_DATA_SPECS = {
 N_AUX_TOYS = 20_000
 
 
-@pytest.fixture(params=list(AUXILIARY_DATA_SPECS), scope="module")
+@pytest.fixture(params=list(AUXDATA_SPECS), scope="module")
 def aux_models(request):
     """pyhf's model, pyhs3's model and the constraint-name mapping of a spec."""
     spec = SPECS[request.param]
     pyhf_model = pyhf.Workspace(spec).model(modifier_settings=MODIFIER_SETTINGS)
     ws = from_hifa(spec)
     model = ws.model(ws.analyses[measurement(ws)], progress=False)
-    return pyhf_model, model, ws, AUXILIARY_DATA_SPECS[request.param]
+    return pyhf_model, model, ws, AUXDATA_SPECS[request.param]
 
 
 def pyhf_auxdata_slices(pyhf_model) -> dict[str, slice]:
@@ -688,7 +688,7 @@ def to_pyhs3_auxdata(pyhf_model, model, mapping, auxdata) -> dict[str, np.ndarra
     a single-parameter constraint, ``(B,)`` for a per-bin one.
     """
     slices = pyhf_auxdata_slices(pyhf_model)
-    shapes = {name: values.shape for name, values in model.auxiliary_data.items()}
+    shapes = {name: values.shape for name, values in model.auxdata.items()}
     converted = {}
     for name, pyhf_name in mapping.items():
         values = np.asarray(auxdata)[..., slices[pyhf_name]]
@@ -696,11 +696,11 @@ def to_pyhs3_auxdata(pyhf_model, model, mapping, auxdata) -> dict[str, np.ndarra
     return converted
 
 
-def test_auxiliary_data_match_pyhf(aux_models):
+def test_auxdata_match_pyhf(aux_models):
     pyhf_model, model, _, mapping = aux_models
     expected = to_pyhs3_auxdata(pyhf_model, model, mapping, pyhf_model.config.auxdata)
 
-    actual = model.auxiliary_data
+    actual = model.auxdata
 
     assert set(actual) == set(expected)
     for name, values in expected.items():
@@ -729,7 +729,7 @@ def pyhf_toys(pyhf_model, points: list[dict[str, float]], shape, seed: int):
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_auxiliary_toys_match_pyhf_moments(aux_models, seed):
+def test_auxdata_toys_match_pyhf_moments(aux_models, seed):
     """Means and variances of seeded toys agree within their sampling errors."""
     pyhf_model, model, ws, mapping = aux_models
     (point,) = random_points(ws, seed, n=1)

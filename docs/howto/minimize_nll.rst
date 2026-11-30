@@ -338,7 +338,7 @@ constraint has one global observable:
     ...     }
     ... )
     >>> model = ws.model(ws.analyses["meas"], progress=False)
-    >>> model.auxiliary_data  # Gauss(0 | bkg_norm, 1): one scalar global observable
+    >>> model.auxdata  # Gauss(0 | bkg_norm, 1): one scalar global observable
     {'constraint_bkg_norm': array(0.)}
     >>> nll = model.compile_nll(data_inputs=True, auxdata_inputs=True)
     >>> toys = model.sample_data(
@@ -357,7 +357,7 @@ constraint has one global observable:
     >>> fits
     [0.05, 1.64, 2.47]
 
-:attr:`~pyhs3.Model.auxiliary_data` lists the global observables with their
+:attr:`~pyhs3.Model.auxdata` lists the global observables with their
 observed values, which are the defaults of ``data``.
 :meth:`~pyhs3.Model.sample_data` raises ``NotImplementedError``, naming the
 term, for a likelihood with a constraint term whose global observable it

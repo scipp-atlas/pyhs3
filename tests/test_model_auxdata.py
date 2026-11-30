@@ -1,9 +1,9 @@
-"""Tests for Model.auxiliary_data: the global observables of the constraint terms.
+"""Tests for Model.auxdata: the global observables of the constraint terms.
 
 Each constraint term of a likelihood measures its parameters through a global
 observable (auxiliary datum): the centre of a HistFactory modifier's
 constraint, or the variate of an auxiliary distribution such as the lumi
-Gaussian of ``from_hifa``.  ``Model.auxiliary_data`` names them.
+Gaussian of ``from_hifa``.  ``Model.auxdata`` names them.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ SPEC: dict[str, Any] = {
 # Observed auxiliary data of SPEC, keyed by constraint name: 0 for the
 # normsys, 1 per bin for the staterror group, tau = (nominal / sigma)**2 for
 # the constrained shapesys bins, the configured auxdata for lumi.
-SPEC_AUXILIARY_DATA = {
+SPEC_AUXDATA = {
     "constraint_bkg_norm": np.array(0.0),
     "constraint_bblite_model_SR": np.array([1.0, 1.0]),
     "constraint_sys_CR": np.array([100.0, 144.0]),
@@ -235,18 +235,18 @@ GAMMAS = {"gamma_0": 1.0, "gamma_1": 1.0}
 
 class TestFromHifa:
     def test_names_shapes_and_values(self):
-        auxiliary = spec_model().auxiliary_data
+        auxdata = spec_model().auxdata
 
-        assert set(auxiliary) == set(SPEC_AUXILIARY_DATA)
-        for name, expected in SPEC_AUXILIARY_DATA.items():
-            assert auxiliary[name].dtype == np.float64
-            assert auxiliary[name].shape == expected.shape, name
-            assert_allclose(auxiliary[name], expected, rtol=1e-12, err_msg=name)
+        assert set(auxdata) == set(SPEC_AUXDATA)
+        for name, expected in SPEC_AUXDATA.items():
+            assert auxdata[name].dtype == np.float64
+            assert auxdata[name].shape == expected.shape, name
+            assert_allclose(auxdata[name], expected, rtol=1e-12, err_msg=name)
 
     def test_returns_copies(self):
         model = spec_model()
-        model.auxiliary_data["constraint_sys_CR"][0] = -1.0
-        assert model.auxiliary_data["constraint_sys_CR"][0] == pytest.approx(100.0)
+        model.auxdata["constraint_sys_CR"][0] = -1.0
+        assert model.auxdata["constraint_sys_CR"][0] == pytest.approx(100.0)
 
     def test_no_constraints(self):
         ws = pyhs3.from_hifa(
@@ -273,12 +273,12 @@ class TestFromHifa:
             }
         )
         model = ws.model(ws.analyses["meas"], progress=False)
-        assert model.auxiliary_data == {}
+        assert model.auxdata == {}
 
     def test_requires_a_likelihood(self):
         ws = hs3_workspace([normsys("Gauss")], parameters={"alpha": 0.0})
         with pytest.raises(RuntimeError, match="likelihood"):
-            _ = ws.model(0, progress=False).auxiliary_data
+            _ = ws.model(0, progress=False).auxdata
 
 
 class TestConstraintTypes:
@@ -288,10 +288,10 @@ class TestConstraintTypes:
     )
     def test_single_parameter(self, constraint, value):
         model = hs3_model([normsys(constraint)], parameters={"alpha": 0.5})
-        auxiliary = model.auxiliary_data
-        assert list(auxiliary) == ["constraint_alpha"]
-        assert auxiliary["constraint_alpha"].shape == ()
-        assert auxiliary["constraint_alpha"] == value
+        auxdata = model.auxdata
+        assert list(auxdata) == ["constraint_alpha"]
+        assert auxdata["constraint_alpha"].shape == ()
+        assert auxdata["constraint_alpha"] == value
 
     @pytest.mark.parametrize(
         ("constraint", "value"),
@@ -300,7 +300,7 @@ class TestConstraintTypes:
     )
     def test_shapesys(self, constraint, value):
         model = hs3_model([shapesys(constraint)], parameters=GAMMAS)
-        assert_allclose(model.auxiliary_data["constraint_sys"], value, rtol=1e-12)
+        assert_allclose(model.auxdata["constraint_sys"], value, rtol=1e-12)
 
     @pytest.mark.parametrize(
         ("constraint", "value"),
@@ -313,7 +313,7 @@ class TestConstraintTypes:
             parameters=GAMMAS,
             barlow_beeston_method="full",
         )
-        assert_allclose(model.auxiliary_data["constraint_stat"], value, rtol=1e-12)
+        assert_allclose(model.auxdata["constraint_stat"], value, rtol=1e-12)
 
     @pytest.mark.parametrize(
         ("constraint", "value"),
@@ -321,7 +321,7 @@ class TestConstraintTypes:
     )
     def test_staterror_lite(self, constraint, value):
         model = hs3_model([staterror(constraint, full=False)], parameters=GAMMAS)
-        assert_allclose(model.auxiliary_data["constraint_bblite_SR"], value, rtol=1e-12)
+        assert_allclose(model.auxdata["constraint_bblite_SR"], value, rtol=1e-12)
 
     def test_no_constrained_bin(self):
         """A shapesys whose every bin has zero uncertainty has no term and no datum."""
@@ -331,7 +331,7 @@ class TestConstraintTypes:
             parameters={"alpha": 0.0},
             const=GAMMAS,
         )
-        assert set(model.auxiliary_data) == {"constraint_alpha"}
+        assert set(model.auxdata) == {"constraint_alpha"}
 
     def test_duplicate_constraint_names_stay_distinct(self):
         """BB-full staterror modifiers of one name on two samples each keep their term."""
@@ -341,10 +341,10 @@ class TestConstraintTypes:
             barlow_beeston_method="full",
             signal_modifiers=[staterror("Gauss", full=True)],
         )
-        auxiliary = model.auxiliary_data
-        assert set(auxiliary) == {"constraint_stat", "constraint_stat_1"}
-        assert_allclose(auxiliary["constraint_stat"], [1.0, 1.0])
-        assert_allclose(auxiliary["constraint_stat_1"], [1.0, 1.0])
+        auxdata = model.auxdata
+        assert set(auxdata) == {"constraint_stat", "constraint_stat_1"}
+        assert_allclose(auxdata["constraint_stat"], [1.0, 1.0])
+        assert_allclose(auxdata["constraint_stat_1"], [1.0, 1.0])
 
 
 class TestAuxiliaryDistributions:
@@ -357,7 +357,7 @@ class TestAuxiliaryDistributions:
             "sigma": 1.0,
         }
         model = hs3_model([normsys("Gauss")], aux=[aux], parameters={"alpha": 0.0})
-        assert model.auxiliary_data["c"] == pytest.approx(0.3)
+        assert model.auxdata["c"] == pytest.approx(0.3)
 
     def test_variate_is_a_const_parameter(self):
         aux = {"name": "c", "type": "poisson_dist", "x": "nom_k", "mean": "alpha"}
@@ -367,7 +367,7 @@ class TestAuxiliaryDistributions:
             parameters={"alpha": 1.0},
             const={"nom_k": 3.0},
         )
-        assert model.auxiliary_data["c"] == pytest.approx(3.0)
+        assert model.auxdata["c"] == pytest.approx(3.0)
 
     def test_mean_is_the_global_observable(self):
         """ROOT writes Gauss(alpha | nom_alpha, 1): the const mean is the observable."""
@@ -384,7 +384,7 @@ class TestAuxiliaryDistributions:
             parameters={"alpha": 0.0},
             const={"nom_alpha": 0.25},
         )
-        assert model.auxiliary_data["c"] == pytest.approx(0.25)
+        assert model.auxdata["c"] == pytest.approx(0.25)
 
     def test_no_global_observable(self):
         """A term whose variate is a free parameter has no auxiliary datum."""
@@ -398,12 +398,12 @@ class TestAuxiliaryDistributions:
         model = hs3_model(
             [normsys("Gauss")], aux=[aux], parameters={"alpha": 0.0, "beta": 0.0}
         )
-        assert "c" not in model.auxiliary_data
+        assert "c" not in model.auxdata
 
     def test_unsampleable_type(self):
         aux = {"name": "c", "type": "exponential_dist", "x": 1.0, "c": "alpha"}
         model = hs3_model([normsys("Gauss")], aux=[aux], parameters={"alpha": -1.0})
-        assert set(model.auxiliary_data) == {"constraint_alpha"}
+        assert set(model.auxdata) == {"constraint_alpha"}
 
 
 def test_global_observables_stay_distinct_in_log_prob():
@@ -444,7 +444,7 @@ class TestSharedGlobalObservables:
             parameters={"alpha": 0.0, "beta": 0.0},
             const={"nom": 0.1},
         )
-        assert set(model.auxiliary_data) == {"constraint_alpha", "c1"}
+        assert set(model.auxdata) == {"constraint_alpha", "c1"}
 
 
 def product_workspace() -> pyhs3.Workspace:
@@ -506,11 +506,11 @@ def product_workspace() -> pyhs3.Workspace:
 def test_product_constraint_factor():
     ws = product_workspace()
     model = ws.model(ws.analyses["A"], progress=False)
-    assert model.auxiliary_data == {"mu_constraint": pytest.approx(0.2)}
+    assert model.auxdata == {"mu_constraint": pytest.approx(0.2)}
 
 
 # Swapped auxiliary data of SPEC: every global observable off its observed value.
-SWAPPED_AUXILIARY_DATA = {
+SWAPPED_AUXDATA = {
     "constraint_bkg_norm": np.array(0.4),
     "constraint_bblite_model_SR": np.array([1.1, 0.95]),
     "constraint_sys_CR": np.array([93.0, 151.0]),
@@ -543,7 +543,7 @@ def constraint_log_delta(point: dict[str, float]) -> float:
     Only the constraint terms depend on the auxiliary data; the per-bin
     rates use the observed tau (pyhf's convention), not the swapped datum.
     """
-    swapped, observed = SWAPPED_AUXILIARY_DATA, SPEC_AUXILIARY_DATA
+    swapped, observed = SWAPPED_AUXDATA, SPEC_AUXDATA
     alpha, lumi = point["bkg_norm"], point["lumi"]
     gamma_sr = np.array([point["stat_SR_bin_0"], point["stat_SR_bin_1"]])
     gamma_cr = np.array([point["sys_CR_bin_0"], point["sys_CR_bin_2"]])
@@ -580,8 +580,8 @@ def points(model):
     return [nll.initial, other]
 
 
-class TestCompiledAuxiliaryData:
-    def test_default_is_the_observed_auxiliary_data(self, model, points):
+class TestCompiledAuxdata:
+    def test_default_is_the_observed_auxdata(self, model, points):
         baked = model.compile_nll()
         swappable = model.compile_nll(auxdata_inputs=True)
 
@@ -589,21 +589,21 @@ class TestCompiledAuxiliaryData:
             value, grad = swappable.value_and_grad(x)
             assert value == pytest.approx(baked.value(x), rel=1e-12)
             assert_allclose(grad, baked.grad(x), rtol=1e-10)
-            assert swappable.value(x, data=model.auxiliary_data) == value
+            assert swappable.value(x, data=model.auxdata) == value
 
-    def test_swapped_auxiliary_data_change_only_the_constraints(self, model, points):
+    def test_swapped_auxdata_change_only_the_constraints(self, model, points):
         swappable = model.compile_nll(auxdata_inputs=True)
 
         for x in points:
             expected = swappable.value(x) - constraint_log_delta(swappable.to_dict(x))
-            assert swappable.value(x, data=SWAPPED_AUXILIARY_DATA) == pytest.approx(
+            assert swappable.value(x, data=SWAPPED_AUXDATA) == pytest.approx(
                 expected, rel=1e-12
             )
 
     def test_matches_a_model_built_with_that_lumi_auxdata(self, model, points):
         swappable = model.compile_nll(auxdata_inputs=True)
         reference = spec_model_with_lumi_auxdata(0.99).compile_nll()
-        data = {**model.auxiliary_data, "lumi_constraint_meas": np.array(0.99)}
+        data = {**model.auxdata, "lumi_constraint_meas": np.array(0.99)}
 
         for x in points:
             value, grad = swappable.value_and_grad(x, data=data)
@@ -622,7 +622,7 @@ class TestCompiledAuxiliaryData:
             expected = counts_only.value(x, data=SWAPPED_COUNTS) - constraint_log_delta(
                 both.to_dict(x)
             )
-            value = both.value(x, data={**SWAPPED_COUNTS, **SWAPPED_AUXILIARY_DATA})
+            value = both.value(x, data={**SWAPPED_COUNTS, **SWAPPED_AUXDATA})
             assert value == pytest.approx(expected, rel=1e-12)
             assert both.value(x) == pytest.approx(counts_only.value(x), rel=1e-12)
 
@@ -632,14 +632,14 @@ class TestCompiledAuxiliaryData:
         default = swappable.value(x)
         default_hessian = swappable.hessian(x)
 
-        assert swappable.value(x, data=SWAPPED_AUXILIARY_DATA) != pytest.approx(default)
+        assert swappable.value(x, data=SWAPPED_AUXDATA) != pytest.approx(default)
         assert not np.allclose(
-            swappable.hessian(x, data=SWAPPED_AUXILIARY_DATA), default_hessian
+            swappable.hessian(x, data=SWAPPED_AUXDATA), default_hessian
         )
         assert swappable.value(x) == default
         assert_allclose(swappable.hessian(x), default_hessian, rtol=0)
 
-    def test_cache_entry_is_shared_across_auxiliary_data(self, tmp_path, points):
+    def test_cache_entry_is_shared_across_auxdata(self, tmp_path, points):
         """The cached function does not hold the auxiliary data; each model passes its own."""
         first = spec_model().compile_nll(auxdata_inputs=True, cache=tmp_path)
         other = spec_model_with_lumi_auxdata(0.99)
@@ -658,20 +658,20 @@ class TestCompiledAuxiliaryData:
         assert (counts.from_cache, both.from_cache) == (False, False)
 
 
-class TestCompiledAuxiliaryDataErrors:
+class TestCompiledAuxdataErrors:
     def test_data_needs_the_inputs(self, model, points):
         nll = model.compile_nll()
         with pytest.raises(ValueError, match="auxdata_inputs=True"):
-            nll.value(points[0], data=SWAPPED_AUXILIARY_DATA)
+            nll.value(points[0], data=SWAPPED_AUXDATA)
 
     def test_counts_without_data_inputs(self, model, points):
         nll = model.compile_nll(auxdata_inputs=True)
         with pytest.raises(KeyError, match="model_SR"):
-            nll.value(points[0], data={**SWAPPED_AUXILIARY_DATA, **SWAPPED_COUNTS})
+            nll.value(points[0], data={**SWAPPED_AUXDATA, **SWAPPED_COUNTS})
 
-    def test_missing_auxiliary_datum(self, model, points):
+    def test_missing_auxdatum(self, model, points):
         nll = model.compile_nll(data_inputs=True, auxdata_inputs=True)
-        data = {**SWAPPED_COUNTS, **SWAPPED_AUXILIARY_DATA}
+        data = {**SWAPPED_COUNTS, **SWAPPED_AUXDATA}
         del data["constraint_sys_CR"]
         with pytest.raises(KeyError, match="constraint_sys_CR"):
             nll.value(points[0], data=data)
@@ -688,9 +688,9 @@ class TestCompiledAuxiliaryDataErrors:
     def test_wrong_shape(self, model, points, name, values, shape):
         nll = model.compile_nll(auxdata_inputs=True)
         with pytest.raises(ValueError, match=rf"{name}.*{shape}"):
-            nll.value(points[0], data={**SWAPPED_AUXILIARY_DATA, name: values})
+            nll.value(points[0], data={**SWAPPED_AUXDATA, name: values})
 
-    def test_no_auxiliary_data(self):
+    def test_no_auxdata(self):
         spec = copy.deepcopy(SPEC)
         for channel in spec["channels"]:
             for sample in channel["samples"]:
@@ -734,7 +734,7 @@ def test_cache_key_tells_unnamed_global_observables_apart(tmp_path):
     nll = second.compile_nll(auxdata_inputs=True, cache=tmp_path)
     reference = second.compile_nll(auxdata_inputs=True)
 
-    data = {**second.auxiliary_data, "c1": np.array(1.5), "c2": np.array(-0.5)}
+    data = {**second.auxdata, "c1": np.array(1.5), "c2": np.array(-0.5)}
     x = nll.initial
     assert nll.value(x, data=data) == pytest.approx(
         reference.value(x, data=data), rel=1e-12
@@ -762,12 +762,12 @@ def assert_moments(draws: np.ndarray, mean: Any, variance: Any) -> None:
     assert_allclose(draws.var(axis=0), variance, rtol=0.05)
 
 
-class TestSampleAuxiliaryData:
+class TestSampleAuxdata:
     def test_keys_and_shapes(self, model):
         toys = model.sample_data(
             4, rng=np.random.default_rng(0), include_auxdata=True, **POINT
         )
-        assert set(toys) == set(model.observed_data) | set(SPEC_AUXILIARY_DATA)
+        assert set(toys) == set(model.observed_data) | set(SPEC_AUXDATA)
         assert toys["model_SR"].shape == (4, 2)
         assert toys["constraint_bkg_norm"].shape == (4,)
         assert toys["lumi_constraint_meas"].shape == (4,)
@@ -839,7 +839,7 @@ class TestSampleAuxiliaryData:
             model.sample_data(
                 2, rng=np.random.default_rng(0), include_auxdata=True, **POINT
             )
-        assert calls == ["expected_data", "auxiliary_parameters"]
+        assert calls == ["expected_data", "auxdata_parameters"]
 
     def test_missing_parameters(self, model):
         point = {k: v for k, v in POINT.items() if k != "bkg_norm"}

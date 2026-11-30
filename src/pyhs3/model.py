@@ -80,7 +80,7 @@ def _drop_view_axis(term: TensorVar) -> TensorVar:
 
 
 @dataclass(frozen=True)
-class _AuxiliaryTerm:
+class _AuxdataTerm:
     """A constraint term of the likelihood and its global observable.
 
     ``distribution``'s field ``field_name``, in ``context``, is the constant
@@ -258,14 +258,14 @@ class Model:
         # that compile_nll(auxdata_inputs=True) can replace exactly these.
         # HistFactory constraints are collected while the graph is built,
         # auxiliary and ProductDist constraint distributions when log_prob is.
-        self._auxiliary_terms: dict[str, _AuxiliaryTerm] = {}
+        self._auxdata_terms: dict[str, _AuxdataTerm] = {}
         # Constraint terms with no global observable a toy can draw, mapped to
         # the distribution type, for sample_data's NotImplementedError.
-        self._unsampleable_auxiliary_terms: dict[str, str] = {}
+        self._unsampleable_auxdata_terms: dict[str, str] = {}
         # The function sample_data() compiles for the parameters of the
         # auxiliary distributions on its first call with include_auxdata=True,
         # with the names of its inputs in positional order.
-        self._auxiliary_parameters_function: (
+        self._auxdata_parameters_function: (
             tuple[Callable[..., list[npt.NDArray[np.float64]]], list[str]] | None
         ) = None
         # The context the graph was built in; constraint distributions of the
@@ -340,7 +340,7 @@ class Model:
         }
 
     @property
-    def auxiliary_data(self) -> dict[str, npt.NDArray[np.float64]]:
+    def auxdata(self) -> dict[str, npt.NDArray[np.float64]]:
         """Observed global observables of the constraint terms, keyed by constraint name.
 
         Each constraint term of the likelihood measures its parameters
@@ -374,12 +374,12 @@ class Model:
             RuntimeError: If the model was built without a likelihood.
         """
         if self._likelihood is None:
-            msg = "auxiliary_data requires a likelihood context; build via ws.model(analysis)"
+            msg = "auxdata requires a likelihood context; build via ws.model(analysis)"
             raise RuntimeError(msg)
         _ = self.log_prob
         return {
             name: np.array(term.observable.data, dtype=np.float64)
-            for name, term in self._auxiliary_terms.items()
+            for name, term in self._auxdata_terms.items()
         }
 
     @property
@@ -505,15 +505,15 @@ class Model:
                 data-dependent terms such as ``log(n!)`` are then computed on
                 each call instead of folded once at compile time.
             auxdata_inputs: Make the global observables of the constraint
-                terms (:attr:`auxiliary_data`) inputs of the compiled
+                terms (:attr:`auxdata`) inputs of the compiled
                 function instead of constants, so that one compiled
                 likelihood evaluates on toys that randomize them: the
                 ``data`` mapping then also takes them, keyed and shaped like
-                :attr:`auxiliary_data`, which is the default.  With
+                :attr:`auxdata`, which is the default.  With
                 ``data_inputs=True`` as well, one mapping holds the observed
                 counts and the auxiliary data, as
                 ``sample_data(include_auxdata=True)`` returns them.  Constraint
-                terms with no entry in :attr:`auxiliary_data` stay baked in.
+                terms with no entry in :attr:`auxdata` stay baked in.
                 A separate flag from ``data_inputs``, so that a likelihood
                 compiled for swapped counts alone keeps folding its constraint
                 terms at compile time, and its ``data`` keeps one key per
@@ -616,15 +616,15 @@ class Model:
                 for name, counts in self.observed_data.items()
             }
         if auxdata_inputs:
-            if not self._auxiliary_terms:
+            if not self._auxdata_terms:
                 msg = (
                     "auxdata_inputs=True swaps the auxiliary data of the "
                     "constraint terms; this likelihood has none."
                 )
                 raise ValueError(msg)
             swappable.update(
-                (name, (self._auxiliary_terms[name].observable, values))
-                for name, values in self.auxiliary_data.items()
+                (name, (self._auxdata_terms[name].observable, values))
+                for name, values in self.auxdata.items()
             )
         return compile_nll(
             log_prob,
@@ -654,7 +654,7 @@ class Model:
 
         The result covers only the main measurement.  It holds no auxiliary
         data (the Asimov values of the constraint terms' global observables,
-        see :attr:`auxiliary_data`).  Channels other than HistFactory
+        see :attr:`auxdata`).  Channels other than HistFactory
         channels have no expected bin counts and are left out.
 
         The first call compiles one function for all channels, which later
@@ -790,7 +790,7 @@ class Model:
         at their observed values: toys conditional on the observed auxiliary
         data, whose test statistic distribution leaves out the fluctuations
         of the auxiliary measurements.  With ``include_auxdata=True``, each
-        global observable of :attr:`auxiliary_data` is also drawn from its
+        global observable of :attr:`auxdata` is also drawn from its
         constraint distribution at the given parameter values, as pyhf's
         ``make_pdf(pars).sample`` does: Gauss(alpha, 1) for a ``Gauss``
         single-parameter constraint, Poisson(gamma * tau) for a ``Poisson``
@@ -813,7 +813,7 @@ class Model:
             :meth:`expected_data`, a float64 array of whole-number counts of
             shape ``(n, B)``, ``B`` the channel's total number of bins.  With
             ``include_auxdata=True``, also a float64 array per entry of
-            :attr:`auxiliary_data`, keyed alike, of shape ``(n,)`` for a
+            :attr:`auxdata`, keyed alike, of shape ``(n,)`` for a
             scalar global observable and ``(n, B')`` for a per-bin one.
 
         Raises:
@@ -873,26 +873,26 @@ class Model:
             # rates has shape (B,); size (n, B) draws each row around it.
             toys[name] = rng.poisson(rates, size=(n, rates.shape[0])).astype(np.float64)
         if include_auxdata:
-            toys.update(self._sample_auxiliary_data(n, rng, parametervalues))
+            toys.update(self._sample_auxdata(n, rng, parametervalues))
         return toys
 
-    def _sample_auxiliary_data(
+    def _sample_auxdata(
         self,
         n: int,
         rng: np.random.Generator,
         parametervalues: Mapping[str, float | npt.NDArray[np.float64]],
     ) -> dict[str, npt.NDArray[np.float64]]:
-        """Draw ``n`` values of each global observable of :attr:`auxiliary_data`.
+        """Draw ``n`` values of each global observable of :attr:`auxdata`.
 
         Each is drawn from its constraint distribution, whose parameters
         are evaluated at ``parametervalues`` by one function compiled at the
         first call.  Returns arrays of shape ``(n,)`` or ``(n, B')``.
         """
         _ = self.log_prob
-        if self._unsampleable_auxiliary_terms:
+        if self._unsampleable_auxdata_terms:
             terms = ", ".join(
                 f"'{name}' ({kind})"
-                for name, kind in self._unsampleable_auxiliary_terms.items()
+                for name, kind in self._unsampleable_auxdata_terms.items()
             )
             msg = (
                 f"Cannot draw the auxiliary data of the constraint term(s) {terms}: "
@@ -906,25 +906,25 @@ class Model:
         # the outputs of one compiled function in the same order.
         layout = {
             name: term.distribution.sampling_parameters(term.context, term.field_name)
-            for name, term in self._auxiliary_terms.items()
+            for name, term in self._auxdata_terms.items()
         }
-        if self._auxiliary_parameters_function is None:
+        if self._auxdata_parameters_function is None:
             outputs = [
                 tensor
                 for parameters in layout.values()
                 for tensor in parameters.values()
             ]
-            self._auxiliary_parameters_function = self._compile_parameter_function(
-                outputs, "auxiliary_parameters"
+            self._auxdata_parameters_function = self._compile_parameter_function(
+                outputs, "auxdata_parameters"
             )
         values = iter(
             self._call_parameter_function(
-                *self._auxiliary_parameters_function, parametervalues
+                *self._auxdata_parameters_function, parametervalues
             )
         )
         toys = {}
         for name, parameters in layout.items():
-            term = self._auxiliary_terms[name]
+            term = self._auxdata_terms[name]
             evaluated = {key: np.asarray(next(values)) for key in parameters}
             try:
                 if not all(np.all(np.isfinite(v)) for v in evaluated.values()):
@@ -1102,16 +1102,14 @@ class Model:
                 if factor_name not in seen_constraint_factors:
                     seen_constraint_factors.add(factor_name)
                     terms.append(constraint_expr)
-                    self._register_workspace_auxiliary_term(
-                        factor_name, constraint_expr
-                    )
+                    self._register_workspace_auxdata_term(factor_name, constraint_expr)
 
         # Auxiliary distributions (constraint terms) are scalars; they broadcast
         # onto the parameter-scan axis when non-scalar params are present.
         for aux in self._likelihood.aux_distributions or []:
             aux_name = aux if isinstance(aux, str) else aux.name
             terms.append(self.log_distributions[aux_name])
-            self._register_workspace_auxiliary_term(
+            self._register_workspace_auxdata_term(
                 aux_name, self.log_distributions[aux_name]
             )
 
@@ -1138,16 +1136,14 @@ class Model:
             joint,
             keep=[
                 *self._observed_constants.values(),
-                *(term.observable for term in self._auxiliary_terms.values()),
+                *(term.observable for term in self._auxdata_terms.values()),
             ],
         )
 
-    def _register_workspace_auxiliary_term(
-        self, name: str, log_term: TensorVar
-    ) -> None:
+    def _register_workspace_auxdata_term(self, name: str, log_term: TensorVar) -> None:
         """Record the global observable of a workspace distribution used as a constraint."""
         assert self._build_context is not None
-        self._register_auxiliary_term(
+        self._register_auxdata_term(
             name, self._distribution_objects[name], self._build_context, log_term
         )
 
@@ -1454,16 +1450,16 @@ class Model:
         self._hfdc_log_constraints.append(log_constraint)
         if pair is not None:
             dist, context = pair
-            taken = set(self._auxiliary_terms) | {
+            taken = set(self._auxdata_terms) | {
                 other.name for other in self._distribution_objects
             }
             name, suffix = dist.name, 0
             while name in taken:
                 suffix += 1
                 name = f"{dist.name}_{suffix}"
-            self._register_auxiliary_term(name, dist, context, log_constraint)
+            self._register_auxdata_term(name, dist, context, log_constraint)
 
-    def _register_auxiliary_term(
+    def _register_auxdata_term(
         self, name: str, dist: Distribution, context: Context, log_term: TensorVar
     ) -> None:
         """Record the global observable of the constraint term ``log_term``.
@@ -1482,14 +1478,14 @@ class Model:
                 if not isinstance(tensor, TensorConstant) or tensor not in graph:
                     continue
                 if any(
-                    term.observable is tensor for term in self._auxiliary_terms.values()
+                    term.observable is tensor for term in self._auxdata_terms.values()
                 ):
                     break
-                self._auxiliary_terms[name] = _AuxiliaryTerm(
+                self._auxdata_terms[name] = _AuxdataTerm(
                     dist, context, field_name, tensor
                 )
                 return
-        self._unsampleable_auxiliary_terms[name] = type(dist).__name__
+        self._unsampleable_auxdata_terms[name] = type(dist).__name__
 
     def _build_dependency_graph(
         self,

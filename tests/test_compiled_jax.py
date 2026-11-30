@@ -16,8 +16,8 @@ jax = pytest.importorskip("jax")
 from test_compiled import _EVENTS, _reference_nll, _workspace
 from test_compiled_data import _SWAPPED
 from test_compiled_data import _model as _binned_model
-from test_model_auxiliary_data import (
-    SWAPPED_AUXILIARY_DATA,
+from test_model_auxdata import (
+    SWAPPED_AUXDATA,
     SWAPPED_COUNTS,
     spec_model,
     spec_model_with_lumi_auxdata,
@@ -371,7 +371,7 @@ class TestJaxSwappedData:
 
 
 @pytest.fixture(scope="module")
-def auxiliary():
+def auxdata_model():
     """A model with every constraint type of pyhf and two (P,) parameter vectors."""
     model = spec_model()
     x = model.compile_nll().initial
@@ -379,12 +379,12 @@ def auxiliary():
 
 
 # Counts and auxiliary data swapped together, as full toys pass them.
-_FULL_TOY = {**SWAPPED_COUNTS, **SWAPPED_AUXILIARY_DATA}
+_FULL_TOY = {**SWAPPED_COUNTS, **SWAPPED_AUXDATA}
 
 
-class TestJaxAuxiliaryData:
-    def test_matches_the_c_backend(self, auxiliary):
-        model, X = auxiliary
+class TestJaxAuxdata:
+    def test_matches_the_c_backend(self, auxdata_model):
+        model, X = auxdata_model
         c_nll = model.compile_nll(data_inputs=True, auxdata_inputs=True)
         jax_nll = model.compile_nll(
             backend="jax", data_inputs=True, auxdata_inputs=True
@@ -402,8 +402,8 @@ class TestJaxAuxiliaryData:
                     atol=1e-12,
                 )
 
-    def test_batched_rows_share_the_data(self, auxiliary):
-        model, X = auxiliary
+    def test_batched_rows_share_the_data(self, auxdata_model):
+        model, X = auxdata_model
         one = model.compile_nll(data_inputs=True, auxdata_inputs=True)
         nll = model.compile_nll(
             backend="jax", batched=True, data_inputs=True, auxdata_inputs=True
@@ -415,8 +415,8 @@ class TestJaxAuxiliaryData:
             values, [one.value(row, data=_FULL_TOY) for row in X], rtol=1e-12
         )
 
-    def test_cache_round_trip(self, tmp_path, auxiliary):
-        model, X = auxiliary
+    def test_cache_round_trip(self, tmp_path, auxdata_model):
+        model, X = auxdata_model
         first = model.compile_nll(backend="jax", auxdata_inputs=True, cache=tmp_path)
         other = spec_model_with_lumi_auxdata(0.99)
         second = other.compile_nll(backend="jax", auxdata_inputs=True, cache=tmp_path)

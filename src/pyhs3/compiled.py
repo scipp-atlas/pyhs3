@@ -370,7 +370,7 @@ class CompiledNLL:
                 :attr:`pyhs3.Model.observed_data`, one ``(B,)`` array per
                 HistFactory channel, ``B`` the channel's total number of
                 bins; with ``auxdata_inputs=True``, the global observables
-                keyed and shaped like :attr:`pyhs3.Model.auxiliary_data`.
+                keyed and shaped like :attr:`pyhs3.Model.auxdata`.
                 ``None`` uses the model's own data.
 
         Raises:

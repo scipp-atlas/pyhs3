@@ -86,6 +86,7 @@ def plot_residual_and_offset(
     output_pdf: Path,
     label_field: str | list[str] = "channels",
     numeric_x: bool | str = "auto",
+    sort_by: str = "resid",
     log_x: bool = False,
     log_y: bool = True,
 ) -> Path:

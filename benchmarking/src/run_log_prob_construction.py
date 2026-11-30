@@ -7,22 +7,6 @@ from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
-from pytensor.tensor.variable import TensorVariable
-
-from pyhs3.model import Model
-from pyhs3.workspace import Workspace
-from utils import (
-    get_current_rss_mb,
-    get_peak_rss_mb,
-    make_bar_plot,
-    save_json,
-    summarize_timings,
-    should_plot_metric,
-    load_workspace,
-    create_model,
-    get_main_sha,
-)
-
 from config import (
     DEFAULT_MODE,
     DEFAULT_N_RUNS,
@@ -31,7 +15,21 @@ from config import (
     PLOTS_DIR,
     RESULTS_DIR,
 )
+from pytensor.tensor.variable import TensorVariable
+from utils import (
+    create_model,
+    get_current_rss_mb,
+    get_main_sha,
+    get_peak_rss_mb,
+    load_workspace,
+    make_bar_plot,
+    save_json,
+    should_plot_metric,
+    summarize_timings,
+)
 
+from pyhs3.model import Model
+from pyhs3.workspace import Workspace
 
 BENCHMARK_NAME = "log_prob_construction"
 DEFAULT_OUTPUT_DIR = RESULTS_DIR / BENCHMARK_NAME
@@ -59,9 +57,7 @@ def validate_log_prob(log_prob: TensorVariable) -> dict[str, Any]:
         raise ValueError("log_prob construction returned None")
 
     if not isinstance(log_prob, TensorVariable):
-        raise TypeError(
-            f"Expected TensorVariable, got {type(log_prob).__name__}"
-        )
+        raise TypeError(f"Expected TensorVariable, got {type(log_prob).__name__}")
 
     return {
         "log_prob_type": type(log_prob).__name__,
@@ -72,7 +68,9 @@ def validate_log_prob(log_prob: TensorVariable) -> dict[str, Any]:
     }
 
 
-def measure_log_prob_construction_memory(model: Model) -> tuple[TensorVariable, dict[str, float]]:
+def measure_log_prob_construction_memory(
+    model: Model,
+) -> tuple[TensorVariable, dict[str, float]]:
     """
     Measure memory change for a single log_prob construction.
 
@@ -159,9 +157,7 @@ def run_single_benchmark(
         mode=mode,
     )
 
-    log_prob, memory_summary = measure_log_prob_construction_memory(
-        model_for_memory
-    )
+    log_prob, memory_summary = measure_log_prob_construction_memory(model_for_memory)
     validation_summary = validate_log_prob(log_prob)
 
     del log_prob

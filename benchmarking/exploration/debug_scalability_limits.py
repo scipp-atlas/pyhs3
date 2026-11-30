@@ -3,10 +3,12 @@
 Test scalability limits of individual vs vectorized approaches.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pytensor.tensor as pt
 from pytensor import function
-import time
+
 
 def test_vectorized_scalability():
     """Test how vectorized operations scale with size."""
@@ -43,6 +45,7 @@ def test_vectorized_scalability():
             print(f"  ❌ Failed: {size} dimensions - {str(e)[:100]}...")
 
         print()
+
 
 def test_individual_scalability():
     """Test how individual operations scale with size."""
@@ -86,10 +89,11 @@ def test_individual_scalability():
             print(f"  ❌ Failed: {size} individual operations")
             print(f"      Error: {str(e)[:200]}...")
             if "bracket nesting" in str(e):
-                print(f"      → This is the C++ compiler bracket limit!")
+                print("      → This is the C++ compiler bracket limit!")
             break  # Stop testing larger sizes once we hit the limit
 
         print()
+
 
 def test_makevector_limit():
     """Test the specific MakeVector limit that caused the original failure."""
@@ -134,6 +138,7 @@ def test_makevector_limit():
             break
 
         print()
+
 
 if __name__ == "__main__":
     test_vectorized_scalability()

@@ -8,15 +8,19 @@ This script explores:
 3. Performance characteristics of different approaches
 """
 
+from __future__ import annotations
+
+import time
+
 import numpy as np
 import pytensor.tensor as pt
 from pytensor import function
 from pytensor.printing import debugprint
-import time
-from typing import List, Callable
 
 
-def create_vectorized_poisson(rates_tensor: pt.TensorVariable, x_value: float) -> pt.TensorVariable:
+def create_vectorized_poisson(
+    rates_tensor: pt.TensorVariable, x_value: float
+) -> pt.TensorVariable:
     """Create vectorized Poisson calculation: prod(Poisson(x | rates))"""
     x = pt.constant(x_value)
 
@@ -30,7 +34,9 @@ def create_vectorized_poisson(rates_tensor: pt.TensorVariable, x_value: float) -
     return result
 
 
-def create_individual_poissons(rates_list: List[float], x_value: float) -> pt.TensorVariable:
+def create_individual_poissons(
+    rates_list: list[float], x_value: float
+) -> pt.TensorVariable:
     """Create individual Poisson calculations: prod([Poisson(x | rate) for rate in rates])"""
     x = pt.constant(x_value)
 
@@ -48,7 +54,9 @@ def create_individual_poissons(rates_list: List[float], x_value: float) -> pt.Te
     return result
 
 
-def create_hybrid_approach(rates_tensor: pt.TensorVariable, x_value: float) -> pt.TensorVariable:
+def create_hybrid_approach(
+    rates_tensor: pt.TensorVariable, x_value: float
+) -> pt.TensorVariable:
     """Create hybrid approach: exp(sum(log_probs)) instead of prod(exp(log_probs))"""
     x = pt.constant(x_value)
 
@@ -61,7 +69,9 @@ def create_hybrid_approach(rates_tensor: pt.TensorVariable, x_value: float) -> p
     return result
 
 
-def create_parameterized_vectorized(x_value: float) -> tuple[pt.TensorVariable, pt.TensorVariable]:
+def create_parameterized_vectorized(
+    x_value: float,
+) -> tuple[pt.TensorVariable, pt.TensorVariable]:
     """Create parameterized vectorized version for performance testing"""
     rates_var = pt.dvector("rates")
     x = pt.constant(x_value)
@@ -93,12 +103,16 @@ def analyze_computational_graphs():
     hybrid = create_hybrid_approach(rates_tensor, x_value)
 
     # Print computational graphs
-    print("1. VECTORIZED APPROACH: pt.prod(pt.exp(x * log(rates) - rates - gammaln(x+1)))")
+    print(
+        "1. VECTORIZED APPROACH: pt.prod(pt.exp(x * log(rates) - rates - gammaln(x+1)))"
+    )
     print("-" * 40)
     debugprint(vectorized)
     print()
 
-    print("2. INDIVIDUAL APPROACH: pt.prod([pt.exp(x * log(rate) - rate - gammaln(x+1)) for rate in rates])")
+    print(
+        "2. INDIVIDUAL APPROACH: pt.prod([pt.exp(x * log(rate) - rate - gammaln(x+1)) for rate in rates])"
+    )
     print("-" * 40)
     debugprint(individual)
     print()
@@ -160,11 +174,13 @@ def test_numerical_equivalence():
 
         # Check if they're equivalent within machine precision
         tolerance = 1e-14
-        equivalent = all([
-            diff_vec_ind < tolerance,
-            diff_vec_hyb < tolerance,
-            diff_ind_hyb < tolerance
-        ])
+        equivalent = all(
+            [
+                diff_vec_ind < tolerance,
+                diff_vec_hyb < tolerance,
+                diff_ind_hyb < tolerance,
+            ]
+        )
         print(f"  Numerically equivalent: {equivalent}")
         print()
 
@@ -213,27 +229,37 @@ def benchmark_performance():
         time_individual = time.time() - start_time
 
         # Calculate speedup
-        speedup = time_individual / time_vectorized if time_vectorized > 0 else float('inf')
+        speedup = (
+            time_individual / time_vectorized if time_vectorized > 0 else float("inf")
+        )
 
-        print(f"  Vectorized time: {time_vectorized:.4f}s ({time_vectorized/num_trials*1000:.3f}ms per call)")
-        print(f"  Individual time: {time_individual:.4f}s ({time_individual/num_trials*1000:.3f}ms per call)")
+        print(
+            f"  Vectorized time: {time_vectorized:.4f}s ({time_vectorized / num_trials * 1000:.3f}ms per call)"
+        )
+        print(
+            f"  Individual time: {time_individual:.4f}s ({time_individual / num_trials * 1000:.3f}ms per call)"
+        )
         print(f"  Speedup (individual/vectorized): {speedup:.2f}x")
         print(f"  Result difference: {abs(result_vec - result_ind):.2e}")
         print()
 
-        results.append({
-            'dimensions': n_dims,
-            'time_vectorized': time_vectorized,
-            'time_individual': time_individual,
-            'speedup': speedup
-        })
+        results.append(
+            {
+                "dimensions": n_dims,
+                "time_vectorized": time_vectorized,
+                "time_individual": time_individual,
+                "speedup": speedup,
+            }
+        )
 
     # Summary
     print("PERFORMANCE SUMMARY:")
     print("Dims\tVectorized(ms)\tIndividual(ms)\tSpeedup")
     print("-" * 50)
     for r in results:
-        print(f"{r['dimensions']}\t{r['time_vectorized']/num_trials*1000:.3f}\t\t{r['time_individual']/num_trials*1000:.3f}\t\t{r['speedup']:.2f}x")
+        print(
+            f"{r['dimensions']}\t{r['time_vectorized'] / num_trials * 1000:.3f}\t\t{r['time_individual'] / num_trials * 1000:.3f}\t\t{r['speedup']:.2f}x"
+        )
 
 
 def analyze_optimization_differences():
@@ -261,16 +287,16 @@ def analyze_optimization_differences():
     f_hyb_default = function([], hybrid)
 
     # Fast compilation (less optimization)
-    f_vec_fast = function([], vectorized, mode='FAST_COMPILE')
-    f_ind_fast = function([], individual, mode='FAST_COMPILE')
-    f_hyb_fast = function([], hybrid, mode='FAST_COMPILE')
+    f_vec_fast = function([], vectorized, mode="FAST_COMPILE")
+    f_ind_fast = function([], individual, mode="FAST_COMPILE")
+    f_hyb_fast = function([], hybrid, mode="FAST_COMPILE")
 
     # Analyze function properties
     def analyze_function(func, name):
         print(f"{name}:")
         print(f"  Number of apply nodes: {len(func.maker.fgraph.apply_nodes)}")
         print(f"  Number of variables: {len(func.maker.fgraph.variables)}")
-        print(f"  Function creation time estimate: Check compilation logs")
+        print("  Function creation time estimate: Check compilation logs")
 
         # Try to get more detailed info about the computation graph
         try:
@@ -363,6 +389,7 @@ def main():
     except Exception as e:
         print(f"Error during analysis: {e}")
         import traceback
+
         traceback.print_exc()
 
     print("=" * 60)

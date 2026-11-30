@@ -3,12 +3,12 @@
 Compare optimized computational graphs between vectorized and individual approaches.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pytensor.tensor as pt
 from pytensor import function
 from pytensor.printing import debugprint
-from pytensor.graph.rewriting.db import RewriteDatabaseQuery
-from pytensor.compile.mode import get_default_mode
 
 
 def create_small_test_case():
@@ -61,7 +61,7 @@ def create_small_test_case():
     result_vec = f_vec()
     result_ind = f_ind()
 
-    print(f"\nResults:")
+    print("\nResults:")
     print(f"Vectorized: {result_vec:.10e}")
     print(f"Individual: {result_ind:.10e}")
     print(f"Difference: {abs(result_vec - result_ind):.2e}")
@@ -92,9 +92,9 @@ def analyze_optimization_stages():
     debugprint(individual)
 
     # Apply specific optimization passes manually
+    from pytensor.graph.fg import FunctionGraph
     from pytensor.graph.rewriting.basic import out2in
     from pytensor.tensor.rewriting.basic import constant_folding
-    from pytensor.graph.fg import FunctionGraph
 
     # Create a function graph
     fg = FunctionGraph([], [individual])
@@ -165,13 +165,13 @@ def compare_with_parameters():
     result_vec_param = f_vec_param(test_rates)
     result_ind_param = f_ind_param(test_rates)
 
-    print(f"\nResults with parameters:")
+    print("\nResults with parameters:")
     print(f"Vectorized: {result_vec_param:.10e}")
     print(f"Individual: {result_ind_param:.10e}")
     print(f"Difference: {abs(result_vec_param - result_ind_param):.2e}")
 
     # Compare graph complexities
-    print(f"\nGraph complexity comparison:")
+    print("\nGraph complexity comparison:")
     print(f"Vectorized nodes: {len(f_vec_param.maker.fgraph.apply_nodes)}")
     print(f"Individual nodes: {len(f_ind_param.maker.fgraph.apply_nodes)}")
 
@@ -226,7 +226,7 @@ def detailed_node_analysis():
     analyze_nodes(f_ind.maker.fgraph, "INDIVIDUAL")
 
     # Check if they're structurally equivalent
-    print(f"\nStructural comparison:")
+    print("\nStructural comparison:")
     vec_ops = [type(node.op).__name__ for node in f_vec.maker.fgraph.apply_nodes]
     ind_ops = [type(node.op).__name__ for node in f_ind.maker.fgraph.apply_nodes]
 

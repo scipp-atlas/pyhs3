@@ -10,18 +10,21 @@ Compares PyTensor Gaussian PDF evaluation performance across different modes:
 Also compares against numba-stats norm.pdf as baseline.
 """
 
+from __future__ import annotations
+
+import math
 import time
 import timeit
-import numpy as np
 from contextlib import contextmanager
-from pytensor.compile.maker import function
+
+import numpy as np
 import pytensor.tensor as pt
-import math
-import jax.numpy as jnp
+from pytensor.compile.maker import function
 
 # Import numba-stats for comparison
 try:
     from numba_stats import norm as numba_norm
+
     HAS_NUMBA_STATS = True
 except ImportError:
     HAS_NUMBA_STATS = False
@@ -32,6 +35,7 @@ x = np.linspace(-10, 10, 1000)
 mu = 2.0
 sigma = 3.0
 N_EVALUATIONS = 100000
+
 
 @contextmanager
 def time_block(label):
@@ -49,10 +53,8 @@ def setup_pytensor_graph():
     mean = pt.scalar("mean")
     sigma = pt.scalar("sigma")
 
-    norm_const = 1.0 / (
-        pt.sqrt(2 * math.pi) * sigma
-    )
-    exponent = pt.exp( -0.5 * ( ( x - mean) / sigma) ** 2)
+    norm_const = 1.0 / (pt.sqrt(2 * math.pi) * sigma)
+    exponent = pt.exp(-0.5 * ((x - mean) / sigma) ** 2)
     return norm_const * exponent, [x, mean, sigma]
 
 
@@ -75,6 +77,7 @@ def time_pytensor_mode(dist, inputs, mode, x_vals, mu_val, sigma_val, n_evals):
 
     return total_time, time_per_eval
 
+
 def time_numba_stats(x_vals, mu_val, sigma_val, n_evals):
     """Time numba-stats evaluation."""
     if not HAS_NUMBA_STATS:
@@ -95,12 +98,13 @@ def time_numba_stats(x_vals, mu_val, sigma_val, n_evals):
 
     return total_time, time_per_eval
 
+
 def main():
     """Main timing comparison."""
     print("=" * 60)
     print("Gaussian PDF Timing Comparison")
     print("=" * 60)
-    print(f"Test parameters:")
+    print("Test parameters:")
     print(f"  x: {len(x)} points from {x[0]:.1f} to {x[-1]:.1f}")
     print(f"  mu: {mu}")
     print(f"  sigma: {sigma}")
@@ -121,22 +125,27 @@ def main():
     for mode in pytensor_modes:
         print(f"Testing PyTensor {mode} mode:")
 
-        array = np.array #if mode != "JAX" else jnp.array
+        array = np.array  # if mode != "JAX" else jnp.array
 
-        total_time, time_per_eval = time_pytensor_mode(graph, inputs, mode, array(x[0]), array(mu), array(sigma), N_EVALUATIONS)
+        total_time, time_per_eval = time_pytensor_mode(
+            graph, inputs, mode, array(x[0]), array(mu), array(sigma), N_EVALUATIONS
+        )
 
         if total_time is not None:
-            results[('pytensor', mode)] = {
+            results[("pytensor", mode)] = {
                 "total_time": total_time,
                 "time_per_eval": time_per_eval,
-                "evaluations_per_sec": N_EVALUATIONS / total_time
+                "evaluations_per_sec": N_EVALUATIONS / total_time,
             }
-            print(f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval*1000:.4f}ms per eval")
-            print(f"  📈 {results[('pytensor', mode)]['evaluations_per_sec']:.0f} evaluations/second")
+            print(
+                f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval * 1000:.4f}ms per eval"
+            )
+            print(
+                f"  📈 {results[('pytensor', mode)]['evaluations_per_sec']:.0f} evaluations/second"
+            )
         else:
             print(f"  ❌ {mode} mode failed or unavailable")
         print()
-
 
     # Test numba-stats
     if HAS_NUMBA_STATS:
@@ -147,12 +156,16 @@ def main():
             results[("numba-stats", "NUMBA")] = {
                 "total_time": total_time,
                 "time_per_eval": time_per_eval,
-                "evaluations_per_sec": N_EVALUATIONS / total_time
+                "evaluations_per_sec": N_EVALUATIONS / total_time,
             }
-            print(f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval*1000:.4f}ms per eval")
-            print(f"  📈 {results[('numba-stats', 'NUMBA')]['evaluations_per_sec']:.0f} evaluations/second")
+            print(
+                f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval * 1000:.4f}ms per eval"
+            )
+            print(
+                f"  📈 {results[('numba-stats', 'NUMBA')]['evaluations_per_sec']:.0f} evaluations/second"
+            )
         else:
-            print(f"  ❌ numba-stats failed")
+            print("  ❌ numba-stats failed")
         print()
 
     # Summary comparison
@@ -171,9 +184,11 @@ def main():
 
         for i, ((package, mode), result) in enumerate(sorted_results, 1):
             speedup = fastest_time / result["time_per_eval"]
-            print(f"{i}. {package:15} | {mode:15} | {result['time_per_eval']*1000:8.4f}ms/eval | "
-                  f"{result['evaluations_per_sec']:8.0f} eval/s | "
-                  f"{speedup:5.1f}x {'(baseline)' if speedup == 1.0 else 'slower'}")
+            print(
+                f"{i}. {package:15} | {mode:15} | {result['time_per_eval'] * 1000:8.4f}ms/eval | "
+                f"{result['evaluations_per_sec']:8.0f} eval/s | "
+                f"{speedup:5.1f}x {'(baseline)' if speedup == 1.0 else 'slower'}"
+            )
 
         print()
         print("Key findings:")
@@ -181,12 +196,19 @@ def main():
         worst_mode = sorted_results[-1][0]
         performance_ratio = sorted_results[-1][1]["time_per_eval"] / fastest_time
 
-        print(f"✅ Fastest: {best_mode} ({sorted_results[0][1]['time_per_eval']*1000:.4f}ms per evaluation)")
-        print(f"🐌 Slowest: {worst_mode} ({sorted_results[-1][1]['time_per_eval']*1000:.4f}ms per evaluation)")
-        print(f"📊 Performance ratio: {performance_ratio:.1f}x difference between fastest and slowest")
+        print(
+            f"✅ Fastest: {best_mode} ({sorted_results[0][1]['time_per_eval'] * 1000:.4f}ms per evaluation)"
+        )
+        print(
+            f"🐌 Slowest: {worst_mode} ({sorted_results[-1][1]['time_per_eval'] * 1000:.4f}ms per evaluation)"
+        )
+        print(
+            f"📊 Performance ratio: {performance_ratio:.1f}x difference between fastest and slowest"
+        )
 
     else:
         print("❌ No successful timing results obtained")
+
 
 if __name__ == "__main__":
     main()

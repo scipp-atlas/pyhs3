@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pathlib import Path
 
 DEFAULT_WORKSPACE = Path("benchmarking/inputs/simple_workspace_nonp.json")

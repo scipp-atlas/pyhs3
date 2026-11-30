@@ -5,9 +5,7 @@ import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-
 from config import WORKSPACE_LABELS
-
 
 WORKSPACE_ORDER = [
     "simple_workspace_nonp",
@@ -29,11 +27,7 @@ def workspace_key(result: dict) -> str:
 
 
 def sort_workspaces(workspaces: set[str]) -> list[str]:
-    ordered = [
-        workspace
-        for workspace in WORKSPACE_ORDER
-        if workspace in workspaces
-    ]
+    ordered = [workspace for workspace in WORKSPACE_ORDER if workspace in workspaces]
 
     remaining = sorted(workspaces - set(ordered))
 
@@ -54,10 +48,7 @@ def collect_by_workspace(
     values_by_stage = {}
 
     for stage, results in results_by_stage.items():
-        by_workspace = {
-            workspace_key(result): result
-            for result in results
-        }
+        by_workspace = {workspace_key(result): result for result in results}
 
         values_by_stage[stage] = [
             float(by_workspace.get(workspace, {}).get(metric, 0.0))
@@ -143,8 +134,7 @@ def make_stacked_plot(
     for values in values_by_stage.values():
         scaled_values = [value * scale for value in values]
         totals = [
-            total + value
-            for total, value in zip(totals, scaled_values, strict=False)
+            total + value for total, value in zip(totals, scaled_values, strict=False)
         ]
 
     fig, ax = plt.subplots(figsize=(12, 7))
@@ -184,8 +174,7 @@ def make_stacked_plot(
     ax.set_xticks(x)
 
     display_labels = [
-        WORKSPACE_LABELS.get(workspace, workspace)
-        for workspace in workspaces
+        WORKSPACE_LABELS.get(workspace, workspace) for workspace in workspaces
     ]
     ax.set_xticklabels(display_labels, fontsize=11)
 
@@ -248,9 +237,7 @@ def main() -> None:
 
     workspace_loading_results = load_results(args.workspace_loading_result)
     model_creation_results = load_results(args.model_creation_result)
-    log_prob_construction_results = load_results(
-        args.log_prob_construction_result
-    )
+    log_prob_construction_results = load_results(args.log_prob_construction_result)
 
     results_by_stage = {
         "Load": workspace_loading_results,

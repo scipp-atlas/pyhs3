@@ -11,20 +11,23 @@ This script compares the performance of logpdf evaluation between:
 The comparison uses the rf501_simultaneouspdf example for consistency.
 """
 
+from __future__ import annotations
+
 import timeit
-import numpy as np
 from pathlib import Path
 
-import pytensor.compile
-from pytensor.graph.traversal import explicit_graph_inputs
-from pytensor.graph.fg import FunctionGraph
-from pytensor.link.jax.dispatch import jax_funcify
-import jax.numpy as jnp
 import jax
+import jax.numpy as jnp
+import numpy as np
+import pytensor.compile
+from pytensor.graph.fg import FunctionGraph
+from pytensor.graph.traversal import explicit_graph_inputs
+from pytensor.link.jax.dispatch import jax_funcify
 
 # Try to import ROOT
 try:
     import ROOT
+
     HAS_ROOT = True
 except ImportError:
     HAS_ROOT = False
@@ -34,6 +37,7 @@ except ImportError:
 try:
     import pyhs3
     from pyhs3 import Workspace
+
     HAS_PYHS3 = True
 except ImportError:
     HAS_PYHS3 = False
@@ -43,7 +47,9 @@ except ImportError:
 
 # Configuration
 N_EVALUATIONS = 1000
-WORKSPACE_PATH = Path(__file__).resolve().parents[2] / "tests/test_pdf/rf501_simultaneouspdf.json"
+WORKSPACE_PATH = (
+    Path(__file__).resolve().parents[2] / "tests/test_pdf/rf501_simultaneouspdf.json"
+)
 
 # Evaluation point for the "model" distribution
 EVAL_POINT = {
@@ -98,11 +104,13 @@ def build_root_model():
         "mean2": mean2,
         "sigma2": sigma2,
         "px": px,
-        "f": f
+        "f": f,
     }
 
 
-def time_root_logpdf(model, obs_set, n_evals: int, cache: bool = False) -> tuple[float, float]:
+def time_root_logpdf(
+    model, obs_set, n_evals: int, cache: bool = False
+) -> tuple[float, float]:
     """
     Time ROOT logpdf evaluation.
 
@@ -142,7 +150,9 @@ def build_pyhs3_model(mode: str):
     try:
         # Load workspace and build model
         workspace = Workspace.load(WORKSPACE_PATH)
-        model = workspace.model(0, mode=mode if mode != 'JAX_TRANSPILE' else 'FAST_RUN', progress=False)
+        model = workspace.model(
+            0, mode=mode if mode != "JAX_TRANSPILE" else "FAST_RUN", progress=False
+        )
 
         # Get the compiled function and parameter order
         dist = model.distributions["model"]
@@ -162,11 +172,14 @@ def build_pyhs3_model(mode: str):
     except Exception as e:
         print(f"  ❌ {mode} model build failed: {e}")
         import traceback
+
         traceback.print_exc()
         return None, None
 
 
-def time_pyhs3_logpdf(compiled_func, positional_values, mode: str, n_evals: int) -> tuple[float, float]:
+def time_pyhs3_logpdf(
+    compiled_func, positional_values, mode: str, n_evals: int
+) -> tuple[float, float]:
     """
     Time pyhs3 logpdf evaluation for a given mode.
 
@@ -197,12 +210,13 @@ def time_pyhs3_logpdf(compiled_func, positional_values, mode: str, n_evals: int)
 
     return total_time, time_per_eval
 
-def time_jax_transpile_logpdf(model: pyhs3.Model, name: str, positional_values, n_evals: int) -> tuple[float, float]:
+
+def time_jax_transpile_logpdf(
+    model: pyhs3.Model, name: str, positional_values, n_evals: int
+) -> tuple[float, float]:
 
     dist = model.distributions[name]
-    inputs: list[TensorVar] = [
-        var for var in explicit_graph_inputs([dist])
-    ]
+    inputs: list[TensorVar] = [var for var in explicit_graph_inputs([dist])]
 
     fgraph = FunctionGraph(inputs=inputs, outputs=[dist], clone=True)
     pytensor.compile.mode.JAX.optimizer.rewrite(fgraph)
@@ -217,7 +231,7 @@ def time_jax_transpile_logpdf(model: pyhs3.Model, name: str, positional_values, 
         return compiled_func(*positional_values_jnp)
 
     # Warmup - this triggers compilation for JAX/NUMBA
-    print(f"  warming up (compiling)...")
+    print("  warming up (compiling)...")
     _ = evaluate_pdf()
 
     # Time evaluations
@@ -226,13 +240,14 @@ def time_jax_transpile_logpdf(model: pyhs3.Model, name: str, positional_values, 
 
     return total_time, time_per_eval
 
+
 def main():
     """Main timing comparison."""
     print("=" * 60)
     print("logpdf() Timing Comparison: ROOT vs pyhs3")
     print("=" * 60)
     print(f"Workspace: {WORKSPACE_PATH}")
-    print(f"Distribution: model")
+    print("Distribution: model")
     print(f"Evaluation point: {EVAL_POINT}")
     print(f"Number of evaluations: {N_EVALUATIONS:,}")
     print()
@@ -287,18 +302,27 @@ def main():
         # Test ROOT
         if root_components is not None:
             print(f"Testing ROOT{' (cached)' if cache else ''}:")
-            total_time, time_per_eval = time_root_logpdf(root_components["model"], root_components["obs_set"], N_EVALUATIONS, cache=cache)
+            total_time, time_per_eval = time_root_logpdf(
+                root_components["model"],
+                root_components["obs_set"],
+                N_EVALUATIONS,
+                cache=cache,
+            )
 
             if total_time is not None:
                 results[("ROOT", "native" if cache else "uncached")] = {
                     "total_time": total_time,
                     "time_per_eval": time_per_eval,
-                    "evaluations_per_sec": N_EVALUATIONS / total_time
+                    "evaluations_per_sec": N_EVALUATIONS / total_time,
                 }
-                print(f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval*1000:.4f}ms per eval")
-                print(f"  📈 {results[('ROOT', 'native')]['evaluations_per_sec']:.0f} evaluations/second")
+                print(
+                    f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval * 1000:.4f}ms per eval"
+                )
+                print(
+                    f"  📈 {results[('ROOT', 'native')]['evaluations_per_sec']:.0f} evaluations/second"
+                )
             else:
-                print(f"  ❌ ROOT failed")
+                print("  ❌ ROOT failed")
             print()
 
     # Test pyhs3 modes
@@ -308,19 +332,27 @@ def main():
 
         print(f"Testing pyhs3 {mode} mode:")
         model, compiled_func, positional_values = pyhs3_models[mode]
-        if mode == 'JAX_TRANSPILE':
-            total_time, time_per_eval = time_jax_transpile_logpdf(model, "model", positional_values, N_EVALUATIONS)
+        if mode == "JAX_TRANSPILE":
+            total_time, time_per_eval = time_jax_transpile_logpdf(
+                model, "model", positional_values, N_EVALUATIONS
+            )
         else:
-            total_time, time_per_eval = time_pyhs3_logpdf(compiled_func, positional_values, mode, N_EVALUATIONS)
+            total_time, time_per_eval = time_pyhs3_logpdf(
+                compiled_func, positional_values, mode, N_EVALUATIONS
+            )
 
         if total_time is not None:
             results[("pyhs3", mode)] = {
                 "total_time": total_time,
                 "time_per_eval": time_per_eval,
-                "evaluations_per_sec": N_EVALUATIONS / total_time
+                "evaluations_per_sec": N_EVALUATIONS / total_time,
             }
-            print(f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval*1000:.4f}ms per eval")
-            print(f"  📈 {results[('pyhs3', mode)]['evaluations_per_sec']:.0f} evaluations/second")
+            print(
+                f"  ✅ {N_EVALUATIONS:,} evaluations: {total_time:.4f}s total, {time_per_eval * 1000:.4f}ms per eval"
+            )
+            print(
+                f"  📈 {results[('pyhs3', mode)]['evaluations_per_sec']:.0f} evaluations/second"
+            )
         print()
 
     # Summary comparison
@@ -340,8 +372,10 @@ def main():
         for i, ((package, mode), result) in enumerate(sorted_results, 1):
             speedup = result["time_per_eval"] / fastest_time
             speedup_label = "(baseline)" if speedup == 1.0 else f"{speedup:.1f}x slower"
-            print(f"{i}. {package:15} | {mode:15} | {result['time_per_eval']*1000:8.4f}ms/eval | "
-                  f"{result['evaluations_per_sec']:8.0f} eval/s | {speedup_label}")
+            print(
+                f"{i}. {package:15} | {mode:15} | {result['time_per_eval'] * 1000:8.4f}ms/eval | "
+                f"{result['evaluations_per_sec']:8.0f} eval/s | {speedup_label}"
+            )
 
         print()
         print("Key findings:")
@@ -349,9 +383,15 @@ def main():
         worst_mode = sorted_results[-1][0]
         performance_ratio = sorted_results[-1][1]["time_per_eval"] / fastest_time
 
-        print(f"✅ Fastest: {best_mode[0]} ({best_mode[1]}) - {sorted_results[0][1]['time_per_eval']*1000:.4f}ms per evaluation")
-        print(f"🐌 Slowest: {worst_mode[0]} ({worst_mode[1]}) - {sorted_results[-1][1]['time_per_eval']*1000:.4f}ms per evaluation")
-        print(f"📊 Performance ratio: {performance_ratio:.1f}x difference between fastest and slowest")
+        print(
+            f"✅ Fastest: {best_mode[0]} ({best_mode[1]}) - {sorted_results[0][1]['time_per_eval'] * 1000:.4f}ms per evaluation"
+        )
+        print(
+            f"🐌 Slowest: {worst_mode[0]} ({worst_mode[1]}) - {sorted_results[-1][1]['time_per_eval'] * 1000:.4f}ms per evaluation"
+        )
+        print(
+            f"📊 Performance ratio: {performance_ratio:.1f}x difference between fastest and slowest"
+        )
     else:
         print("❌ No successful timing results obtained")
 

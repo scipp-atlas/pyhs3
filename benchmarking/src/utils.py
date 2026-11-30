@@ -1,28 +1,22 @@
 from __future__ import annotations
 
 import json
+import math
 import resource
 import statistics
-import time
-import psutil
-import matplotlib.pyplot as plt
-import math
 import subprocess
-
-from matplotlib.ticker import (
-    AutoMinorLocator,
-    MaxNLocator,
-)
+import time
 from pathlib import Path
 from typing import Any
 
-from pyhs3 import jaxify
-from pyhs3.model import Model
-from pyhs3.transpile import JaxifiedGraph
-from pyhs3.workspace import Workspace
+import matplotlib.pyplot as plt
+import psutil
+from config import WORKSPACE_LABELS
 from pytensor.tensor.variable import TensorVariable
 
-from config import WORKSPACE_LABELS
+from pyhs3.model import Model
+from pyhs3.workspace import Workspace
+
 
 def get_current_rss_mb() -> float:
     """
@@ -46,9 +40,11 @@ def get_peak_rss_mb() -> float:
     return rss_kb / 1024.0
 
 
-def run_repeated_timing(func, n_runs: int = 5, warmup_runs: int = 1) -> tuple[Any, list[float]]:
+def run_repeated_timing(
+    func, n_runs: int = 5, warmup_runs: int = 1
+) -> tuple[Any, list[float]]:
     """
-    Run the given function multiple times and return 
+    Run the given function multiple times and return
     the result of the last run along with the list of timings for each run.
     """
 
@@ -56,7 +52,7 @@ def run_repeated_timing(func, n_runs: int = 5, warmup_runs: int = 1) -> tuple[An
 
     for _ in range(warmup_runs):
         func()
-    
+
     result = None
 
     for _ in range(n_runs):
@@ -78,11 +74,10 @@ def summarize_timings(timings):
         "wall_time_seconds_mean": statistics.mean(timings),
         "wall_time_seconds_median": statistics.median(timings),
         "wall_time_seconds_std": (
-            statistics.stdev(timings)
-            if len(timings) > 1
-            else 0.0
+            statistics.stdev(timings) if len(timings) > 1 else 0.0
         ),
     }
+
 
 def get_main_sha() -> str:
     """
@@ -118,6 +113,7 @@ def save_json(data, output_path: Path):
             sort_keys=True,
         )
 
+
 def should_plot_metric(
     results: list[dict[str, Any]],
     metric_key: str,
@@ -126,7 +122,6 @@ def should_plot_metric(
 
     values = [result.get(metric_key, 0.0) for result in results]
     return any(value != 0 for value in values)
-
 
 
 def _apply_style() -> None:
@@ -164,7 +159,6 @@ def _apply_style() -> None:
     )
 
 
-
 def _result_label(result: dict[str, Any]) -> str:
     """
     Create a compact multi-line label for one benchmark result.
@@ -184,13 +178,12 @@ def _result_label(result: dict[str, Any]) -> str:
     mode = result.get("mode")
     if mode is not None:
         parts.append(str(mode))
-    
+
     n_evaluations = result.get("n_evaluations")
     if n_evaluations is not None:
         parts.append(f"{n_evaluations} evals")
 
     return "\n".join(parts)
-
 
 
 def _scaled_metric(
@@ -228,7 +221,6 @@ def _scaled_metric(
     return values, errors, metric_label
 
 
-
 def _format_value(value: float, metric_label: str) -> str:
     """
     Format bar labels in readable units.
@@ -248,6 +240,7 @@ def _format_value(value: float, metric_label: str) -> str:
     if abs(value) >= 1:
         return f"{value:.2f}"
     return f"{value:.3g}"
+
 
 def make_bar_plot(
     results: list[dict[str, Any]],
@@ -293,10 +286,7 @@ def make_bar_plot(
     ymax = max(values)
 
     if errors is not None:
-        ymax = max(
-            value + error
-            for value, error in zip(values, errors, strict=False)
-        )
+        ymax = max(value + error for value, error in zip(values, errors, strict=False))
 
     span = ymax - ymin
 
@@ -322,9 +312,7 @@ def make_bar_plot(
             y = value - error - offset
             va = "top"
 
-        if errors is not None and any(
-            error_value != 0 for error_value in errors
-        ):
+        if errors is not None and any(error_value != 0 for error_value in errors):
             label = (
                 f"{_format_value(value, metric_label)} ± "
                 f"{_format_value(error, metric_label)}"
@@ -359,6 +347,7 @@ def load_workspace(workspace_path: Path) -> Workspace:
 
     return Workspace.load(workspace_path)
 
+
 def create_model(
     workspace: Workspace,
     target: str,
@@ -373,6 +362,7 @@ def create_model(
         progress=False,
         mode=mode,
     )
+
 
 def build_log_prob(
     workspace_path: Path,

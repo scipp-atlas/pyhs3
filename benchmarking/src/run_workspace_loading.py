@@ -5,8 +5,6 @@ from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
-from pyhs3.workspace import Workspace
-
 from config import (
     DEFAULT_N_RUNS,
     DEFAULT_WORKSPACE,
@@ -15,15 +13,16 @@ from config import (
 )
 from utils import (
     get_current_rss_mb,
+    get_main_sha,
     get_peak_rss_mb,
     load_workspace,
     make_bar_plot,
     run_repeated_timing,
     save_json,
     summarize_timings,
-    get_main_sha,
 )
 
+from pyhs3.workspace import Workspace
 
 BENCHMARK_NAME = "workspace_loading"
 

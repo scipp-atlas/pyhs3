@@ -98,12 +98,12 @@ def main() -> None:
     print("Transpiling NLL expression to JAX ...")
     jg = jaxify(nll_fixed)
     n_inputs = len(jg.input_names)
-    print(f"  JAX function has {n_inputs} scalar inputs: {sorted(jg.input_names)[:5]} ...")
+    print(
+        f"  JAX function has {n_inputs} scalar inputs: {sorted(jg.input_names)[:5]} ..."
+    )
 
     # Build a sample inputs dict at nominal values.
-    sample_args = [
-        np.float64(init_vals.get(name, 0.0)) for name in jg.input_names
-    ]
+    sample_args = [np.float64(init_vals.get(name, 0.0)) for name in jg.input_names]
 
     print("Tracing JAXpr ...")
     jaxpr = jax.make_jaxpr(jg.fn)(*sample_args)
@@ -113,9 +113,7 @@ def main() -> None:
     print(f"JAX free inputs          : {n_inputs}")
 
     # Primitive breakdown
-    prim_counts: Counter[str] = Counter(
-        str(eqn.primitive) for eqn in jaxpr.eqns
-    )
+    prim_counts: Counter[str] = Counter(str(eqn.primitive) for eqn in jaxpr.eqns)
     print(f"\nTop-20 JAXpr primitives (of {len(prim_counts)} distinct):")
     for prim, cnt in prim_counts.most_common(20):
         pct = 100 * cnt / n_eqns
@@ -128,7 +126,11 @@ def main() -> None:
     try:
         compiled_text = lowered.as_text()
         # Count HLO instructions (rough proxy)
-        hlo_lines = [l.strip() for l in compiled_text.splitlines() if l.strip() and not l.strip().startswith("//")]
+        hlo_lines = [
+            l.strip()
+            for l in compiled_text.splitlines()
+            if l.strip() and not l.strip().startswith("//")
+        ]
         print(f"HLO text lines (rough instruction count): {len(hlo_lines)}")
     except Exception as e:
         print(f"Could not extract HLO text: {e}")

@@ -29,10 +29,10 @@ _MU_GRID_LEN = 31  # same as nll_validation_dihiggs.py
 
 # Compile only a representative sample to show optimizer reduction ratio.
 _SAMPLE_NAMES = [
-    "pdf__background_Run3LM_4",          # simple background
+    "pdf__background_Run3LM_4",  # simple background
     "pdf__ggFHH_kl1p0_mc23e_Run3LM_4",  # HH signal
-    "pdf__ggFH_mc23e_Run3LM_4",          # single-H signal
-    "constr__ATLAS_lumi_run3",           # constraint
+    "pdf__ggFH_mc23e_Run3LM_4",  # single-H signal
+    "constr__ATLAS_lumi_run3",  # constraint
 ]
 
 
@@ -44,9 +44,7 @@ def _symbolic_op_count(model: pyhs3.Model, name: str) -> tuple[int, int]:
     return len(inputs), len(applies)
 
 
-def _compile_sample(
-    model: pyhs3.Model, name: str
-) -> tuple[int, Counter[str]]:
+def _compile_sample(model: pyhs3.Model, name: str) -> tuple[int, Counter[str]]:
     """Compile *name* and return (optimized_op_count, op_type_counter)."""
     dist = model.distributions[name]
     inputs = [v for v in explicit_graph_inputs([dist]) if v.name is not None]
@@ -106,8 +104,12 @@ def main() -> None:
 
     print("\n" + "=" * 77)
     print(f"Channels                    : {n_channels}")
-    print(f"Symbolic inputs total       : {total_inputs}  (avg {total_inputs/n_channels:.0f}/channel)")
-    print(f"Symbolic ops total          : {total_sym}  (avg {total_sym/n_channels:.1f}/channel)")
+    print(
+        f"Symbolic inputs total       : {total_inputs}  (avg {total_inputs / n_channels:.0f}/channel)"
+    )
+    print(
+        f"Symbolic ops total          : {total_sym}  (avg {total_sym / n_channels:.1f}/channel)"
+    )
     print(f"Distinct symbolic op counts : {dict(sorted(sym_counts.items()))}")
     print(f"Distinct input counts       : {dict(sorted(input_counts.most_common()))}")
 
@@ -115,17 +117,23 @@ def main() -> None:
     print(f"  Compiled fn invocations   : {n_channels}")
     print(f"  Symbolic ops in-flight    : {total_sym}")
 
-    print(f"\nFull NLL scan ({_MU_GRID_LEN} mu values × {n_channels} channels = {_MU_GRID_LEN * n_channels} calls):")
+    print(
+        f"\nFull NLL scan ({_MU_GRID_LEN} mu values × {n_channels} channels = {_MU_GRID_LEN * n_channels} calls):"
+    )
     print(f"  Total fn invocations      : {_MU_GRID_LEN * n_channels}")
     print(f"  Total symbolic ops        : {_MU_GRID_LEN * total_sym}")
 
     # ------------------------------------------------------------------ #
     # Compile sample distributions to show optimizer reduction             #
     # ------------------------------------------------------------------ #
-    print(f"\n\nCompiling {len(_SAMPLE_NAMES)} sample distributions (shows optimizer ratio) ...")
-    print("{:<50s} {:>8s} {:>9s} {:>8s}  {:<s}".format(
-        "Distribution", "sym ops", "opt ops", "ratio", "optimized op types"
-    ))
+    print(
+        f"\n\nCompiling {len(_SAMPLE_NAMES)} sample distributions (shows optimizer ratio) ..."
+    )
+    print(
+        "{:<50s} {:>8s} {:>9s} {:>8s}  {:<s}".format(
+            "Distribution", "sym ops", "opt ops", "ratio", "optimized op types"
+        )
+    )
     print("-" * 100)
 
     for name in _SAMPLE_NAMES:

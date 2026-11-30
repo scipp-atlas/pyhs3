@@ -39,13 +39,16 @@ def validate_workspace(workspace: Workspace) -> dict[str, int | str]:
     """
 
     if workspace.distributions is None or len(workspace.distributions) == 0:
-        raise ValueError("Workspace does not contain distributions")
+        msg = "Workspace does not contain distributions"
+        raise ValueError(msg)
 
     if workspace.likelihoods is None or len(workspace.likelihoods) == 0:
-        raise ValueError("Workspace does not contain likelihoods")
+        msg = "Workspace does not contain likelihoods"
+        raise ValueError(msg)
 
     if workspace.data is None or len(workspace.data) == 0:
-        raise ValueError("Workspace does not contain data")
+        msg = "Workspace does not contain data"
+        raise ValueError(msg)
 
     return {
         "metadata_hs3_version": workspace.metadata.hs3_version,
@@ -235,7 +238,8 @@ def main() -> None:
     args = parse_args()
 
     if args.n_runs < 1:
-        raise ValueError("--n-runs must be at least 1")
+        msg = "--n-runs must be at least 1"
+        raise ValueError(msg)
 
     results = []
 

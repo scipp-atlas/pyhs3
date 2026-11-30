@@ -11,6 +11,7 @@ This script explores:
 from __future__ import annotations
 
 import time
+import traceback
 
 import numpy as np
 import pytensor.tensor as pt
@@ -29,9 +30,7 @@ def create_vectorized_poisson(
 
     # Convert to probabilities and take product
     probs = pt.exp(log_probs)
-    result = pt.prod(probs)
-
-    return result
+    return pt.prod(probs)
 
 
 def create_individual_poissons(
@@ -49,9 +48,7 @@ def create_individual_poissons(
         individual_probs.append(prob)
 
     # Product of individual probabilities
-    result = pt.prod(pt.stack(individual_probs))
-
-    return result
+    return pt.prod(pt.stack(individual_probs))
 
 
 def create_hybrid_approach(
@@ -64,9 +61,7 @@ def create_hybrid_approach(
     log_probs = x * pt.log(rates_tensor) - rates_tensor - pt.gammaln(x + 1)
 
     # Sum log probabilities and exponentiate (more numerically stable)
-    result = pt.exp(pt.sum(log_probs))
-
-    return result
+    return pt.exp(pt.sum(log_probs))
 
 
 def create_parameterized_vectorized(
@@ -380,7 +375,7 @@ def main():
 
     # Run analyses
     try:
-        vectorized, individual, hybrid = analyze_computational_graphs()
+        _vectorized, _individual, _hybrid = analyze_computational_graphs()
         test_numerical_equivalence()
         benchmark_performance()
         analyze_optimization_differences()
@@ -388,8 +383,6 @@ def main():
 
     except Exception as e:
         print(f"Error during analysis: {e}")
-        import traceback
-
         traceback.print_exc()
 
     print("=" * 60)

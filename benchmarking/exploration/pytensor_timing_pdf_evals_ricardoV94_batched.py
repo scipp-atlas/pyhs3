@@ -83,7 +83,6 @@ def time_numba_stats(x_vals, mu_val, sigma_val, n_evals):
     if not HAS_NUMBA_STATS:
         return None, None
 
-    x_val = x_vals.item()
     sigma_val = sigma_val.item()
 
     # Setup function for timeit (includes JIT warm-up)

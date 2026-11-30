@@ -66,7 +66,7 @@ def test_individual_scalability():
 
             # Create individual Poisson probabilities
             individual_probs = []
-            for i, rate in enumerate(rates_list):
+            for rate in rates_list:
                 log_prob = x * pt.log(rate) - rate - pt.gammaln(x + 1)
                 prob = pt.exp(log_prob)
                 individual_probs.append(prob)

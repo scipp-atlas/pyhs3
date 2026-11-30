@@ -44,16 +44,20 @@ def validate_model(model: Model) -> dict[str, Any]:
     """
 
     if model is None:
-        raise ValueError("Model creation returned None")
+        msg = "Model creation returned None"
+        raise ValueError(msg)
 
     if not hasattr(model, "log_prob"):
-        raise ValueError("Model does not expose log_prob")
+        msg = "Model does not expose log_prob"
+        raise ValueError(msg)
 
     if not hasattr(model, "data"):
-        raise ValueError("Model does not expose data")
+        msg = "Model does not expose data"
+        raise ValueError(msg)
 
     if not hasattr(model, "free_params"):
-        raise ValueError("Model does not expose free_params")
+        msg = "Model does not expose free_params"
+        raise ValueError(msg)
 
     return {
         "model_type": type(model).__name__,
@@ -345,7 +349,8 @@ def main() -> None:
     args = parse_args()
 
     if args.n_runs < 1:
-        raise ValueError("--n-runs must be at least 1")
+        msg = "--n-runs must be at least 1"
+        raise ValueError(msg)
 
     results = []
 

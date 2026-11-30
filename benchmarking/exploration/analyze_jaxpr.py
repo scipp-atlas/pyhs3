@@ -1,4 +1,3 @@
-# ruff: noqa: T201
 """Count JAXpr equations for the pyhs3 NLL function on the diHiggs bbyy workspace.
 
 Mirrors the baking strategy from examples/profile_scan_atlas_dihiggs.py:
@@ -53,7 +52,6 @@ def main() -> None:
     ws_path = skhep_testdata_path("test_hs3_unbinned_pyhs3_validation_issue41.json")
     print(f"Loading workspace from {Path(ws_path).name} ...")
     ws = pyhs3.Workspace.load(ws_path)
-    analysis = ws.analyses["CombinedPdf_combData"]
 
     print(f"Loading cached model from {_MODEL_CACHE} ...")
     with _MODEL_CACHE.open("rb") as f:

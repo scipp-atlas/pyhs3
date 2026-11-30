@@ -1,4 +1,3 @@
-# ruff: noqa: T201
 """Analyze PyTensor symbolic graph complexity for the ATLAS diHiggs bbyy workspace.
 
 For each distribution used in the NLL scan, reports the symbolic Apply-node count
@@ -76,7 +75,7 @@ def main() -> None:
         if getattr(d, "type", None) == "unbinned" and "binned" not in d.name
     ]
     channel_dist_names: list[str] = []
-    for dist_obj, datum in zip(likelihood.distributions, unbinned, strict=False):
+    for dist_obj, _datum in zip(likelihood.distributions, unbinned, strict=False):
         dist_name = dist_obj if isinstance(dist_obj, str) else dist_obj.name
         channel_dist_names.append(dist_name)
 
@@ -118,7 +117,7 @@ def main() -> None:
     print(f"  Symbolic ops in-flight    : {total_sym}")
 
     print(
-        f"\nFull NLL scan ({_MU_GRID_LEN} mu values × {n_channels} channels = {_MU_GRID_LEN * n_channels} calls):"
+        f"\nFull NLL scan ({_MU_GRID_LEN} mu values x {n_channels} channels = {_MU_GRID_LEN * n_channels} calls):"
     )
     print(f"  Total fn invocations      : {_MU_GRID_LEN * n_channels}")
     print(f"  Total symbolic ops        : {_MU_GRID_LEN * total_sym}")

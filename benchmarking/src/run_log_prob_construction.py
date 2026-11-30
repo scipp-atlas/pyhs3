@@ -54,10 +54,12 @@ def validate_log_prob(log_prob: TensorVariable) -> dict[str, Any]:
     """
 
     if log_prob is None:
-        raise ValueError("log_prob construction returned None")
+        msg = "log_prob construction returned None"
+        raise ValueError(msg)
 
     if not isinstance(log_prob, TensorVariable):
-        raise TypeError(f"Expected TensorVariable, got {type(log_prob).__name__}")
+        msg = f"Expected TensorVariable, got {type(log_prob).__name__}"
+        raise TypeError(msg)
 
     return {
         "log_prob_type": type(log_prob).__name__,
@@ -324,7 +326,8 @@ def main() -> None:
     args = parse_args()
 
     if args.n_runs < 1:
-        raise ValueError("--n-runs must be at least 1")
+        msg = "--n-runs must be at least 1"
+        raise ValueError(msg)
 
     results = []
 

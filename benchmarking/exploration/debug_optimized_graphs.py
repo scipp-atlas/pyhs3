@@ -8,7 +8,10 @@ from __future__ import annotations
 import numpy as np
 import pytensor.tensor as pt
 from pytensor import function
+from pytensor.graph.fg import FunctionGraph
+from pytensor.graph.rewriting.basic import out2in
 from pytensor.printing import debugprint
+from pytensor.tensor.rewriting.basic import constant_folding
 
 
 def create_small_test_case():
@@ -92,10 +95,6 @@ def analyze_optimization_stages():
     debugprint(individual)
 
     # Apply specific optimization passes manually
-    from pytensor.graph.fg import FunctionGraph
-    from pytensor.graph.rewriting.basic import out2in
-    from pytensor.tensor.rewriting.basic import constant_folding
-
     # Create a function graph
     fg = FunctionGraph([], [individual])
 
@@ -219,7 +218,6 @@ def detailed_node_analysis():
         # Show the operations in order
         print("Operations in graph:")
         for i, node in enumerate(fgraph.apply_nodes):
-            inputs_info = [str(inp.type) for inp in node.inputs]
             print(f"  {i}: {type(node.op).__name__} - inputs: {len(node.inputs)}")
 
     analyze_nodes(f_vec.maker.fgraph, "VECTORIZED")

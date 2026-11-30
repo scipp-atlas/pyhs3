@@ -282,7 +282,7 @@ def make_bar_plot(
 
     ax.grid(axis="y", alpha=0.3)
 
-    ymin = min(0.0, min(values))
+    ymin = min(0.0, *values)
     ymax = max(values)
 
     if errors is not None:

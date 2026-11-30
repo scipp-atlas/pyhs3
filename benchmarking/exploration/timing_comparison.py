@@ -13,7 +13,9 @@ The comparison uses the rf501_simultaneouspdf example for consistency.
 
 from __future__ import annotations
 
+import sys
 import timeit
+import traceback
 from pathlib import Path
 
 import jax
@@ -23,6 +25,7 @@ import pytensor.compile
 from pytensor.graph.fg import FunctionGraph
 from pytensor.graph.traversal import explicit_graph_inputs
 from pytensor.link.jax.dispatch import jax_funcify
+from pytensor.tensor.variable import TensorVariable
 
 # Try to import ROOT
 try:
@@ -42,7 +45,7 @@ try:
 except ImportError:
     HAS_PYHS3 = False
     print("Error: pyhs3 not available")
-    exit(1)
+    sys.exit(1)
 
 
 # Configuration
@@ -161,7 +164,7 @@ def build_pyhs3_model(mode: str):
         compiled_func = model._get_compiled_function("model")
 
         # Get inputs in the order expected by the compiled function
-        inputs = [var for var in explicit_graph_inputs([dist])]
+        inputs = list(explicit_graph_inputs([dist]))
 
         # Build positional argument list in the correct order (once, outside timing loop)
         # Convert to numpy arrays for proper PyTensor/JAX/Numba handling
@@ -171,8 +174,6 @@ def build_pyhs3_model(mode: str):
 
     except Exception as e:
         print(f"  ❌ {mode} model build failed: {e}")
-        import traceback
-
         traceback.print_exc()
         return None, None
 
@@ -216,7 +217,7 @@ def time_jax_transpile_logpdf(
 ) -> tuple[float, float]:
 
     dist = model.distributions[name]
-    inputs: list[TensorVar] = [var for var in explicit_graph_inputs([dist])]
+    inputs: list[TensorVariable] = list(explicit_graph_inputs([dist]))
 
     fgraph = FunctionGraph(inputs=inputs, outputs=[dist], clone=True)
     pytensor.compile.mode.JAX.optimizer.rewrite(fgraph)

@@ -451,8 +451,6 @@ def main():
     # plot seperate regions of nll curves
     # plot total nll curve over all parameter sets
 
-    breakpoint()
-
 
 if __name__ == "__main__":
     main()

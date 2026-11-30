@@ -63,7 +63,7 @@ _DEFAULT_SCAN = _WS_SCRIPTS / "scans" / f"{_DEFAULT_STEM}_muscan.json"
 _PLOT_DEFAULT = object()
 
 
-def _default_nll_plot_path(results: list[dict]) -> Path:
+def _default_nll_plot_path(_results: list[dict]) -> Path:
     """Default PDF path: ``<workspace stem>_nlls.pdf`` next to this script.
 
     Uses the first workspace's name when several are plotted together.
@@ -71,7 +71,7 @@ def _default_nll_plot_path(results: list[dict]) -> Path:
     return _HERE / "all_nll_comparisons.pdf"
 
 
-def _default_resid_plot_path(results: list[dict]) -> Path:
+def _default_resid_plot_path(_results: list[dict]) -> Path:
     return _HERE / "residual_comparison.pdf"
 
 
@@ -283,7 +283,7 @@ def main() -> None:
             )
             plot_nll_curves([result], out)
         if args.plot_resid is not None:
-            from plot_residuals import plot_residual_and_offset
+            from plot_residuals import plot_residual_and_offset  # noqa: PLC0415
 
             out = (
                 _default_resid_plot_path([result])
@@ -311,7 +311,7 @@ def main() -> None:
         plot_nll_curves(results, out)
 
     if args.plot_resid is not None:
-        from plot_residuals import plot_residual_and_offset
+        from plot_residuals import plot_residual_and_offset  # noqa: PLC0415
 
         out = (
             _default_resid_plot_path(results)

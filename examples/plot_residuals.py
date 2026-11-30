@@ -23,7 +23,7 @@ FIELDS = ["channels", "bkg", "sig", "shape", "np", "constr", "yield"]
 def parse_workspace(workspace: str) -> dict[str, str]:
     """Split a workspace filename into its named fields."""
     stem = Path(workspace).stem  # drops the ".json"
-    return dict(zip(FIELDS, stem.split("_")))
+    return dict(zip(FIELDS, stem.split("_"), strict=False))
 
 
 def value_of(token: str) -> str:
@@ -125,7 +125,7 @@ def plot_residual_and_offset(
     else:  # default: preserve the original sort by max residual
         rows.sort(key=lambda r: r[1])
 
-    diffs, resids, workspaces, names, values = zip(*rows)
+    diffs, resids, workspaces, names, values = zip(*rows, strict=False)
     # diffs = [abs(diff) for diff in diffs]
 
     axis_label = label_field if isinstance(label_field, str) else ", ".join(label_field)

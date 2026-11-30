@@ -120,7 +120,7 @@ def lookup_qf_nll(
 
 
 def workspace_event_counts(ws_json: dict) -> tuple[int, float, int]:
-    """(n_channels, sum-of-weights, raw entry count) for te analysis likelihood.
+    """(n_channels, sum-of-weights, raw entry count) for the analysis likelihood.
 
     ``n_channels`` is the number of distributions in the ``_ANALYSIS``
     likelihood; ``sum-of-weights`` is the total event weight across its datasets
@@ -237,7 +237,7 @@ def load_compiled_fn(cache_dir: Path):
 
     if not isinstance(cached, tuple):
         msg = f"Unexpected cache type: {type(cached)}"
-        raise ValueError(msg)
+        raise TypeError(msg)
     if (
         len(cached) == 2
         and isinstance(cached[0], str)

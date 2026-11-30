@@ -12,7 +12,7 @@ Run:     python examples/minimization_dihiggs.py
 from __future__ import annotations
 
 import argparse
-import datetime
+import datetime as dt
 import json
 import pickle
 import time
@@ -828,7 +828,7 @@ def make_run_dir() -> Path:
     runs_root = Path("runs")
     runs_root.mkdir(exist_ok=True)
 
-    tag = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    tag = dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
     run_dir = runs_root / tag
     run_dir.mkdir()
 

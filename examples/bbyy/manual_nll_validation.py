@@ -218,7 +218,7 @@ def nz_weighted_entries(entries, weights):
 
 def build_histogram(points, bins, range, figname=None):
     if figname:
-        fig = plt.figure(num=figname)
+        plt.figure(num=figname)
     hist, bin_edges = np.histogram(points, bins=bins, range=range)
     bin_centers = 0.5 * (bin_edges[1:] + bin_edges[:-1])
     width = bin_edges[1] - bin_edges[0]
@@ -227,10 +227,11 @@ def build_histogram(points, bins, range, figname=None):
 
 def plot_histogram_from_bins(heights, num_bins, data_range, figname=None):
     if figname:
-        fig = plt.figure(num=figname)
+        plt.figure(num=figname)
     x_min, x_max = data_range
     if len(heights) != num_bins:
-        raise ValueError("Length of heights must match num_bins.")
+        msg = "Length of heights must match num_bins."
+        raise ValueError(msg)
 
     bin_edges = np.linspace(x_min, x_max, num_bins + 1)
     bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
@@ -257,8 +258,8 @@ def plot_dist(
         for x in xs
     ]
 
-    sorted_pairs = sorted(zip(xs, ys), key=lambda p: p[0])
-    xs, ys = zip(*sorted_pairs) if sorted_pairs else ([], [])
+    sorted_pairs = sorted(zip(xs, ys, strict=False), key=lambda p: p[0])
+    xs, ys = zip(*sorted_pairs, strict=False) if sorted_pairs else ([], [])
 
     plt.figure(plot_name)
     plt.title(plot_name)
@@ -375,16 +376,14 @@ def main():
 
     # calculate nll values
 
-    i = 0
-    for mu in test_mus:
-        i += 1
+    for i, mu in enumerate(test_mus, start=1):
         s = f"({i}/{len(test_mus)})"
         print(f"computing nll given mu = {mu}{s:>{20}}")
         parameters["mu_HH"] = mu
         nlls = []
         unconstrained_nlls = []
-        for j, (topdist, data_set) in enumerate(
-            zip(like.distributions, unbinned_filtered)
+        for topdist, data_set in zip(
+            like.distributions, unbinned_filtered, strict=False
         ):
             # print(f"building dist {dist_name} {i}/{len(like.distributions)}")
             unconstrained_dist = ws.distributions[topdist.factors[0]]
@@ -393,7 +392,7 @@ def main():
             nll = 0
             unll = 0
 
-            print(f"datset = {data_set.name}")
+            print(f"dataset = {data_set.name}")
             for val in nz_weighted_entries(data_set.entries, data_set.weights):
                 temp = {**parameters, data_set.axes[0].name: [val]}
                 unconstrained_contribution = (
@@ -414,7 +413,7 @@ def main():
 
             nlls.append(nll)
             unconstrained_nlls.append(unll)
-        # 4/3: make plot of nll minimization overlayed with alex wangs values, both with min set to zero for scale
+        # 4/3: make plot of nll minimization overlaid with alex wangs values, both with min set to zero for scale
 
         nll_given_mu.append(np.sum(nlls))
         nll_given_mu_without_constraints.append(np.sum(unconstrained_nlls))
@@ -448,7 +447,7 @@ def main():
     plt.legend()
     plt.savefig("nll_comparison.pdf")
 
-    # plot seperate regions of nll curves
+    # plot separate regions of nll curves
     # plot total nll curve over all parameter sets
 
 

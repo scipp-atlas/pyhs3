@@ -22,7 +22,7 @@ import threading
 import time
 from itertools import product
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import psutil
@@ -285,7 +285,7 @@ class ResourceSampler:
             self._cpu_samples.append(cpu)
             self._stop.wait(interval)
 
-    def __enter__(self) -> ResourceSampler:
+    def __enter__(self) -> Self:
         self.rss_before_mb = self._proc.memory_info().rss / 2**20
         self._thread = threading.Thread(target=self._sample_loop, daemon=True)
         self._thread.start()

@@ -187,8 +187,8 @@ extra (``pip install pyhs3[jax]``):
     >>> nll_graph = pyhs3.jaxify(-2 * fit_model.log_prob)
     >>> nll_value = nll_graph(**fit_model.data, **fit_model.free_params)[0]
     >>> nll_value.shape
-    (1,)
-    >>> print(f"-2 log L = {float(nll_value[0]):.4f}")  # doctest: +ELLIPSIS
+    ()
+    >>> print(f"-2 log L = {float(nll_value):.4f}")  # doctest: +ELLIPSIS
     -2 log L = ...
 
 .. warning::
@@ -295,7 +295,7 @@ value to its input variable's dtype covers both:
     >>> point = {**fit_model.data, **fit_model.free_params}
     >>> nll_args = [np.asarray(point[v.name], dtype=v.dtype) for v in nll_inputs]
     >>> fast_log_prob(*nll_args).shape
-    (1,)
+    ()
 
 See :doc:`/howto/fit_model` for passing a jaxified ``log_prob`` to a
 minimizer, and :meth:`~pyhs3.Model.pars` and :attr:`~pyhs3.Model.log_prob` for

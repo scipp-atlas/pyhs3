@@ -166,3 +166,6 @@ Thumbs.db
 # Claude Code local runtime state
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
+
+# Model/compile caches written by examples/exploring_minimization.py
+*.cache.pkl

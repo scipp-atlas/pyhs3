@@ -60,6 +60,7 @@ BernsteinPolyDist = mathematical.BernsteinPolyDist
 CrystalBallDist = physics.CrystalBallDist
 AsymmetricCrystalBallDist = physics.AsymmetricCrystalBallDist
 ArgusDist = physics.ArgusDist
+BukinDist = physics.BukinDist
 RelativisticBreitWignerDist = physics.RelativisticBreitWignerDist
 
 # CMS-specific distributions
@@ -74,6 +75,7 @@ __all__ = [
     "AsymmetricCrystalBallDist",
     "BatchableDistribution",
     "BernsteinPolyDist",
+    "BukinDist",
     "CrystalBallDist",
     "Distribution",
     "Distributions",

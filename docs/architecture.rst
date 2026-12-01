@@ -1,12 +1,17 @@
 Architecture Overview
 =====================
 
-This guide provides a high-level overview of the pyhs3 architecture to help contributors understand the codebase structure.
+This guide gives contributors a map of the pyhs3 codebase: what each part is
+responsible for and where to look for it. It deliberately stays at the level of
+modules and concepts. For the individual classes, parameters and supported
+types, see :doc:`/reference/api`, which is generated from the docstrings and so
+stays current.
 
 Project Goals
 -------------
 
-pyhs3 is a pure-Python implementation of the HS3 (High-level Statistics Serialization Standard) specification that:
+pyhs3 is a pure-Python implementation of the HS3 (HEP Statistics
+Serialization Standard) specification that:
 
 - Deserializes HS3 JSON to Python objects
 - Builds computational graphs using PyTensor for automatic differentiation
@@ -16,123 +21,42 @@ pyhs3 is a pure-Python implementation of the HS3 (High-level Statistics Serializ
 Core Concepts
 -------------
 
-The architecture follows the HS3 specification structure:
+The architecture follows the HS3 specification structure.
 
 Workspace
 ~~~~~~~~~
 
-The ``Workspace`` is the top-level container that holds all components of a statistical analysis:
-
-- **Metadata**: Version and configuration information
-- **Distributions**: Probability distributions (PDFs)
-- **Functions**: Mathematical functions and transformations
-- **Domains**: Parameter bounds and constraints
-- **Parameter Points**: Named parameter sets (values, errors, bounds)
-- **Data**: Observable data for fits
-- **Likelihoods**: Likelihood definitions combining distributions and data
-- **Analyses**: Complete analysis specifications
-
-Located in: ``src/pyhs3/workspace.py``
+The ``Workspace`` (``src/pyhs3/workspace.py``) is the top-level container that
+holds all components of a statistical analysis: metadata, distributions,
+functions, domains, parameter points, data, likelihoods and analyses. Each
+component kind has its own module or package under ``src/pyhs3/`` (for example
+``domains.py``, ``parameter_points.py``, ``data.py``, ``likelihoods.py``,
+``analyses.py``).
 
 Model
 ~~~~~
 
-The ``Model`` is built from a ``Workspace`` and represents a compiled computational graph:
-
-- Converts symbolic expressions to PyTensor ops
-- Manages parameter ordering and dependencies
-- Provides methods for PDF evaluation (``logpdf``, ``pdf``)
-- Handles parameter transformations and constraints
-
-Located in: ``src/pyhs3/model.py``
+The ``Model`` (``src/pyhs3/model.py``) is built from a ``Workspace`` for a
+given analysis or likelihood and holds the PyTensor graph of the model. It
+evaluates individual distributions, builds the joint log-probability of a
+likelihood, and compiles the negative log-likelihood for minimizers
+(``src/pyhs3/compiled.py``).
 
 Distributions
 ~~~~~~~~~~~~~
 
-Distributions represent probability density functions. The distribution system is hierarchical:
-
-**Base Classes** (``src/pyhs3/distributions/core.py``):
-
-- ``Distribution``: Abstract base for all distributions
-- ``Distributions``: Container for managing multiple distributions
-
-**Distribution Types**:
-
-- **Basic** (``basic.py``): Gaussian, Poisson, Exponential, Uniform, etc.
-- **Mathematical** (``mathematical.py``): LogNormal, Gamma, Beta, etc.
-- **Physics** (``physics.py``): CrystalBall, Landau (particle physics specific)
-- **CMS** (``cms.py``): CMS experiment specific distributions
-- **Composite** (``composite.py``): Product, Mixture, Sum distributions
-- **Histogram** (``histogram.py``): Binned data distributions with interpolation
-
-**Distribution Architecture:**
-
-Each distribution separates the main probability model from extended likelihood terms:
-
-- **likelihood(context)**: Main probability density function (abstract - must implement)
-
-  - Core PDF/PMF implementation
-  - Examples: Gaussian PDF, Poisson PMF, exponential decay
-
-- **extended_likelihood(context, data)**: Additional constraint/extended terms (optional)
-
-  - Default: returns ``1.0`` (no additional terms)
-  - Override for constraint terms (HistFactory) or extended ML fits (MixtureDist)
-
-- **expression(context)**: Complete probability (concrete - do not override)
-
-  - Automatically combines: ``likelihood() * extended_likelihood()``
-  - Ensures distributions are self-contained
-
-- **log_expression(context)**: Log probability (concrete - do not override)
-
-  - Combines in log space: ``log(likelihood()) + log(extended_likelihood())``
-  - Used for numerical stability in optimization
-
-This architecture ensures:
-
-- Clear separation between main model and auxiliary terms
-- Self-contained distributions that work correctly in tests and direct usage
-- Automatic inclusion of constraint terms without manual Model-level combination
+Distributions represent probability densities. The abstract base classes live
+in ``src/pyhs3/distributions/core.py``; concrete types are grouped by theme in
+the other modules of ``src/pyhs3/distributions/``, with HistFactory in its own
+subpackage. :doc:`defining_components` describes the methods a distribution
+implements and how they combine into the main and extended likelihood terms.
 
 Functions
 ~~~~~~~~~
 
-Functions provide parameterized transformations and calculations:
-
-**Base Classes** (``src/pyhs3/functions/core.py``):
-
-- ``Function``: Abstract base for all functions
-- ``Functions``: Container for managing multiple functions
-
-**Function Types** (``src/pyhs3/functions/standard.py``):
-
-- ``GenericFunction``: Custom expressions using SymPy
-- ``InterpolationFunction``: Multi-dimensional interpolation
-- ``ProductFunction``: Product of multiple functions
-- ``SumFunction``: Sum of multiple functions
-- ``ProcessNormalizationFunction``: HistFactory normalization (``src/pyhs3/distributions/histfactory/``)
-
-Domains
-~~~~~~~
-
-Domains define parameter spaces and constraints:
-
-- ``Axis``: Single parameter with min/max bounds
-- ``ProductDomain``: Multi-dimensional parameter space
-
-Located in: ``src/pyhs3/domains.py``
-
-Parameter Points
-~~~~~~~~~~~~~~~~
-
-Parameter management system:
-
-- ``ParameterPoint``: Single parameter with value, bounds, error
-- ``ParameterSet``: Named collection of parameters
-- ``ParameterPoints``: Container for multiple parameter sets
-
-Located in: ``src/pyhs3/parameter_points.py``
+Functions provide parameterized transformations and calculations. The base
+classes live in ``src/pyhs3/functions/core.py`` and the concrete types in the
+other modules of ``src/pyhs3/functions/``.
 
 Project Structure
 -----------------
@@ -140,91 +64,19 @@ Project Structure
 .. code-block:: text
 
    pyhs3/
-   ├── src/pyhs3/                    # Source code
-   │   ├── __init__.py               # Public API (Workspace, Model)
-   │   ├── workspace.py              # Workspace class
-   │   ├── model.py                  # Model class
-   │   ├── core.py                   # Backward-compatibility shim
-   │   ├── base.py                   # Base classes and utilities
-   │   ├── context.py                # PyTensor context management
-   │   ├── networks.py               # Computational graph construction
-   │   ├── generic_parse.py          # SymPy expression parsing
-   │   ├── exceptions.py             # Custom exceptions
-   │   ├── logging.py                # Logging configuration
-   │   ├── metadata.py               # Metadata handling
-   │   ├── domains.py                # Domain definitions
-   │   ├── parameter_points.py       # Parameter management
-   │   ├── data.py                   # Data handling
-   │   ├── likelihoods.py            # Likelihood definitions
-   │   ├── analyses.py               # Analysis specifications
-   │   ├── distributions/            # Distribution implementations
-   │   │   ├── __init__.py           # Distribution exports
-   │   │   ├── core.py               # Base distribution classes
-   │   │   ├── basic.py              # Basic distributions
-   │   │   ├── mathematical.py       # Mathematical distributions
-   │   │   ├── physics.py            # Physics distributions
-   │   │   ├── cms.py                # CMS-specific distributions
-   │   │   ├── composite.py          # Composite distributions
-   │   │   ├── histogram.py          # Histogram distributions
-   │   │   └── histfactory/          # HistFactory support
-   │   │       ├── __init__.py
-   │   │       └── modifiers.py      # HistFactory modifiers
-   │   └── functions/                # Function implementations
-   │       ├── __init__.py           # Function exports
-   │       ├── core.py               # Base function classes
-   │       └── standard.py           # Standard functions
-   │
-   ├── tests/                        # Test suite
-   │   ├── test_distributions.py     # Distribution tests
-   │   ├── test_functions.py         # Function tests
-   │   ├── test_workspace.py         # Workspace tests
-   │   ├── test_histfactory.py       # HistFactory tests
-   │   ├── test_cross_distribution_dependencies.py
-   │   └── test_histfactory/         # Test data
-   │
-   ├── docs/                         # Documentation
-   │   ├── conf.py                   # Sphinx configuration
-   │   ├── index.rst                 # Documentation index
-   │   ├── tutorial/                 # Diataxis: tutorial
-   │   ├── howto/                    # Diataxis: how-to guides
-   │   ├── reference/                # Diataxis: reference (api.rst)
-   │   ├── explanation/              # Diataxis: explanation
-   │   ├── broadcasting.rst          # Broadcasting guide
-   │   ├── defining_components.rst   # Component definition
-   │   ├── CONTRIBUTING.md           # Contributor guide
-   │   ├── testing.rst               # Testing guide
-   │   ├── development.rst           # Development workflow
-   │   └── architecture.rst          # This file
-   │
-   ├── pyproject.toml                # Project configuration
-   ├── noxfile.py                    # Nox automation
-   ├── .pre-commit-config.yaml       # Pre-commit hooks
-   ├── README.rst                    # Project README
-   └── LICENSE                       # Apache 2.0 license
+   ├── src/pyhs3/        # Source code; one module or package per HS3 component
+   │   ├── distributions/
+   │   ├── functions/
+   │   ├── hifa/         # pyhf (HiFa) JSON conversion
+   │   ├── cli/          # The pyhs3 command-line interface
+   │   └── typing/       # Shared type aliases
+   ├── tests/            # Test suite and test workspaces
+   ├── docs/             # This documentation (Sphinx)
+   ├── pyproject.toml    # Package metadata, dependencies, tool configuration
+   └── pixi.toml         # Development environments and tasks
 
-Key Dependencies
-----------------
-
-Core Dependencies
-~~~~~~~~~~~~~~~~~
-
-- **pytensor**: Tensor computation and automatic differentiation
-- **numpy**: Numerical computing
-- **sympy**: Symbolic mathematics (for expression parsing)
-- **pydantic**: Data validation and serialization
-- **rustworkx**: Graph algorithms (dependency management)
-- **rich**: Terminal formatting
-
-Development Dependencies
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-- **pytest**: Testing framework
-- **pytest-cov**: Coverage reporting
-- **mypy**: Static type checking
-- **ruff**: Linting and formatting
-- **pre-commit**: Git hooks
-- **sphinx**: Documentation generation
-- **nox**: Task automation
+The dependencies are declared in ``pyproject.toml``; :doc:`development`
+describes the development environments.
 
 Data Flow
 ---------
@@ -244,107 +96,68 @@ The typical flow through pyhs3:
 
    - Pydantic validates structure and types
    - Custom validators check constraints
-   - Parameter references are resolved
+   - References between components are resolved
 
 3. **Graph Construction**
 
    .. code-block:: python
 
-      # Build computational graph (target is required -- no no-argument form)
-      model = ws.model(0)
+      # Build the computational graph for an analysis
+      model = ws.model(ws.analyses["my_analysis"])
 
-   - Distributions converted to PyTensor ops
-   - Functions resolved and linked
-   - Dependencies tracked via rustworkx graph
-   - Parameters ordered topologically
+   - Components are linked through a dependency graph
+   - Distributions and functions are converted to PyTensor ops in dependency
+     order
 
 4. **Evaluation**
 
    .. code-block:: python
 
-      # Evaluate PDF
+      # Evaluate one distribution
       result = model.logpdf("dist_name", **parameters)
+
+      # Or compile the negative log-likelihood for a minimizer
+      nll = model.compile_nll()
 
    - PyTensor compiles optimized computation
    - Automatic differentiation available
    - Batch evaluation supported via broadcasting
 
+:doc:`/explanation/building_a_model` explains these steps from the user's side.
+
 Computational Graph
 -------------------
-
-pyhs3 builds a computational graph using PyTensor:
-
-Graph Nodes
-~~~~~~~~~~~
-
-- **Parameters**: Input variables
-- **Functions**: Transformations and calculations
-- **Distributions**: PDF evaluations
-- **Constraints**: Parameter bounds and relationships
 
 Graph Construction
 ~~~~~~~~~~~~~~~~~~
 
-Located in ``src/pyhs3/networks.py`` (steps 1 to 3) and
-``Model._build_dependency_graph`` in ``src/pyhs3/model.py`` (steps 3 to 6):
+``src/pyhs3/networks.py`` and ``Model._build_dependency_graph`` in
+``src/pyhs3/model.py`` build the graph:
 
-1. Parse all components (distributions, functions, parameters)
-2. Build dependency graph with rustworkx
-3. Plan families: instances of a
-   :class:`~pyhs3.functions.BatchableFunction` or
-   :class:`~pyhs3.distributions.BatchableDistribution` type that feed the same
-   root distribution become one ``"family"`` node, and each member is rewired
-   to depend on it (``plan_families``; see
-   :doc:`explanation/batched_families`). Each group's exclusion check runs on
-   the graph as already rewired by earlier families, which is what keeps
-   families of different types out of a cycle, so do not compute the ancestry
-   once before rewiring
+1. Collect all components (distributions, functions, parameters)
+2. Build a dependency graph with rustworkx
+3. Group instances of batchable types into families (see
+   :doc:`explanation/batched_families`)
 4. Topologically sort to determine evaluation order, keeping only the nodes the
    likelihood needs when the model has one
-5. Convert to PyTensor ops maintaining dependencies; a family node builds all
-   its members with one ``batch_expressions`` (functions) or
-   ``batch_log_expressions`` (distributions) call
+5. Convert each node to PyTensor ops in that order
 6. Compile for efficient evaluation
 
-Context Management
-~~~~~~~~~~~~~~~~~~
-
-Located in ``src/pyhs3/context.py``:
-
-- Manages PyTensor compilation modes (CVM, FAST_COMPILE)
-- Handles optimization flags
-- Configures numerical stability settings
+The docstrings of these functions describe the invariants each step relies on.
 
 Expression Parsing
 ------------------
 
-Generic expressions are handled by ``src/pyhs3/generic_parse.py``:
-
-1. **Parse**: Convert string expression to SymPy
-2. **Analyze**: Extract variables and dependencies
-3. **Convert**: Transform SymPy to PyTensor ops
-4. **Validate**: Check for unsupported operations
-
-This allows users to specify custom mathematical expressions in HS3 JSON.
+``src/pyhs3/generic_parse.py`` turns the expression strings of generic
+functions and distributions into PyTensor ops. This allows users to specify
+custom mathematical expressions in HS3 JSON.
 
 HistFactory Support
 -------------------
 
-HistFactory is a major use case, with dedicated support:
-
-**Modifiers** (``src/pyhs3/distributions/histfactory/modifiers.py``):
-
-- ``histosys``: Histogram systematic variations
-- ``normsys``: Normalization systematics
-- ``normfactor``: Normalization factors
-- ``shapesys``: Shape systematics
-- ``staterror``: Statistical uncertainties
-
-**Histogram Distribution** (``src/pyhs3/distributions/histogram.py``):
-
-- Binned data representation
-- Interpolation between variations
-- Integration with modifiers
+HistFactory is a major use case, with dedicated support in
+``src/pyhs3/distributions/histfactory/``: the channel distribution, its
+samples, the modifiers and their interpolation codes.
 
 **Modifier Naming in Dependency Graph:**
 
@@ -384,12 +197,8 @@ This design allows:
 Error Handling
 --------------
 
-Custom exceptions in ``src/pyhs3/exceptions.py``:
-
-- ``HS3Exception``: Base exception
-- ``ExpressionParseError``: Expression parsing failures
-- ``ExpressionEvaluationError``: Runtime evaluation errors
-- ``WorkspaceValidationError``: Workspace validation failures (e.g. unresolved references)
+pyhs3's exceptions live in ``src/pyhs3/exceptions.py`` and all derive from
+``HS3Exception``, so callers can catch every pyhs3 error with one ``except``.
 
 Extension Points
 ----------------
@@ -468,20 +277,13 @@ Test Categories
 Performance Considerations
 --------------------------
 
-Optimization Strategies
-~~~~~~~~~~~~~~~~~~~~~~~
-
-- **Graph optimization**: PyTensor optimizes computational graph
-- **Batch evaluation**: Use broadcasting for multiple evaluations
-- **Compilation modes**: Choose appropriate PyTensor mode
-- **Caching**: PyTensor caches compiled functions
-
-Bottlenecks
-~~~~~~~~~~~
-
-- First evaluation (compilation overhead)
-- Large HistFactory models (many parameters)
-- Deep dependency chains (topological sorting)
+- Compile time grows with the size of the PyTensor graph, so the first
+  evaluation of a large model is dominated by compilation
+- Evaluate many points at once through broadcasting rather than in a Python
+  loop (see :doc:`broadcasting`)
+- :doc:`explanation/batched_families` and
+  :doc:`explanation/duplicate_subexpressions` explain how pyhs3 keeps large
+  graphs small
 
 Best Practices for Contributors
 --------------------------------

@@ -1,14 +1,17 @@
+# pylint: disable=too-many-lines
 """
 Physics-specific distribution implementations.
 
 Provides classes for handling probability distributions commonly used
 in high-energy physics analysis, including Crystal Ball distributions,
-ARGUS background models, and the relativistic Breit-Wigner resonance shape.
+ARGUS background models, the Bukin peak shape, and the relativistic
+Breit-Wigner resonance shape.
 
-``CrystalBallDist``, ``AsymmetricCrystalBallDist``, ``ArgusDist``, and
-``RelativisticBreitWignerDist`` are hand-rolled symbolic PyTensor expressions
-and stay that way: ``pytensor_distributions`` provides no equivalent for any of
-them, so they cannot be delegated the way the basic distributions are.
+``CrystalBallDist``, ``AsymmetricCrystalBallDist``, ``ArgusDist``,
+``BukinDist``, and ``RelativisticBreitWignerDist`` are hand-rolled symbolic
+PyTensor expressions and stay that way: ``pytensor_distributions`` provides no
+equivalent for any of them, so they cannot be delegated the way the basic
+distributions are.
 """
 
 from __future__ import annotations
@@ -626,6 +629,170 @@ class ArgusDist(Distribution):
         return cast(TensorVar, pt.switch(bracket_term > 0, log_valid, -np.inf))
 
 
+# ROOT's RooBukinPdf switches to the symmetric (xi -> 0) limit of the core and
+# drops the r5 = xi / asinh(xi) factor (r5 -> 1) once |xi| <= exp(-6).
+_BUKIN_XI_CUTOFF = float(np.exp(-6.0))
+
+
+class BukinDist(Distribution):
+    r"""
+    Bukin distribution (NovosibirskA function).
+
+    Implements ROOT's ``RooBukinPdf``: an asymmetric peak with a log-based core
+    and Gaussian-like tails, from A. Bukin, Budker INP, Novosibirsk (May 26,
+    2003). The expression follows ``RooBukinPdf::evaluate``
+    (https://github.com/root-project/root/blob/master/roofit/roofit/src/RooBukinPdf.cxx)
+    and ``RooBatchCompute::computeBukin``
+    (https://github.com/root-project/root/blob/master/roofit/batchcompute/src/ComputeFunctions.cxx).
+
+    The density is :math:`f(x) = \exp(r_2(x))`. With
+    :math:`h_p = 2\sqrt{2\ln 2}\,\sigma_p` (the FWHM),
+    :math:`r_4 = \sqrt{\xi^2 + 1}`, :math:`r_1 = \xi / r_4`,
+    :math:`r_5 = \xi / \ln(r_4 + \xi)` and the transition points
+    :math:`x_{1,2} = X_p + \tfrac{h_p}{2}(r_1 \mp 1)`:
+
+    .. math::
+
+        r_2(x) = \begin{cases}
+        \rho_1 \frac{(x - x_1)^2}{(X_p - x_1)^2} - \ln 2
+            + 4 \ln 2 \, \frac{x - x_1}{h_p} \frac{r_5 r_4}{(r_4 - \xi)^2},
+            & x < x_1 \\
+        -\ln 2 \left[\frac{\ln\left(1 + 4 \xi r_4 (x - X_p) / h_p\right)}
+            {\ln\left(1 + 2 \xi (\xi - r_4)\right)}\right]^2,
+            & x_1 \le x < x_2 \\
+        \rho_2 \frac{(x - x_2)^2}{(X_p - x_2)^2} - \ln 2
+            - 4 \ln 2 \, \frac{x - x_2}{h_p} \frac{r_5 r_4}{(r_4 + \xi)^2},
+            & x \ge x_2
+        \end{cases}
+
+    For :math:`|\xi| \le e^{-6}` ROOT replaces the core by its
+    :math:`\xi \to 0` limit :math:`-4 \ln 2 \, (x - X_p)^2 / h_p^2` and sets
+    :math:`r_5 = 1`; this class does the same. The peak value is
+    :math:`f(X_p) = 1` and :math:`f(x_2) = 1/2`. :math:`f(x_1) = 1/2` too,
+    except for :math:`0 < |\xi| \le e^{-6}`, where :math:`x_1` falls in the
+    symmetric-limit core and :math:`f(x_1) = 2^{-(1 - r_1)^2}` is only
+    approximately :math:`1/2`.
+
+    ``RooBukinPdf::evaluate`` returns 0 wherever :math:`|r_2| > 100`;
+    ``RooBatchCompute::computeBukin`` returns :math:`\exp(r_2)` everywhere.
+    This class follows the latter, so :meth:`log_likelihood` stays finite in
+    the far tails. For :math:`\rho_2 > 0` (or :math:`\rho_1 > 0`) the
+    quadratic tail term outgrows the linear one, so far enough from the peak
+    the density rises again, as it does in ROOT; normalize over a finite
+    observable domain.
+
+    Parameters:
+        x: Observable variable
+        Xp: Peak position
+        sigp: Peak width, FWHM divided by :math:`2\sqrt{2\ln 2}` (must be > 0)
+        xi: Peak asymmetry (ROOT's documented range is [-1, 1])
+        rho1: Left tail parameter (ROOT's documented range is [-1, 0])
+        rho2: Right tail parameter (ROOT's documented range is [0, 1])
+
+    Note:
+        The HS3 specification defines no Bukin distribution and ROOT's HS3 JSON
+        I/O exports no key for ``RooBukinPdf``; ``bukin_dist`` is a pyhs3
+        extension.
+    """
+
+    type: Literal["bukin_dist"] = "bukin_dist"
+    x: str
+    Xp: str | float
+    sigp: str | float
+    xi: str | float
+    rho1: str | float
+    rho2: str | float
+
+    def likelihood(self, context: Context) -> TensorVar:
+        """
+        Builds a symbolic expression for the Bukin PDF.
+
+        Args:
+            context (dict): Mapping of names to pytensor variables.
+
+        Returns:
+            pytensor.tensor.variable.TensorVariable: Symbolic representation
+            of the Bukin PDF.
+        """
+        return cast(TensorVar, pt.exp(self.log_likelihood(context)))
+
+    def log_likelihood(self, context: Context) -> TensorVar:
+        r"""
+        Builds a symbolic expression for the Bukin log-PDF :math:`r_2(x)`.
+
+        Every operation is element-wise, so the result has the broadcast shape
+        of ``x`` and the five parameters (e.g. ``(n,)`` for an ``x`` of shape
+        ``(n,)`` and scalar parameters).
+
+        PyTensor differentiates every branch of a switch, and ``0 * NaN`` is
+        NaN, so each non-finite intermediate in an unselected branch is
+        replaced by a safe placeholder before it is computed, the same guard
+        idiom as :class:`ArgusDist` and ``_crystalball_log_tail``.
+
+        Args:
+            context (dict): Mapping of names to pytensor variables.
+
+        Returns:
+            pytensor.tensor.variable.TensorVariable: Symbolic representation
+            of the Bukin log-PDF.
+        """
+        x = context[self.x]
+        Xp = context[self._parameters["Xp"]]
+        sigp = context[self._parameters["sigp"]]
+        xi = context[self._parameters["xi"]]
+        rho1 = context[self._parameters["rho1"]]
+        rho2 = context[self._parameters["rho2"]]
+
+        ln2 = np.log(2.0)
+        hp = sigp * 2.0 * np.sqrt(2.0 * ln2)
+        r4 = pt.sqrt(xi**2 + 1.0)
+        r1 = xi / r4
+
+        # asinh(xi) is zero at xi = 0, where both r5 = xi / asinh(xi) and the
+        # core's ratio of logs below divide by it. ROOT selects the xi -> 0
+        # limit there; substituting xi = 1 in the unselected branch keeps its
+        # value and gradient finite.
+        small_xi = pt.abs(xi) <= _BUKIN_XI_CUTOFF
+        safe_xi = pt.switch(small_xi, 1.0, xi)
+        # ROOT writes log(r4 + xi), which equals asinh(xi); pt.arcsinh avoids
+        # the cancellation in r4 + xi for negative xi.
+        r5 = pt.switch(small_xi, 1.0, safe_xi / pt.arcsinh(safe_xi))
+
+        x1 = Xp + (hp / 2.0) * (r1 - 1.0)
+        x2 = Xp + (hp / 2.0) * (r1 + 1.0)
+
+        # Xp - x1 = hp (1 - r1) / 2 and Xp - x2 = -hp (1 + r1) / 2 are nonzero
+        # since |r1| < 1, and r4 -/+ xi > 0 for every real xi.
+        left = (
+            rho1 * (x - x1) ** 2 / (Xp - x1) ** 2
+            - ln2
+            + 4.0 * ln2 * (x - x1) / hp * r5 * r4 / (r4 - xi) ** 2
+        )
+        right = (
+            rho2 * (x - x2) ** 2 / (Xp - x2) ** 2
+            - ln2
+            - 4.0 * ln2 * (x - x2) / hp * r5 * r4 / (r4 + xi) ** 2
+        )
+
+        # The log argument runs from (r4 - xi)^2 at x1 to (r4 + xi)^2 at x2, so
+        # it is positive throughout the core but can be <= 0 in the tails,
+        # where this branch is unselected. The denominator
+        # log(1 + 2 xi (xi - r4)) = log((r4 - xi)^2) equals -2 asinh(xi).
+        log_arg = 1.0 + 4.0 * xi * r4 * (x - Xp) / hp
+        safe_log_arg = pt.switch(log_arg > 0, log_arg, 1.0)
+        core_ratio = pt.log(safe_log_arg) / (-2.0 * pt.arcsinh(safe_xi))
+        core = pt.switch(
+            small_xi,
+            -4.0 * ln2 * (x - Xp) ** 2 / hp**2,
+            -ln2 * core_ratio**2,
+        )
+
+        return cast(
+            TensorVar,
+            pt.switch(x < x1, left, pt.switch(x < x2, core, right)),
+        )
+
+
 def _barrier_factor_squared(w: TensorVar, ell: int) -> TensorVar:
     r"""
     Blatt-Weisskopf factor :math:`n_l^2 = w^l h_l^2` as a function of :math:`w = z^2`.
@@ -886,6 +1053,7 @@ class RelativisticBreitWignerDist(Distribution):
 __all__ = [
     "ArgusDist",
     "AsymmetricCrystalBallDist",
+    "BukinDist",
     "CrystalBallDist",
     "RelativisticBreitWignerChannel",
     "RelativisticBreitWignerDist",
@@ -897,5 +1065,6 @@ distributions: dict[str, type[Distribution]] = {
     "crystalball_dist": CrystalBallDist,
     "crystalball_doublesided_dist": AsymmetricCrystalBallDist,
     "argus_dist": ArgusDist,
+    "bukin_dist": BukinDist,
     "relativistic_breit_wigner_dist": RelativisticBreitWignerDist,
 }

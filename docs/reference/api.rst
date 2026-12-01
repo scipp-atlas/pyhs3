@@ -122,6 +122,7 @@ Distributions
    CrystalBallDist
    AsymmetricCrystalBallDist
    ArgusDist
+   BukinDist
    RelativisticBreitWignerDist
    physics.RelativisticBreitWignerChannel
    HistFactoryDistChannel

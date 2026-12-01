@@ -27,6 +27,7 @@ from pyhs3.distributions import (
     ArgusDist,
     AsymmetricCrystalBallDist,
     BernsteinPolyDist,
+    BukinDist,
     CrystalBallDist,
     Distribution,
     Distributions,
@@ -47,6 +48,7 @@ from pyhs3.distributions import (
     QQZZBackgroundDist,
     RelativisticBreitWignerDist,
     UniformDist,
+    registered_distributions,
 )
 from pyhs3.distributions.composite import _stable_logsumexp
 from pyhs3.distributions.physics import _SHAPE_CLIP_MIN
@@ -2862,6 +2864,294 @@ class TestArgusDist:
         )
         assert pdf_value is not None
         assert pdf_value >= 0.0  # Should be non-negative
+
+
+def _bukin_log_reference(x, Xp, sigp, xi, rho1, rho2):
+    """Scalar transcription of ROOT's RooBukinPdf log-density ``r2``.
+
+    Follows ``RooBukinPdf::evaluate`` / ``RooBatchCompute::computeBukin``
+    (https://github.com/root-project/root/blob/master/roofit/roofit/src/RooBukinPdf.cxx)
+    line for line with scalar ``math``, independent of the PyTensor expression.
+    The density is ``exp(r2)``.
+    """
+    consts = 2 * math.sqrt(2 * math.log(2.0))
+    hp = sigp * consts
+    r3 = math.log(2.0)
+    r4 = math.sqrt(xi * xi + 1)
+    r1 = xi / r4
+    r5 = xi / math.log(r4 + xi) if abs(xi) > math.exp(-6.0) else 1.0
+
+    x1 = Xp + (hp / 2) * (r1 - 1)
+    x2 = Xp + (hp / 2) * (r1 + 1)
+
+    if x < x1:
+        return (
+            rho1 * (x - x1) * (x - x1) / (Xp - x1) / (Xp - x1)
+            - r3
+            + 4 * r3 * (x - x1) / hp * r5 * r4 / (r4 - xi) / (r4 - xi)
+        )
+    if x < x2:
+        if abs(xi) > math.exp(-6.0):
+            r2 = math.log(1 + 4 * xi * r4 * (x - Xp) / hp) / math.log(
+                1 + 2 * xi * (xi - r4)
+            )
+            return -r3 * r2 * r2
+        return -4 * r3 * (x - Xp) * (x - Xp) / hp / hp
+    return (
+        rho2 * (x - x2) * (x - x2) / (Xp - x2) / (Xp - x2)
+        - r3
+        - 4 * r3 * (x - x2) / hp * r5 * r4 / (r4 + xi) / (r4 + xi)
+    )
+
+
+def _bukin_transition_points(Xp, sigp, xi):
+    """ROOT's core/tail transition points ``(x1, x2)`` for RooBukinPdf."""
+    hp = sigp * 2 * math.sqrt(2 * math.log(2.0))
+    r1 = xi / math.sqrt(xi * xi + 1)
+    return Xp + (hp / 2) * (r1 - 1), Xp + (hp / 2) * (r1 + 1)
+
+
+class TestBukinDist:
+    """Test BukinDist against ROOT's RooBukinPdf formula."""
+
+    @staticmethod
+    def _functions(dist):
+        """Compile the raw pdf and log-pdf as functions of (x, *params).
+
+        ``x`` is a float64 vector of shape (n,); every parameter is a float64
+        scalar that broadcasts against it, so both outputs have shape (n,).
+        """
+        x = pt.vector("x", dtype="float64")
+        params = {
+            name: pt.scalar(name, dtype="float64")
+            for name in ("Xp", "sigp", "xi", "rho1", "rho2")
+        }
+        context = Context({"x": x, **params})
+        inputs = [x, *params.values()]
+        return (
+            inputs,
+            dist.likelihood(context),
+            dist.log_likelihood(context),
+        )
+
+    @pytest.fixture
+    def dist(self):
+        return BukinDist(
+            name="bukin",
+            x="x",
+            Xp="Xp",
+            sigp="sigp",
+            xi="xi",
+            rho1="rho1",
+            rho2="rho2",
+        )
+
+    def test_bukin_dist_creation(self, dist):
+        """BukinDist stores ROOT's parameter names and registers its type."""
+        assert dist.type == "bukin_dist"
+        assert dist.parameters == {"x", "Xp", "sigp", "xi", "rho1", "rho2"}
+        assert registered_distributions["bukin_dist"] is BukinDist
+
+    def test_bukin_dist_from_dict_with_numeric_parameters(self):
+        """Numeric shape parameters are accepted alongside named ones."""
+        dist = Distributions(
+            [
+                {
+                    "type": "bukin_dist",
+                    "name": "bukin",
+                    "x": "mass",
+                    "Xp": 0.0,
+                    "sigp": 1.0,
+                    "xi": 0.1,
+                    "rho1": -0.1,
+                    "rho2": 0.1,
+                }
+            ]
+        )["bukin"]
+        assert isinstance(dist, BukinDist)
+        assert dist.x == "mass"
+        assert dist.xi == 0.1
+
+    @pytest.mark.parametrize(
+        ("Xp", "sigp", "xi", "rho1", "rho2"),
+        [
+            pytest.param(1.0, 0.5, 0.0, -0.1, 0.05, id="xi_zero"),
+            pytest.param(1.0, 0.5, 1e-3, -0.1, 0.05, id="xi_below_root_cutoff"),
+            pytest.param(1.0, 0.5, 0.3, -0.2, 0.1, id="xi_positive"),
+            pytest.param(-2.0, 1.3, -0.6, -0.4, 0.3, id="xi_negative"),
+        ],
+    )
+    def test_bukin_dist_matches_root_formula(self, dist, Xp, sigp, xi, rho1, rho2):
+        """pdf and log-pdf match the ROOT transcription in both tails and the core."""
+        inputs, pdf, log_pdf = self._functions(dist)
+        f = function(inputs, [pdf, log_pdf])
+
+        x1, x2 = _bukin_transition_points(Xp, sigp, xi)
+        width = x2 - x1
+        # xs shape (9,): three points in each of the left tail (x < x1), the
+        # core (x1 <= x < x2) and the right tail (x >= x2).
+        xs = np.array(
+            [
+                x1 - 3 * width,
+                x1 - width,
+                x1 - 0.1 * width,
+                x1 + 0.1 * width,
+                0.5 * (x1 + x2),
+                x2 - 0.1 * width,
+                x2 + 0.1 * width,
+                x2 + width,
+                x2 + 3 * width,
+            ]
+        )
+        assert (xs[:3] < x1).all()
+        assert ((xs[3:6] >= x1) & (xs[3:6] < x2)).all()
+        assert (xs[6:] >= x2).all()
+
+        pdf_val, log_val = f(xs, Xp, sigp, xi, rho1, rho2)
+        expected_log = np.array(
+            [_bukin_log_reference(x, Xp, sigp, xi, rho1, rho2) for x in xs]
+        )
+        np.testing.assert_allclose(log_val, expected_log, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(
+            pdf_val, np.exp(expected_log), rtol=1e-12, atol=1e-300
+        )
+
+    @pytest.mark.parametrize("xi", [0.0, 0.4])
+    def test_bukin_dist_peak_and_half_maximum(self, dist, xi):
+        """The pdf is 1 at Xp and 1/2 at both transition points (sigp = FWHM / 2.35)."""
+        Xp, sigp, rho1, rho2 = 0.5, 0.8, -0.1, 0.1
+        inputs, pdf, _ = self._functions(dist)
+        f = function(inputs, pdf)
+        x1, x2 = _bukin_transition_points(Xp, sigp, xi)
+        values = f(np.array([Xp, x1, x2]), Xp, sigp, xi, rho1, rho2)  # shape (3,)
+        np.testing.assert_allclose(values, [1.0, 0.5, 0.5], rtol=1e-12)
+        np.testing.assert_allclose(x2 - x1, sigp * 2 * math.sqrt(2 * math.log(2.0)))
+
+    def test_bukin_dist_log_pdf_finite_far_in_tails(self, dist):
+        """log_likelihood stays finite where exp(r2) underflows to 0."""
+        # rho2 = 0 keeps the right tail decaying; see the rising-tail test below.
+        Xp, sigp, xi, rho1, rho2 = 0.0, 0.1, 0.2, -0.5, 0.0
+        inputs, pdf, log_pdf = self._functions(dist)
+        f = function(inputs, [pdf, log_pdf])
+        xs = np.array([-100.0, 100.0])  # shape (2,)
+        pdf_val, log_val = f(xs, Xp, sigp, xi, rho1, rho2)
+        expected_log = np.array(
+            [_bukin_log_reference(x, Xp, sigp, xi, rho1, rho2) for x in xs]
+        )
+        assert (expected_log < -745).all()  # below float64 exp underflow
+        np.testing.assert_array_equal(pdf_val, 0.0)
+        assert np.isfinite(log_val).all()
+        np.testing.assert_allclose(log_val, expected_log, rtol=1e-12)
+
+    def test_bukin_dist_right_tail_rises_for_positive_rho2(self, dist):
+        """For rho2 > 0 the quadratic term wins far right of the peak, as in ROOT.
+
+        ``rho2 (x - x2)^2 / (Xp - x2)^2`` grows faster than the linear term
+        falls, so r2 has a minimum and then increases. This is the ROOT
+        formula's behavior, not a pyhs3 artifact.
+        """
+        Xp, sigp, xi, rho1, rho2 = 0.0, 1.0, 0.0, -0.1, 0.5
+        inputs, _, log_pdf = self._functions(dist)
+        f = function(inputs, log_pdf)
+        # xs shape (3,), all in the right tail (x2 = 1.18): r2 falls to its
+        # minimum near x = 2.8 and then rises.
+        xs = np.array([2.0, 2.8, 100.0])
+        log_val = f(xs, Xp, sigp, xi, rho1, rho2)
+        expected_log = np.array(
+            [_bukin_log_reference(x, Xp, sigp, xi, rho1, rho2) for x in xs]
+        )
+        np.testing.assert_allclose(log_val, expected_log, rtol=1e-12)
+        assert log_val[0] > log_val[1]
+        assert log_val[2] > 0.0  # exceeds the peak value f(Xp) = 1
+
+    @pytest.mark.parametrize("xi", [0.0, 1e-3, 0.3, -0.6])
+    @pytest.mark.parametrize("target", ["likelihood", "log_likelihood"])
+    def test_bukin_dist_gradients_finite_and_match_finite_differences(
+        self, dist, xi, target
+    ):
+        """Gradients w.r.t. every parameter are finite in every region, including xi = 0."""
+        inputs, pdf, log_pdf = self._functions(dist)
+        value = (pdf if target == "likelihood" else log_pdf).sum()
+        f = function(inputs, value)
+        g = function(inputs, pt.grad(value, inputs[1:]))
+
+        Xp, sigp, rho1, rho2 = 1.0, 0.5, -0.2, 0.1
+        x1, x2 = _bukin_transition_points(Xp, sigp, xi)
+        # xs shape (6,): two points per region, away from the transition
+        # points where the pdf is only C^1 and finite differences straddle.
+        xs = np.array([x1 - 1.0, x1 - 0.2, Xp - 0.1, Xp + 0.1, x2 + 0.2, x2 + 1.0])
+        point = np.array([Xp, sigp, xi, rho1, rho2])
+
+        grads = np.array(g(xs, *point))  # shape (5,): d/d(Xp, sigp, xi, rho1, rho2)
+        assert np.isfinite(grads).all()
+
+        # h is far below |xi| = exp(-6), where ROOT switches core formulas, so
+        # each central difference stays within one branch.
+        h = 1e-6
+        for i in range(len(point)):
+            up, down = point.copy(), point.copy()
+            up[i] += h
+            down[i] -= h
+            fd = (f(xs, *up) - f(xs, *down)) / (2 * h)
+            np.testing.assert_allclose(grads[i], fd, rtol=1e-5, atol=1e-8)
+
+    def test_bukin_dist_integration_with_workspace(self):
+        """BukinDist loads from a workspace dict and evaluates with its parameter values."""
+        values = {
+            "mass": 91.0,
+            "peak": 91.2,
+            "width": 2.5,
+            "asym": 0.15,
+            "tail_l": -0.05,
+            "tail_r": 0.08,
+        }
+        test_data = {
+            "parameter_points": [
+                {
+                    "name": "test_params",
+                    "parameters": [
+                        {"name": name, "value": value} for name, value in values.items()
+                    ],
+                }
+            ],
+            "distributions": [
+                {
+                    "type": "bukin_dist",
+                    "name": "bukin_sig",
+                    "x": "mass",
+                    "Xp": "peak",
+                    "sigp": "width",
+                    "xi": "asym",
+                    "rho1": "tail_l",
+                    "rho2": "tail_r",
+                }
+            ],
+            "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
+            "functions": [],
+            "metadata": {"hs3_version": "0.2"},
+        }
+
+        ws = Workspace(**test_data)
+        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        assert "bukin_sig" in model.distributions
+
+        # One point per region: left tail, core, right tail.
+        for mass in (80.0, 91.0, 100.0):
+            params = {**values, "mass": mass}
+            pdf_value = model.pdf(
+                "bukin_sig", **{k: np.array(v) for k, v in params.items()}
+            )
+            expected = math.exp(
+                _bukin_log_reference(
+                    mass,
+                    values["peak"],
+                    values["width"],
+                    values["asym"],
+                    values["tail_l"],
+                    values["tail_r"],
+                )
+            )
+            np.testing.assert_allclose(pdf_value, expected, rtol=1e-12)
 
 
 class TestBernsteinPolyDist:

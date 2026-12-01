@@ -668,7 +668,10 @@ class BukinDist(Distribution):
     For :math:`|\xi| \le e^{-6}` ROOT replaces the core by its
     :math:`\xi \to 0` limit :math:`-4 \ln 2 \, (x - X_p)^2 / h_p^2` and sets
     :math:`r_5 = 1`; this class does the same. The peak value is
-    :math:`f(X_p) = 1` and :math:`f(x_1) = f(x_2) = 1/2`.
+    :math:`f(X_p) = 1` and :math:`f(x_2) = 1/2`. :math:`f(x_1) = 1/2` too,
+    except for :math:`0 < |\xi| \le e^{-6}`, where :math:`x_1` falls in the
+    symmetric-limit core and :math:`f(x_1) = 2^{-(1 - r_1)^2}` is only
+    approximately :math:`1/2`.
 
     ``RooBukinPdf::evaluate`` returns 0 wherever :math:`|r_2| > 100`;
     ``RooBatchCompute::computeBukin`` returns :math:`\exp(r_2)` everywhere.

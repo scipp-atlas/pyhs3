@@ -134,7 +134,13 @@ Minimize with iminuit
 
 iminuit asks for the value and the gradient in separate calls.
 ``nll.value`` and ``nll.grad`` share one cached evaluation per parameter
-vector, so each point still costs one evaluation:
+vector, so each point still costs one evaluation.
+
+Set ``strategy = 0``. iminuit's default strategy 1 also computes numerical
+second derivatives during the minimization, which costs many extra NLL
+evaluations even when you pass the gradient. Strategy 0 uses the analytic
+gradient alone; compute uncertainties afterwards with ``minuit.hesse()`` or
+from ``nll.hessian`` (see `Estimate uncertainties from the Hessian`_):
 
 .. code-block:: python
 
@@ -143,6 +149,7 @@ vector, so each point still costs one evaluation:
     minuit = Minuit(nll.value, nll.initial, grad=nll.grad, name=nll.parameter_names)
     minuit.limits = nll.bounds
     minuit.errordef = Minuit.LIKELIHOOD
+    minuit.strategy = 0
     minuit.migrad()
     best_fit = dict(zip(minuit.parameters, minuit.values))
 

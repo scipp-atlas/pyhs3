@@ -216,8 +216,9 @@ unambiguous:
 - **Constants** (``pt.constant``): baked at graph construction time, invisible
   to ``explicit_graph_inputs`` and JAX transpilation.
 
-As a consequence, ``model.log_prob`` has shape ``(M,)`` (or ``(1,)`` when all
-free parameters are scalars) rather than a plain scalar.
+As a consequence, ``model.log_prob`` has shape ``(M,)`` when parameters are
+batched over ``M`` points, and is a 0-d scalar when every free parameter is a
+scalar.
 
 Current Behavior
 ----------------

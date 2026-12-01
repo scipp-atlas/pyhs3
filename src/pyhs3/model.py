@@ -943,10 +943,10 @@ class Model:
     def log_prob(self) -> TensorVar:
         """Symbolic joint log-probability expression for the full likelihood.
 
-        Returned as a 1-D PyTensor ``TensorVar`` of shape ``(M,)``, where
-        ``M`` is the parameter batch size.  For all-scalar (non-vectorised)
-        parameters ``M = 1``; for a profile scan over ``M`` points the shape
-        is ``(M,)``.  Observable data and parameters listed in
+        A 0-d PyTensor ``TensorVar`` when every parameter is a scalar, and
+        a 1-D one of shape ``(M,)`` when parameters are batched over ``M``
+        points (e.g. a profile scan with a ``pt.vector`` parameter; see
+        :doc:`/broadcasting`).  Observable data and parameters listed in
         :attr:`free_params` are symbolic free inputs; parameters with
         ``const=True`` are baked as compile-time constants and do not appear
         as free inputs.  The expression is suitable for JAX transpilation,
@@ -1126,6 +1126,13 @@ class Model:
         joint = (
             terms[0] if len(terms) == 1 else cast(TensorVar, pt.add(*terms))  # pylint: disable=no-value-for-parameter
         )
+        # Observables are (N, 1) columns so that they broadcast against
+        # batched (1, M) parameters; with only scalar parameters the per-event
+        # sums are therefore (1,).  A static length of 1 means there is no
+        # batch axis, so the joint term becomes 0-d, as it is for likelihoods
+        # without per-event terms.  A batch of M points keeps shape (M,).
+        if joint.type.shape == (1,):
+            joint = cast(TensorVar, pt.squeeze(joint, axis=0))  # type: ignore[no-untyped-call]
         # Distributions that share parameters build identical subgraphs (e.g.
         # mixture summands with the same shape); merge them here so that
         # PyTensor's rewriter does not have to.  The observed-count constants

@@ -34,7 +34,7 @@ shape optimistix minimizes over) and returns a true scalar:
     def nll(values, args):
         del args  # required by optimistix's signature; unused here
         kwargs = dict(zip(param_names, values, strict=True))
-        return nll_graph(**fit_model.data, **kwargs)[0].squeeze()
+        return nll_graph(**fit_model.data, **kwargs)[0]
 
 The ``@jax.jit`` decorator is required for a fit, not an optimization. The
 object ``pyhs3.jaxify`` returns is not jitted, so without it each call runs
@@ -42,9 +42,9 @@ JAX one operation at a time (see :doc:`/howto/evaluate_model`). For a faster
 alternative that needs no JAX, see :meth:`~pyhs3.Model.compile_nll` and
 :doc:`/howto/minimize_nll`.
 
-``nll_graph`` returns a shape-``(1,)`` array (:attr:`~pyhs3.Model.log_prob`'s
-own shape convention); ``.squeeze()`` reduces it to the true scalar
-optimistix requires, or it raises
+``nll_graph`` returns a list with one output; ``[0]`` is the NLL, a 0-d
+array because every parameter is a scalar (see :attr:`~pyhs3.Model.log_prob`).
+optimistix requires that scalar output, or it raises
 ``minimisation function must output a single floating-point scalar``.
 
 Minimize
@@ -88,7 +88,7 @@ into ``nll`` as a second argument instead of including it in ``y0``:
     def profile_nll(nuisance_values, mu_value):
         kwargs = dict(zip(nuisance_names, nuisance_values, strict=True))
         kwargs["mu"] = mu_value
-        return nll_graph(**fit_model.data, **kwargs)[0].squeeze()
+        return nll_graph(**fit_model.data, **kwargs)[0]
 
 ``mu_value`` carries the fixed value into ``profile_nll`` without retracing
 the JIT-compiled function for each scan point — it stays a JAX-level input

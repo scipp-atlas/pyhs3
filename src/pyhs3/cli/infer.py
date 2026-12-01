@@ -157,7 +157,7 @@ def _compute_nll(
         raise typer.BadParameter(msg)
 
     fn = function(list(inputs_map.values()), log_prob)
-    # log_prob sums over events, returning shape (M,); M == 1 for scalar params.
+    # log_prob is 0-d here: the CLI binds every parameter to a scalar.
     log_prob_value = float(fn(**call_kwargs).item())
     return -2.0 * log_prob_value
 

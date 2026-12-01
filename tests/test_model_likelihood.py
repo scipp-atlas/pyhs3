@@ -26,7 +26,7 @@ from pytensor.graph.rewriting.basic import MergeOptimizer
 from pytensor.graph.traversal import explicit_graph_inputs
 from pytensor.tensor import TensorConstant
 
-from pyhs3 import Workspace, jaxify
+from pyhs3 import Workspace, from_hifa, jaxify
 from pyhs3.data import PointData
 from pyhs3.distributions import Distributions
 from pyhs3.distributions.basic import GaussianDist
@@ -779,7 +779,7 @@ def test_log_prob_matches_truncnorm():
         v.name: v for v in explicit_graph_inputs([model.log_prob]) if v.name is not None
     }
     fn = pytensor.function(list(inputs_map.values()), model.log_prob)
-    # log_prob sums events over axis 0, returning shape (1,); use .item() to extract scalar
+    # log_prob is 0-d for scalar parameters
     val = float(fn(**model.data, **model.nominal_params).item())
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
@@ -1907,7 +1907,8 @@ class TestLogProbBatchedShape:
 
     Batched non-observable parameters reach distributions as (1, M) views;
     every likelihood term must still combine into a 1-D (M,) result
-    (https://github.com/scipp-atlas/pyhs3/issues/358).
+    (https://github.com/scipp-atlas/pyhs3/issues/358).  With only scalar
+    parameters, log_prob is 0-d.
     """
 
     @staticmethod
@@ -1953,5 +1954,38 @@ class TestLogProbBatchedShape:
         [_WS_DICT, _WS_EXTENDED_MIXTURE, _WS_PRODUCT_CONSTRAINT, _WS_AUX],
         ids=["shape", "yield", "product_constraint", "aux_constraint"],
     )
-    def test_scalar_parameters_give_shape_one(self, spec):
-        assert self._evaluate(spec, {}).shape == (1,)
+    def test_scalar_parameters_give_a_scalar(self, spec):
+        assert self._evaluate(spec, {}).shape == ()
+
+    def test_histfactory_scalar_parameters_give_a_scalar(self):
+        ws = from_hifa(
+            {
+                "channels": [
+                    {
+                        "name": "SR",
+                        "samples": [
+                            {
+                                "name": "signal",
+                                "data": [5.0, 10.0],
+                                "modifiers": [
+                                    {"name": "mu", "type": "normfactor", "data": None}
+                                ],
+                            },
+                            {
+                                "name": "background",
+                                "data": [50.0, 60.0],
+                                "modifiers": [],
+                            },
+                        ],
+                    }
+                ],
+                "observations": [{"name": "SR", "data": [55.0, 70.0]}],
+                "measurements": [
+                    {"name": "meas", "config": {"poi": "mu", "parameters": []}}
+                ],
+                "version": "1.0.0",
+            }
+        )
+        model = ws.model(ws.analyses["meas"], progress=False)
+
+        assert model.log_prob.type.ndim == 0

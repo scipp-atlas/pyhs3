@@ -129,6 +129,39 @@ gradient instead of finite differences:
     )
     best_fit = nll.to_dict(result.x)
 
+Check the result
+----------------
+
+Don't rely on ``result.success`` alone. If a trial step lands where the NLL
+is infinite, L-BFGS-B can fall back to its starting point and still report
+success. For example, a lower bound of 0 on a HistFactory ``staterror`` or
+``shapesys`` parameter (a gamma) sets that bin's expected yield to 0. After
+the fit, check that the NLL is finite and that the gradient is close to zero
+for every parameter not at one of the bounds you passed:
+
+.. doctest:: minimize-nll
+
+    >>> from scipy.optimize import minimize
+    >>> bounds = nll.bounds
+    >>> result = minimize(
+    ...     nll.value_and_grad, nll.initial, jac=True, bounds=bounds, method="L-BFGS-B"
+    ... )
+    >>> lower, upper = np.array(bounds).T  # each (P,)
+    >>> inside = (result.x > lower) & (result.x < upper)
+    >>> bool(
+    ...     np.isfinite(result.fun) and np.allclose(nll.grad(result.x)[inside], 0.0, atol=1e-3)
+    ... )
+    True
+
+If the check fails because a bound makes the NLL infinite, give the minimizer
+a strictly positive lower bound instead of 0, as pyhf does for its gammas, and
+repeat the fit and the check with these bounds. The change is harmless for a
+parameter whose NLL is finite at 0:
+
+.. code-block:: python
+
+    bounds = [(1e-10 if lo == 0.0 else lo, hi) for lo, hi in nll.bounds]
+
 Minimize with iminuit
 ---------------------
 

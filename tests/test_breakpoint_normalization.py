@@ -267,3 +267,68 @@ def test_xi_zero_core_only_shortcut_is_wrong():
     correct = _integral(BukinDist, params, domain)
     wrong = _integral(CoreOnlyBukin, params, domain)
     assert (correct - wrong) / correct == pytest.approx(0.08757, rel=1e-3)
+
+
+def test_vector_xp_override_uses_unsplit_normalization():
+    """A multi-element Xp override keeps the old unsplit integral."""
+    x = pt.vector("x")
+    xp = pt.vector("Xp")
+    context = Context(
+        parameters={
+            "x": x,
+            "Xp": xp,
+            "sigp": pt.constant(1.0),
+            "xi": pt.constant(0.2),
+            "rho1": pt.constant(-0.1),
+            "rho2": pt.constant(0.1),
+        },
+        observables={"x": (pt.constant(0.0), pt.constant(10.0))},
+        views={"x": x[:, None]},
+    )
+    dist = BukinDist(
+        name="bukin",
+        x="x",
+        Xp="Xp",
+        sigp="sigp",
+        xi="xi",
+        rho1="rho1",
+        rho2="rho2",
+    )
+    raw = dist.likelihood(context)
+    matching = dist._matching_observables(context)
+    expr = dist._normalization_integral_for(raw, context, matching)
+    fn = function([x, xp], expr, mode="FAST_COMPILE", on_unused_input="ignore")
+    value = fn(np.linspace(0.0, 10.0, 5), np.array([2.0, 4.0, 6.0]))
+    assert value.shape == (3,)
+    assert np.all(np.isfinite(value))
+
+
+def test_breakpoints_depending_on_observable_use_unsplit():
+    """A breakpoint built from the integrated observable keeps the old path."""
+    x = pt.vector("x")
+    context = Context(
+        parameters={
+            "x": x,
+            "sigp": pt.constant(1.0),
+            "xi": pt.constant(0.2),
+            "rho1": pt.constant(-0.1),
+            "rho2": pt.constant(0.1),
+        },
+        observables={"x": (pt.constant(0.0), pt.constant(10.0))},
+        views={"x": x[:, None]},
+    )
+    dist = BukinDist(
+        name="bukin",
+        x="x",
+        Xp="x",
+        sigp="sigp",
+        xi="xi",
+        rho1="rho1",
+        rho2="rho2",
+    )
+    raw = dist.likelihood(context)
+    matching = dist._matching_observables(context)
+    expr = dist._normalization_integral_for(raw, context, matching)
+    fn = function([x], expr, mode="FAST_COMPILE", on_unused_input="ignore")
+    value = fn(np.linspace(1.0, 9.0, 7))
+    assert np.all(np.isfinite(value))

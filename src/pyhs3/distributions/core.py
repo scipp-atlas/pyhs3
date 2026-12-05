@@ -392,6 +392,14 @@ class Distribution(Evaluable, ABC):
         if not points:
             return gauss_legendre_integral(raw, leaf, lower, upper)
 
+        # Breakpoints must be scalar and independent of the integrated
+        # observable. Vector overrides (parameter scans) and expressions that
+        # depend on the observable keep the unsplit rule.
+        if any(point.ndim != 0 for point in points) or any(
+            leaf in ancestors([point]) for point in points
+        ):
+            return gauss_legendre_integral(raw, leaf, lower, upper)
+
         # Integrate each smooth piece separately. The points are clipped so a
         # breakpoint outside the domain contributes a zero-width piece.
         edges = [lower]

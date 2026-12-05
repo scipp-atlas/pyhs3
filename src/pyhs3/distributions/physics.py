@@ -805,12 +805,15 @@ class BukinDist(Distribution):
         Returns:
             ``[x1, x2]`` in increasing order.
         """
-        hp = 2.0 * np.sqrt(2.0 * np.log(2.0)) * context[self.sigp]
-        r4 = pt.sqrt(context[self.xi] ** 2 + 1.0)
-        r1 = context[self.xi] / r4
+        xp = context[self._parameters["Xp"]]
+        sigp = context[self._parameters["sigp"]]
+        xi = context[self._parameters["xi"]]
+        hp = 2.0 * np.sqrt(2.0 * np.log(2.0)) * sigp
+        r4 = pt.sqrt(xi**2 + 1.0)
+        r1 = xi / r4
         return [
-            context[self.Xp] + hp / 2.0 * (r1 - 1.0),
-            context[self.Xp] + hp / 2.0 * (r1 + 1.0),
+            xp + hp / 2.0 * (r1 - 1.0),
+            xp + hp / 2.0 * (r1 + 1.0),
         ]
 
 

@@ -22,3 +22,5 @@ updates:
       interval: "weekly"
     ignore:
       - dependency-name: "*"
+    cooldown:
+      default-days: 7

@@ -217,6 +217,13 @@ isort.required-imports = ["from __future__ import annotations"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["T20"]
+# Standalone research scripts, not library code. Both directories get the same
+# list so either branch can merge first without a conflict.
+#   T20: printing results is the scripts' intended output.
+#   BLE001: a failing case is reported and the scan moves on to the next one.
+#   NPY002: the legacy global RNG keeps reruns comparable to recorded numbers.
+"benchmarking/**" = ["T20", "BLE001", "NPY002"]
+"examples/**" = ["T20", "BLE001", "NPY002"]
 
 
 [tool.pylint]

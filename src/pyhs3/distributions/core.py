@@ -12,6 +12,7 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 import numpy as np
@@ -27,6 +28,10 @@ from pyhs3.normalization import gauss_legendre_integral, substitute_variable
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)
+
+# Distributions with breakpoints get a higher per-piece order. 64 nodes per
+# piece still misses narrow peaks on wide domains; 96 clears the worst cases.
+_BREAKPOINT_GL_ORDER = 96
 
 if TYPE_CHECKING:
     from pyhs3.distributions import Distributions
@@ -178,6 +183,24 @@ class Distribution(Evaluable, ABC):
             Symbolic antiderivative expression, or None for numerical fallback.
         """
         return None
+
+    def breakpoints(self, _context: Context) -> list[TensorVar]:
+        """
+        Return symbolic breakpoints for numerical normalization.
+
+        The default is no breakpoints, leaving the single Gauss-Legendre rule
+        unchanged. A distribution whose density changes formula at a kink can
+        return the positions of those kinks. The points must be scalar
+        expressions in increasing order; they are clipped to the observable
+        domain before integration.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            Breakpoints in increasing order, or an empty list.
+        """
+        return []
 
     def _normalization_integral(
         self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
@@ -364,7 +387,34 @@ class Distribution(Evaluable, ABC):
         # Pass the leaf (not the view) so graph_replace substitutes through
         # every ExpandDims(leaf) view inside the integrand.
         obs_name, lower, upper = matching[0]
-        return gauss_legendre_integral(raw, context.parameters[obs_name], lower, upper)
+        leaf = context.parameters[obs_name]
+        points = self.breakpoints(context)
+        if not points:
+            return gauss_legendre_integral(raw, leaf, lower, upper)
+
+        # Breakpoints must be scalar and independent of the integrated
+        # observable. Vector overrides (parameter scans) and expressions that
+        # depend on the observable keep the unsplit rule.
+        if any(point.ndim != 0 for point in points) or any(
+            leaf in ancestors([point]) for point in points
+        ):
+            return gauss_legendre_integral(raw, leaf, lower, upper)
+
+        # Integrate each smooth piece separately. The points are clipped so a
+        # breakpoint outside the domain contributes a zero-width piece.
+        edges = [lower]
+        for point in points:
+            edges.append(pt.clip(point, lower, upper))
+        edges.append(upper)
+
+        total = gauss_legendre_integral(
+            raw, leaf, edges[0], edges[1], n=_BREAKPOINT_GL_ORDER
+        )
+        for lo, hi in pairwise(edges[1:]):
+            total = total + gauss_legendre_integral(
+                raw, leaf, lo, hi, n=_BREAKPOINT_GL_ORDER
+            )
+        return total
 
     def _apply_normalization(
         self,

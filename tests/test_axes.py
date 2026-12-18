@@ -16,8 +16,11 @@ from pyhs3.axes import (
     BinnedAxes,
     BinnedAxis,
     BoundedAxis,
-    ConstantAxis,
+    CategoricalAxis,
+    ContinuousAxis,
+    DomainAxis,
     DomainCoordinateAxis,
+    FixedAxis,
     IrregularAxis,
     RegularAxis,
     UnbinnedAxis,
@@ -27,6 +30,7 @@ from pyhs3.axes import (
 hist = pytest.importorskip("hist", reason="hist not installed")
 
 binned_axis_adapter = TypeAdapter(BinnedAxis)
+domain_axis_adapter = TypeAdapter(DomainAxis)
 
 
 def make_binned_axis(**kwargs):
@@ -84,10 +88,11 @@ class TestBoundedAxis:
         assert axis.min == 5.0
         assert axis.max == 10.0
 
-    def test_unbinned_axis_is_bounded_axis(self):
-        """Test that UnbinnedAxis is an instance of BoundedAxis."""
+    def test_unbinned_axis_is_continuous_axis(self):
+        """UnbinnedAxis is a continuous axis, whose bounds are optional."""
         axis = UnbinnedAxis(name="x", min=0.0, max=5.0)
-        assert isinstance(axis, BoundedAxis)
+        assert isinstance(axis, ContinuousAxis)
+        assert not isinstance(axis, BoundedAxis)
 
     def test_regular_axis_is_bounded_axis(self):
         """Test that RegularAxis is an instance of BoundedAxis."""
@@ -106,24 +111,48 @@ class TestUnbinnedAxis:
         assert axis.max == 5.0
 
     def test_unbinned_axis_creation_name_only(self):
-        """Test basic Axis creation with name only."""
-        with pytest.raises(ValidationError, match="Field required"):
-            UnbinnedAxis(name="test_param")
+        """A continuous axis without bounds is unbounded on both sides (HS3 v0.3 section 3.5)."""
+        axis = UnbinnedAxis(name="test_param")
+        assert axis.min == float("-inf")
+        assert axis.max == float("inf")
+        assert axis.model_dump() == {"name": "test_param"}
 
-    def test_unbinned_axis_min_required(self):
-        """Test that UnbinnedAxis requires min."""
-        with pytest.raises(ValidationError, match="Field required"):
-            UnbinnedAxis(name="x", max=5.0)
+    def test_unbinned_axis_min_only(self):
+        """An absent max means unbounded from above."""
+        axis = UnbinnedAxis(name="x", min=0.0)
+        assert axis.min == 0.0
+        assert axis.max == float("inf")
+        assert axis.model_dump() == {"name": "x", "min": 0.0}
 
-    def test_unbinned_axis_max_required(self):
-        """Test that UnbinnedAxis requires max."""
-        with pytest.raises(ValidationError, match="Field required"):
-            UnbinnedAxis(name="x", min=0.0)
+    def test_unbinned_axis_max_only(self):
+        """An absent min means unbounded from below."""
+        axis = UnbinnedAxis(name="x", max=5.0)
+        assert axis.min == float("-inf")
+        assert axis.max == 5.0
+        assert axis.model_dump() == {"name": "x", "max": 5.0}
 
-    def test_unbinned_axis_both_required(self):
-        """Test that UnbinnedAxis requires both min and max."""
-        with pytest.raises(ValidationError):
-            UnbinnedAxis(name="x")
+    @pytest.mark.parametrize(
+        "field",
+        [
+            {"nbins": 3},
+            {"edges": [0.0, 1.0]},
+            {"categories": ["a"]},
+            {"value": 1.0},
+            {"const": True},
+        ],
+        ids=["nbins", "edges", "categories", "value", "const"],
+    )
+    def test_unbinned_axis_rejects_non_continuous_fields(self, field):
+        """A continuous data axis carries no binning, categories, value or const."""
+        with pytest.raises(
+            ValidationError, match=f"must not contain '{next(iter(field))}'"
+        ):
+            UnbinnedAxis(name="x", min=0.0, max=5.0, **field)
+
+    def test_unbinned_axis_rejects_null_bound(self):
+        """JSON null is not defined for min/max; an unbounded side omits the field."""
+        with pytest.raises(ValidationError, match="must not be null"):
+            UnbinnedAxis.model_validate({"name": "x", "min": None, "max": 1.0})
 
     def test_unbinned_axis_creation_with_range(self):
         """Test Axis creation with min and max values."""
@@ -131,16 +160,6 @@ class TestUnbinnedAxis:
         assert axis.name == "test_param"
         assert axis.min == 0.0
         assert axis.max == 10.0
-
-    def test_unbinned_axis_creation_min_only(self):
-        """Test Axis creation with only min value."""
-        with pytest.raises(ValidationError, match="Field required"):
-            UnbinnedAxis(name="test_param", min=0.0)
-
-    def test_unbinned_axis_creation_max_only(self):
-        """Test Axis creation with only max value."""
-        with pytest.raises(ValidationError, match="Field required"):
-            UnbinnedAxis(name="test_param", max=10.0)
 
     def test_unbinned_axis_validation_max_less_than_min_raises_error(self):
         """Test that Axis validation raises ValueError when max < min."""
@@ -207,31 +226,83 @@ class TestUnbinnedAxis:
             UnbinnedAxis(**config)
 
 
-class TestConstantAxis:
-    """Tests for the ConstantAxis class."""
+class TestFixedAxis:
+    """Tests for the FixedAxis class (HS3 v0.3 section 2.5)."""
 
-    def test_constant_axis_creation(self):
-        """Test ConstantAxis creation with const=True."""
-        axis = ConstantAxis(name="x", const=True)
+    def test_fixed_axis_creation(self):
+        axis = FixedAxis(name="x", value=0.5)
         assert axis.name == "x"
-        assert axis.const is True
+        assert axis.value == 0.5
+        assert axis.model_dump() == {"name": "x", "value": 0.5}
 
-    def test_constant_axis_const_not_required(self):
-        """Test that ConstantAxis does not require const"""
-        axis = ConstantAxis(name="x")
-        assert axis.name == "x"
-        assert axis.const is True
+    def test_fixed_axis_value_required(self):
+        with pytest.raises(ValidationError, match="Field required"):
+            FixedAxis(name="x")
 
-    def test_constant_axis_const_required(self):
-        """Test that ConstantAxis const=False."""
-        with pytest.raises(ValidationError, match="Input should be True"):
-            ConstantAxis(name="x", const=False)
+    @pytest.mark.parametrize(
+        "field",
+        [
+            {"min": 0.0},
+            {"max": 1.0},
+            {"nbins": 3},
+            {"edges": [0.0, 1.0]},
+            {"categories": ["a"]},
+            {"const": True},
+        ],
+        ids=["min", "max", "nbins", "edges", "categories", "const"],
+    )
+    def test_fixed_axis_rejects_other_fields(self, field):
+        """A fixed axis must not contain min, max, nbins, edges or categories."""
+        with pytest.raises(
+            ValidationError, match=f"must not contain '{next(iter(field))}'"
+        ):
+            FixedAxis(name="x", value=0.0, **field)
 
-    def test_constant_axis_not_mutable(self):
-        """Test that ConstantAxis is frozen."""
-        axis = ConstantAxis(name="x")
+
+class TestCategoricalAxis:
+    """Tests for the CategoricalAxis class (HS3 v0.3 section 3.5)."""
+
+    def test_categorical_axis_creation(self):
+        axis = CategoricalAxis(name="channel", categories=["SR", "CR"])
+        assert axis.categories == ["SR", "CR"]
+        assert axis.nbins == 2
+        assert axis.model_dump() == {"name": "channel", "categories": ["SR", "CR"]}
+
+    def test_categorical_axis_to_hist(self):
+        hist_axis = CategoricalAxis(name="channel", categories=["SR", "CR"]).to_hist()
+        assert isinstance(hist_axis, hist.axis.StrCategory)
+        assert list(hist_axis) == ["SR", "CR"]
+        assert hist_axis.name == "channel"
+
+    def test_categorical_axis_requires_unique_categories(self):
+        with pytest.raises(ValidationError, match="categories must be unique"):
+            CategoricalAxis(name="channel", categories=["SR", "SR"])
+
+    def test_categorical_axis_requires_categories(self):
+        with pytest.raises(ValidationError, match="at least one category"):
+            CategoricalAxis(name="channel", categories=[])
+
+    def test_categorical_axis_requires_string_categories(self):
         with pytest.raises(ValidationError):
-            axis.const = False
+            CategoricalAxis(name="channel", categories=[1, 2])
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            {"min": 0.0},
+            {"max": 1.0},
+            {"nbins": 3},
+            {"edges": [0.0, 1.0]},
+            {"value": 1.0},
+            {"const": True},
+        ],
+        ids=["min", "max", "nbins", "edges", "value", "const"],
+    )
+    def test_categorical_axis_rejects_other_fields(self, field):
+        with pytest.raises(
+            ValidationError, match=f"must not contain '{next(iter(field))}'"
+        ):
+            CategoricalAxis(name="channel", categories=["SR"], **field)
 
 
 class TestRegularAxis:
@@ -288,6 +359,21 @@ class TestRegularAxis:
             RegularAxis(name="x", min=0.0, max=10.0, nbins=-5)
 
 
+class TestRegularAxisForbiddenFields:
+    """A regular binned axis carries no categories, value or const."""
+
+    @pytest.mark.parametrize(
+        "field",
+        [{"categories": ["a"]}, {"value": 1.0}, {"const": True}],
+        ids=["categories", "value", "const"],
+    )
+    def test_regular_axis_rejects_field(self, field):
+        with pytest.raises(
+            ValidationError, match=f"must not contain '{next(iter(field))}'"
+        ):
+            RegularAxis(name="x", min=0.0, max=1.0, nbins=2, **field)
+
+
 class TestIrregularAxis:
     """Test IrregularAxis functionality."""
 
@@ -326,6 +412,24 @@ class TestIrregularAxis:
             ValueError, match="IrregularAxis 'x' edges must be in ascending order"
         ):
             IrregularAxis(name="x", edges=[0.0, 10.0, 5.0])
+
+    @pytest.mark.parametrize(
+        "field",
+        [{"min": 0.0}, {"max": 10.0}],
+        ids=["min", "max"],
+    )
+    def test_irregular_axis_rejects_min_max(self, field):
+        """HS3 v0.3 documents must not contain min or max alongside edges."""
+        with pytest.raises(
+            ValidationError, match=f"must not contain '{next(iter(field))}'"
+        ):
+            IrregularAxis.model_validate(
+                {"name": "x", "edges": [0.0, 5.0, 10.0], **field}
+            )
+
+    def test_irregular_axis_dump_has_edges_only(self):
+        axis = IrregularAxis(name="x", edges=[0.0, 5.0, 10.0])
+        assert axis.model_dump() == {"name": "x", "edges": [0.0, 5.0, 10.0]}
 
     def test_binned_axis_edges_equal_edges(self):
         """Test IrregularAxis raises error when edges are equal."""
@@ -766,3 +870,85 @@ class TestDomainCoordinateAxis:
 
         assert reconstructed.min == -5.0
         assert reconstructed.max == 5.0
+
+
+class TestDomainAxisStructuralTyping:
+    """Domain axes are typed by their fields (HS3 v0.3 section 2.5)."""
+
+    @pytest.mark.parametrize(
+        ("axis", "expected"),
+        [
+            ({"name": "p"}, DomainCoordinateAxis),
+            ({"name": "p", "min": 0.0}, DomainCoordinateAxis),
+            ({"name": "p", "min": 0.0, "max": 1.0, "nbins": 4}, DomainCoordinateAxis),
+            ({"name": "p", "edges": [0.0, 1.0, 5.0]}, DomainCoordinateAxis),
+            ({"name": "p", "value": 0.0}, FixedAxis),
+            ({"name": "c", "categories": ["SR", "CR"]}, CategoricalAxis),
+        ],
+        ids=["unbounded", "lower", "nbins", "edges", "fixed", "categorical"],
+    )
+    def test_dispatch(self, axis, expected):
+        assert type(domain_axis_adapter.validate_python(axis)) is expected
+
+    @pytest.mark.parametrize(
+        "axis",
+        [
+            DomainCoordinateAxis(name="p", min=0.0),
+            FixedAxis(name="p", value=1.0),
+            CategoricalAxis(name="c", categories=["SR"]),
+        ],
+        ids=["continuous", "fixed", "categorical"],
+    )
+    def test_dispatch_instances(self, axis):
+        assert domain_axis_adapter.validate_python(axis) is axis
+
+    def test_fixed_axis_with_bounds_rejected(self):
+        """A fixed axis must not contain min or max."""
+        with pytest.raises(ValidationError, match="must not contain 'min'"):
+            domain_axis_adapter.validate_python({"name": "p", "value": 0.0, "min": 0.0})
+
+    def test_const_rejected(self):
+        """A constant parameter is a fixed axis with ``value``; ``const`` is not an axis field."""
+        with pytest.raises(ValidationError, match="must not contain 'const'"):
+            domain_axis_adapter.validate_python({"name": "p", "const": True})
+
+
+class TestDomainCoordinateAxisDefaultBinning:
+    """A continuous domain axis may carry a default binning (HS3 v0.3 section 2.5)."""
+
+    def test_nbins(self):
+        axis = DomainCoordinateAxis(name="x", min=0.0, max=10.0, nbins=20)
+        assert axis.nbins == 20
+        assert (axis.min, axis.max) == (0.0, 10.0)
+        assert axis.model_dump() == {"name": "x", "min": 0.0, "max": 10.0, "nbins": 20}
+
+    def test_edges_give_bounds(self):
+        axis = DomainCoordinateAxis(name="x", edges=[0.0, 1.0, 2.0, 5.0, 10.0])
+        assert (axis.min, axis.max) == (0.0, 10.0)
+        assert axis.model_dump() == {"name": "x", "edges": [0.0, 1.0, 2.0, 5.0, 10.0]}
+
+    def test_nbins_and_edges_rejected(self):
+        with pytest.raises(ValidationError, match="must not contain both"):
+            DomainCoordinateAxis(name="x", min=0.0, max=1.0, nbins=2, edges=[0.0, 1.0])
+
+    @pytest.mark.parametrize(
+        "bounds", [{}, {"min": 0.0}, {"max": 1.0}], ids=["none", "min", "max"]
+    )
+    def test_nbins_requires_both_bounds(self, bounds):
+        with pytest.raises(ValidationError, match="nbins requires both min and max"):
+            DomainCoordinateAxis(name="x", nbins=2, **bounds)
+
+    @pytest.mark.parametrize("field", ["min", "max"])
+    def test_edges_reject_bounds(self, field):
+        with pytest.raises(ValidationError, match=f"must not contain '{field}'"):
+            DomainCoordinateAxis.model_validate(
+                {"name": "x", "edges": [0.0, 1.0], field: 0.0}
+            )
+
+    def test_edges_ascending(self):
+        with pytest.raises(ValidationError, match="ascending order"):
+            DomainCoordinateAxis(name="x", edges=[0.0, 2.0, 1.0])
+
+    def test_nbins_positive(self):
+        with pytest.raises(ValidationError, match="positive number of bins"):
+            DomainCoordinateAxis(name="x", min=0.0, max=1.0, nbins=0)

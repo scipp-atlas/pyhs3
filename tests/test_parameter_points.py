@@ -27,6 +27,24 @@ class TestParameterPoint:
         assert param.kind is pt.vector
 
 
+class TestParameterPointValue:
+    """The value of a parameter point: a number, or a string for a categorical parameter."""
+
+    def test_number(self):
+        assert ParameterPoint(name="mu", value=1).value == 1.0
+
+    def test_string(self):
+        """HS3 v0.3 section 2.6 allows a category name as the value."""
+        point = ParameterPoint.model_validate({"name": "channel", "value": "SR"})
+        assert point.value == "SR"
+        assert point.model_dump() == {
+            "name": "channel",
+            "value": "SR",
+            "const": False,
+            "nbins": None,
+        }
+
+
 class TestParameterSet:
     """Tests for the ParameterSet class."""
 

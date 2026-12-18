@@ -315,3 +315,44 @@ class TestWorkspaceRepr:
         # The repr should be a useful string representation
         assert isinstance(repr_str, str)
         assert len(repr_str) > 0
+
+
+@pytest.mark.parametrize(
+    "datum",
+    [
+        {
+            "name": "obs",
+            "type": "unbinned",
+            "axes": [
+                {"name": "channel", "categories": ["SR", "CR"]},
+                {"name": "x", "min": -5.0, "max": 5.0},
+            ],
+            "entries": [["SR", 0.5], ["CR", 1.0]],
+        },
+        {
+            "name": "obs",
+            "type": "binned",
+            "axes": [
+                {"name": "channel", "categories": ["SR", "CR"]},
+                {"name": "x", "min": -5.0, "max": 5.0, "nbins": 1},
+            ],
+            "contents": [1.0, 2.0],
+        },
+    ],
+    ids=["unbinned", "binned"],
+)
+def test_categorical_data_axis_not_implemented_in_model(datum):
+    """Categorical data axes parse (HS3 v0.3 section 2.3), but a model cannot use them yet."""
+    ws = Workspace(
+        metadata={"hs3_version": "0.2"},
+        distributions=[
+            {"name": "g", "type": "gaussian_dist", "x": "x", "mean": "mu", "sigma": 1.0}
+        ],
+        parameter_points=[
+            {"name": "init", "parameters": [{"name": "mu", "value": 0.0}]}
+        ],
+        data=[datum],
+        likelihoods=[{"name": "L", "distributions": ["g"], "data": ["obs"]}],
+    )
+    with pytest.raises(NotImplementedError, match="categorical axis 'channel'"):
+        ws.model(ws.likelihoods["L"], progress=False)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from pyhs3.axes import ConstantAxis, DomainCoordinateAxis
+from pyhs3.axes import CategoricalAxis, DomainCoordinateAxis, FixedAxis
 from pyhs3.domains import Domain, Domains, ProductDomain
 
 
@@ -243,7 +243,8 @@ class TestProductDomain:
                 DomainCoordinateAxis(name="param1", min=0.0, max=1.0),
                 DomainCoordinateAxis(name="param2", min=-5.0, max=5.0),
                 DomainCoordinateAxis(name="param3", min=-10.0, max=10.0),
-                ConstantAxis(name="param4"),
+                FixedAxis(name="param4", value=1.0),
+                CategoricalAxis(name="param5", categories=["SR", "CR"]),
             ],
         )
 
@@ -258,8 +259,43 @@ class TestProductDomain:
         ):
             _ = domain["nonexistent"]
 
-        with pytest.raises(ValueError, match="is a constant axis"):
+        with pytest.raises(ValueError, match="is a FixedAxis with no min or max"):
             domain["param4"]
+        with pytest.raises(ValueError, match="is a CategoricalAxis with no min or max"):
+            domain["param5"]
+        # get() gives bounds of continuous axes only
+        assert domain.get("param4") == (None, None)
+        assert domain.get("param5") == (None, None)
+
+    def test_product_domain_spec_example(self):
+        """The domain example of HS3 v0.3 section 2.5 parses with each axis typed by its fields."""
+        domain = ProductDomain(
+            name="domain1",
+            type="product_domain",
+            axes=[
+                {"name": "par_1", "min": 1, "max": 8},
+                {"name": "par_2", "min": 4.78, "max": 6},
+                {"name": "par_3", "value": 0},
+                {"name": "obs_x", "min": 0, "max": 10, "nbins": 20},
+                {"name": "obs_y", "edges": [0, 1, 2, 5, 10]},
+                {"name": "regions", "categories": ["SR", "CR", "VR"]},
+                {"name": "observables", "categories": ["physics", "global"]},
+                {"name": "mu_H"},
+            ],
+        )
+        assert [type(axis).__name__ for axis in domain.axes] == [
+            "DomainCoordinateAxis",
+            "DomainCoordinateAxis",
+            "FixedAxis",
+            "DomainCoordinateAxis",
+            "DomainCoordinateAxis",
+            "CategoricalAxis",
+            "CategoricalAxis",
+            "DomainCoordinateAxis",
+        ]
+        assert domain["obs_y"] == (0.0, 10.0)
+        assert domain["mu_H"] == (float("-inf"), float("inf"))
+        assert domain.axes["par_3"].value == 0.0
 
 
 class TestDomains:

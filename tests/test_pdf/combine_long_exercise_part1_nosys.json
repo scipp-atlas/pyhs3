@@ -5,8 +5,7 @@
         {
           "min": 0.0,
           "max": 20.0,
-          "name": "n_obs_binsignal_region",
-          "value": 10.0
+          "name": "n_obs_binsignal_region"
         }
       ],
       "entries": [[10.0]],

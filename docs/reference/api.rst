@@ -175,12 +175,16 @@ Axes
 
    Axis
    BoundedAxis
+   ContinuousAxis
    UnbinnedAxis
-   ConstantAxis
+   CategoricalAxis
+   FixedAxis
    RegularAxis
    IrregularAxis
    DomainCoordinateAxis
    BinnedAxis
+   UnbinnedDataAxis
+   BinnedDataAxis
    BinnedAxes
    UnbinnedAxes
    Axes

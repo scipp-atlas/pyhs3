@@ -14,6 +14,7 @@ from typing import Any, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pyhs3.analyses import Analyses, Analysis
+from pyhs3.axes import CategoricalAxis
 from pyhs3.data import Data, DataType
 from pyhs3.distributions import Distributions, DistributionType, HistFactoryDistChannel
 from pyhs3.distributions.histfactory.modifiers import (
@@ -456,13 +457,26 @@ class Workspace(BaseModel):
 
     @staticmethod
     def _extract_observables(likelihood: Likelihood) -> dict[str, tuple[float, float]]:
-        """Return {axis_name: (min, max)} for all data axes in a likelihood."""
-        return {
-            axis.name: (axis.min, axis.max)
-            for datum in likelihood.data
-            if not isinstance(datum, str)
-            for axis in datum.axes or []
-        }
+        """Return {axis_name: (min, max)} for all data axes in a likelihood.
+
+        Raises:
+            NotImplementedError: If a data set of the likelihood has a
+                categorical axis, which a model cannot use yet.
+        """
+        observables: dict[str, tuple[float, float]] = {}
+        for datum in likelihood.data:
+            if isinstance(datum, str):
+                continue
+            for axis in datum.axes or []:
+                if isinstance(axis, CategoricalAxis):
+                    msg = (
+                        f"Likelihood '{likelihood.name}': data set '{datum.name}' "
+                        f"has the categorical axis '{axis.name}'; categorical data "
+                        f"axes are parsed and validated, but not supported in a model."
+                    )
+                    raise NotImplementedError(msg)
+                observables[axis.name] = (axis.min, axis.max)
+        return observables
 
     def _likelihood_parameters(
         self, likelihood: Likelihood, parameterset: ParameterSet
@@ -488,23 +502,25 @@ class Workspace(BaseModel):
         self,
         analysis: Analysis,
         likelihood: Likelihood,
-        parameterset: ParameterSet,
+        context: ParameterContext,
     ) -> None:
         """Require a starting value for every free parameter of an analysis.
 
         A free parameter is a likelihood parameter that is neither ``const`` in
-        the referenced parameter point (``parameterset``) nor an observable or
-        observed-data input of a binned channel.
+        ``context`` (``const`` in the referenced parameter point, or given by
+        a fixed axis of the domains) nor an observable or observed-data input
+        of a binned channel.
 
         Raises:
             MissingInitialValueError: naming the free parameters that
-                ``parameterset`` does not set.
+                the parameter point of ``context`` does not set.
         """
+        parameterset = context.parameter_set
         free = (
             self._likelihood_parameters(likelihood, parameterset)
             - set(self._extract_observables(likelihood))
             - set(likelihood.binned_observed_inputs())
-            - {point.name for point in parameterset if point.const}
+            - context.const
         )
         missing = sorted(free - {point.name for point in parameterset})
         if not missing:
@@ -547,18 +563,20 @@ class Workspace(BaseModel):
         self,
         analysis: Analysis,
         likelihood: Likelihood,
-        parameterset: ParameterSet,
+        context: ParameterContext,
     ) -> None:
         """Require ``const`` for parameters a distribution leaves unconstrained.
 
         See :meth:`~pyhs3.distributions.core.Distribution.unconstrained_parameters`.
+        A fixed axis of the domains makes a parameter ``const`` too.
 
         Raises:
             UnconstrainedParameterError: naming those parameters that are free
-                in ``parameterset``.
+                in ``context``.
         """
+        parameterset = context.parameter_set
         distributions = self.distributions or Distributions()
-        const = {point.name for point in parameterset if point.const}
+        const = context.const
         free = sorted(
             {
                 name
@@ -753,8 +771,10 @@ class Workspace(BaseModel):
             UnconstrainedParameterError: If a parameter that gets no
                 constraint term is not ``const`` in the parameter point.
             ValueError: If an analysis references an unknown ``init``, if
-                ``domain`` is given for an analysis, or if an override is
-                requested from a workspace without parameter points or domains.
+                ``domain`` is given for an analysis, if an override is
+                requested from a workspace without parameter points or domains,
+                or if the parameter point disagrees with the domain (see
+                :class:`~pyhs3.parameter_context.ParameterContext`).
         """
         return ParameterContext(
             parameter_set=self._select_parameterset(parameter_set),
@@ -805,18 +825,19 @@ class Workspace(BaseModel):
         else:
             parameterset = param_set or ParameterSet(name="default", parameters=[])
 
-        self._check_analysis_parameters(
-            target, likelihood_obj, analysis_domain, parameterset
-        )
-        self._check_initial_values(target, likelihood_obj, parameterset)
-        self._check_parameters_of_interest(target, likelihood_obj, parameterset)
-        self._check_unconstrained_parameters(target, likelihood_obj, parameterset)
-
-        return ParameterContext(
+        context = ParameterContext(
             parameter_set=parameterset,
             domain=analysis_domain,
             parameters_of_interest=tuple(target.parameters_of_interest or ()),
         )
+        self._check_analysis_parameters(
+            target, likelihood_obj, analysis_domain, parameterset
+        )
+        self._check_initial_values(target, likelihood_obj, context)
+        self._check_parameters_of_interest(target, likelihood_obj, parameterset)
+        self._check_unconstrained_parameters(target, likelihood_obj, context)
+
+        return context
 
     @parameter_context.register
     def _(

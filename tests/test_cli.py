@@ -374,6 +374,23 @@ def test_nll_default_params(good_workspace):
     assert value == pytest.approx(_expected_nll(2.0), rel=1e-6)
 
 
+def test_nll_ignores_categorical_parameter_values(tmp_path):
+    """A category name in another parameter point is not a number to layer in."""
+    ws_dict = {
+        **_WS_DICT,
+        "parameter_points": [
+            *_WS_DICT["parameter_points"],
+            {"name": "selection", "parameters": [{"name": "channel", "value": "SR"}]},
+        ],
+    }
+    path = tmp_path / "workspace.json"
+    path.write_text(json.dumps(ws_dict), encoding="utf-8")
+    result = runner.invoke(app, ["nll", str(path)])
+    assert result.exit_code == 0, result.output
+    value = float(result.output.strip().splitlines()[-1])
+    assert value == pytest.approx(_expected_nll(2.0), rel=1e-6)
+
+
 def test_nll_param_override(good_workspace):
     result = runner.invoke(app, ["nll", str(good_workspace), "--param", "mean=1.5"])
     assert result.exit_code == 0, result.output

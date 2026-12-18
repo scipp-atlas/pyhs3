@@ -129,10 +129,11 @@ nitpick_ignore = [
 nitpick_ignore_regex = [
     # numpy.typing.ArrayLike expands into these private, undocumented helpers.
     ("py:class", r"numpy\._typing\..*"),
-    # The BinnedAxis alias is an Annotated type, and Sphinx renders its
-    # metadata (the discriminator and the validator wrapper) wherever the alias
-    # appears; neither function is a documented object.
-    ("py:class", r"pyhs3\.axes\._binned_axis_discriminator"),
+    # The axis aliases (BinnedAxis, UnbinnedDataAxis, BinnedDataAxis,
+    # DomainAxis) are Annotated types, and Sphinx renders their metadata (the
+    # discriminator and the validator wrapper) wherever an alias appears;
+    # neither function is a documented object.
+    ("py:class", r"pyhs3\.axes\._\w+_axis_discriminator"),
     ("py:class", r"pyhs3\.exceptions\.custom_error_msg\.<locals>\._validator"),
 ]
 

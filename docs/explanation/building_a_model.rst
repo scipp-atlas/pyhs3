@@ -61,9 +61,13 @@ the graph evaluates it at whatever value you pass, inside or outside its
 domain. The ``min``/``max`` of a ``domains`` entry are bounds for the
 minimizer, not part of the graph: :meth:`~pyhs3.Model.compile_nll` returns
 them as ``nll.bounds`` for you to pass to SciPy or iminuit (see
-:doc:`/howto/minimize_nll`). A parameter marked ``const=True`` in
-``parameter_points`` is baked into the graph as a constant at its literal
-value instead; an out-of-domain constant is used as-is, with a warning.
+:doc:`/howto/minimize_nll`). An axis that omits ``min`` or ``max`` leaves the
+parameter unbounded on that side, ``-inf`` or ``inf`` in ``nll.bounds``. A
+parameter marked ``const=True`` in ``parameter_points`` is baked into the
+graph as a constant at its literal value instead; an out-of-domain constant
+is used as-is, with a warning. A fixed axis of the domain,
+``{"name": "p", "value": 0}``, bakes the parameter in the same way at that
+value, and a parameter point that gives it a different value is rejected.
 
 Keeping bounds out of the graph keeps the graph smaller, and it means the
 gradient you get outside a bound is the likelihood's own gradient. If you

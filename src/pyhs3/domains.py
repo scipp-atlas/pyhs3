@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, PrivateAttr, model_validator
 
-from pyhs3.axes import ConstantAxis, DomainAxes, DomainAxis, DomainCoordinateAxis
+from pyhs3.axes import DomainAxes, DomainAxis, DomainCoordinateAxis
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.exceptions import custom_error_msg
 
@@ -127,7 +127,9 @@ class ProductDomain(Domain):
             default: Default value to return if axis not found.
 
         Returns:
-            Tuple of (min, max) bounds if axis exists, otherwise default.
+            Tuple of (min, max) bounds if a continuous axis of that name
+            exists, otherwise default. Fixed and categorical axes have no
+            bounds.
         """
         axis = self._axes_map.get(axis_name)
         return (
@@ -140,8 +142,10 @@ class ProductDomain(Domain):
         """Get axis bounds for a parameter name (dict-like access)."""
         axis = self._axes_map.get(axis_name)
         if axis is not None:
-            if isinstance(axis, ConstantAxis):
-                msg = f"Axis '{axis_name}' is a constant axis with no min or max."
+            if not isinstance(axis, DomainCoordinateAxis):
+                msg = (
+                    f"Axis '{axis_name}' is a {type(axis).__name__} with no min or max."
+                )
                 raise ValueError(msg)
             return (axis.min, axis.max)
         msg = f"No axis named '{axis_name}' found in domain '{self.name}'"

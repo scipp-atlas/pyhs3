@@ -131,7 +131,9 @@ def _compute_nll(
     params: dict[str, float] = {}
     for pset in ws.parameter_points or []:
         for point in pset:
-            params[point.name] = float(point.value)
+            # A string is a category name of a categorical parameter, not a number.
+            if not isinstance(point.value, str):
+                params[point.name] = float(point.value)
     params.update(model.free_params)
 
     for name, value in overrides.items():

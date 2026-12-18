@@ -12,10 +12,19 @@ import numpy as np
 import pytensor.tensor as pt
 import pytest
 import sympy as sp
+from pydantic import ValidationError
 from pytensor import function
+from sympy.parsing import sympy_parser
 
+from pyhs3 import Workspace
 from pyhs3.exceptions import ExpressionEvaluationError, ExpressionParseError
-from pyhs3.generic_parse import analyze_sympy_expr, parse_expression, sympy_to_pytensor
+from pyhs3.generic_parse import (
+    _global_dict,
+    _transformations,
+    analyze_sympy_expr,
+    parse_expression,
+    sympy_to_pytensor,
+)
 
 
 class TestAnalyzeSymPyExpr:
@@ -645,3 +654,92 @@ class TestSymPyNamespaceClash:
         result = sympy_to_pytensor(expr, [x])
         f = function([x], result)
         assert np.isclose(f(value), expected, atol=1e-10)
+
+
+class TestExpressionCodeInjection:
+    """Expressions are data: parsing must never reach Python attributes or builtins (#449)."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            # the proof of concept of #449: Symbol's globals lead to the real builtins
+            "Symbol.__new__.__globals__['__builtins__']['__import__']('os').getpid()*0 + 2*mu",
+            "Function.__call__.__globals__['__builtins__']['eval']('1')",
+            "Integer.__class__",
+            "Symbol('x').__class__.__mro__",
+            "().__class__.__bases__[0].__subclasses__()",
+            "(lambda: Symbol)().__init__",
+        ],
+    )
+    def test_injection_is_rejected(self, payload):
+        """A payload using attribute access or subscripts is rejected by the check."""
+        with pytest.raises(ExpressionParseError, match="not allowed"):
+            parse_expression(payload)
+
+    @pytest.mark.parametrize(
+        ("payload", "name"),
+        [
+            ("f(_x=1)", "_x"),
+            ("sin(x, __class__=1)", "__class__"),
+        ],
+    )
+    def test_underscore_keyword_argument_is_rejected(self, payload, name):
+        """A keyword argument name survives auto_symbol, so the check rejects it."""
+        with pytest.raises(ExpressionParseError, match=f"name '{name}' is not allowed"):
+            parse_expression(payload)
+
+    def test_comprehension_fails_to_parse(self):
+        """A comprehension never reaches evaluation."""
+        with pytest.raises(ExpressionParseError):
+            parse_expression("[x for x in (1, 2)]")
+
+    def test_builtin_name_is_an_inert_function(self):
+        """A builtin's name becomes an undefined SymPy function, not the builtin."""
+        expr = parse_expression("__import__('os')")
+        assert isinstance(expr, sp.Function)
+        assert expr.func.__name__ == "__import__"
+
+    def test_injection_is_not_executed(self, monkeypatch):
+        """The payload of #449 is rejected before anything in it runs."""
+        calls = []
+        monkeypatch.setattr("os.getpid", lambda: calls.append("getpid") or 0)
+        with pytest.raises(ExpressionParseError):
+            parse_expression(
+                "Symbol.__new__.__globals__['__builtins__']['__import__']('os').getpid()*0 + 2*mu"
+            )
+        assert calls == []
+
+    def test_workspace_with_injection_fails_to_load(self):
+        """A generic_function carrying the payload fails validation instead of running it."""
+        spec = {
+            "metadata": {"hs3_version": "0.2"},
+            "functions": [
+                {
+                    "name": "mu2",
+                    "type": "generic_function",
+                    "expression": "Symbol.__new__.__globals__['__builtins__']['__import__']('os').getpid()*0 + 2*mu",
+                }
+            ],
+        }
+        with pytest.raises((ExpressionParseError, ValidationError)):
+            Workspace(**spec)
+
+    @pytest.mark.parametrize(
+        "expr_str",
+        [
+            "2*mu",
+            "x**2 + exp(-x)/sqrt(y)",
+            "min(a, b) + max(a, b)",
+            "beta*gamma",
+            "0.[3]",
+            "1.5e-3*x",
+            "-(a - b)/c % 2",
+            "(x > 0) & (y <= 1)",
+        ],
+    )
+    def test_valid_expressions_are_unchanged(self, expr_str):
+        """The check rejects nothing in the supported grammar and changes no result."""
+        unchecked = sympy_parser.parse_expr(
+            expr_str, transformations=_transformations, global_dict=dict(_global_dict)
+        )
+        assert parse_expression(expr_str) == unchecked

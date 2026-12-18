@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import logging
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, cast
@@ -189,11 +190,63 @@ def sympy_to_pytensor(
         raise ExpressionEvaluationError(msg) from exc
 
 
+# Syntax-tree nodes allowed in the Python code that SymPy generates from an
+# expression before evaluating it. SymPy's parser ends in ``eval``, so the
+# transformed code is checked first: arithmetic, comparisons, calls and
+# literals pass, while attribute access, subscripts, comprehensions and the
+# like, through which an expression could reach Python internals (#449), do not.
+_ALLOWED_NODES: tuple[type[ast.AST], ...] = (
+    ast.Expression,
+    ast.BinOp,
+    ast.UnaryOp,
+    ast.BoolOp,
+    ast.Compare,
+    ast.Call,
+    ast.keyword,
+    ast.Name,
+    ast.Load,
+    ast.Constant,
+    ast.Tuple,
+    ast.operator,
+    ast.unaryop,
+    ast.boolop,
+    ast.cmpop,
+)
+
+
+def _check_transformed_code(code: str, expr_str: str) -> ast.Expression:
+    """Parse the transformed code and reject anything beyond the allowed nodes.
+
+    Returns:
+        The checked syntax tree, so that it is compiled without parsing again.
+
+    Raises:
+        ExpressionParseError: If the code contains a disallowed construct or a
+            name starting with an underscore.
+    """
+    tree = ast.parse(code, mode="eval")
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_NODES):
+            msg = f"'{type(node).__name__}' is not allowed in expression '{expr_str}'"
+            raise ExpressionParseError(msg)
+        name = node.id if isinstance(node, ast.Name) else getattr(node, "arg", None)
+        if isinstance(name, str) and name.startswith("_"):
+            msg = f"name '{name}' is not allowed in expression '{expr_str}'"
+            raise ExpressionParseError(msg)
+    return tree
+
+
 @lru_cache(maxsize=2048)
 def _parse_expr_cached(expr_str: str) -> sp.Expr:
-    # Delegate to SymPy's parser; results are cached to avoid repeated work
-    return sympy_parser.parse_expr(
-        expr_str, transformations=_transformations, global_dict=_global_dict
+    # The two steps of sympy_parser.parse_expr, with a check in between; results
+    # are cached to avoid repeated work. Each evaluation gets a fresh namespace
+    # with no builtins, so ``eval`` cannot add them to ``_global_dict``.
+    code = sympy_parser.stringify_expr(expr_str, {}, _global_dict, _transformations)
+    tree = _check_transformed_code(code, expr_str)
+    namespace: dict[str, Any] = {"__builtins__": {}, **_global_dict}
+    return cast(
+        sp.Expr,
+        sympy_parser.eval_expr(compile(tree, "<expression>", "eval"), {}, namespace),
     )
 
 

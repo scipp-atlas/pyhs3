@@ -6,23 +6,26 @@
 from __future__ import annotations
 
 import gzip
-import os
 import shutil
 import sys
 from pathlib import Path
 from urllib.request import urlopen
 
-# Get ROOT version from environment variable or use default
-ROOT_VERSION = os.environ.get("ROOT_DOXYGEN_VERSION", "v636")
+# The ROOT Doxygen version is set in one file, read here, by docs/conf.py and
+# by the docs CI workflow, which caches the tag file per version.
+ROOT_VERSION = (
+    (Path(__file__).parent / "ROOT_DOXYGEN_VERSION").read_text(encoding="utf-8").strip()
+)
 
-# Paths
+# Paths: the tag file is named after the version, so a checkout that still has
+# the tag of an older version downloads the current one.
 DOCS_DIR = Path(__file__).parent.parent
-TAG_FILE = DOCS_DIR / "ROOT.tag"
+TAG_FILE = DOCS_DIR / f"ROOT-{ROOT_VERSION}.tag"
 TAG_URL = f"https://root.cern/doc/{ROOT_VERSION}/ROOT.tag.gz"
 
 
 def main():
-    """Download and extract ROOT.tag if it doesn't exist."""
+    """Download and extract the ROOT tag file if it doesn't exist."""
     # Skip if already exists (idempotent)
     if TAG_FILE.exists():
         print(f"✓ {TAG_FILE} already exists, skipping download")

@@ -1,5 +1,5 @@
 Talks and Presentations
 =======================
 
-.. bibliography::
+.. bibliography:: bib/talks.bib
    :all:

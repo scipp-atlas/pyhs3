@@ -32,13 +32,3 @@ General Citations
    :list: enumerated
    :all:
    :style: unsrt
-
-Published Statistical Models
-----------------------------
-
-The following is an updating list of HEPData entries for publications providing statistical models in the HS3 format.
-
-.. bibliography:: bib/HEPData_likelihoods.bib
-   :list: enumerated
-   :all:
-   :style: unsrt

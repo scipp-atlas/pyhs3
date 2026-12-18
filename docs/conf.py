@@ -289,7 +289,6 @@ copybutton_here_doc_delimiter = "EOF"
 # bibtex configuration
 bibtex_bibfiles = [
     "bib/general_citations.bib",
-    "bib/HEPData_likelihoods.bib",
     "bib/preferred.bib",
     "bib/talks.bib",
 ]

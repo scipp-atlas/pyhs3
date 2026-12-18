@@ -34,7 +34,8 @@ from pyhs3.typing.aliases import TensorVar
 # are set for a different distribution. Clipping here, rather than constraining
 # the input, guards against division-by-zero / NaN (e.g. a negative alpha with a
 # non-integer n makes the power-law tail NaN) without touching the shared
-# parameter. See issue #57.
+# parameter. See issue #57. The single-sided Crystal Ball clips |alpha|: the
+# sign of its alpha selects the side of the tail.
 _SHAPE_CLIP_MIN = 1e-12
 
 
@@ -94,36 +95,38 @@ class CrystalBallDist(Distribution):
 
     Implements the ROOT RooCrystalBall lineshape with a single power-law tail.
     This is the standard Crystal Ball distribution with shared parameters for
-    both sides of the Gaussian core, but only one tail (usually on the left).
+    both sides of the Gaussian core, but only one tail: on the low side of
+    :math:`m_0` for :math:`\alpha > 0` and on the high side for
+    :math:`\alpha < 0`.
 
     Mathematical Form:
 
     .. math::
 
         f(m; m_0, \sigma, \alpha, n) = \begin{cases}
-        A \cdot \left(B - \frac{m - m_0}{\sigma}\right)^{-n}, & \text{for } \frac{m - m_0}{\sigma} < -\alpha \\
-        \exp\left(-\frac{1}{2} \cdot \left[\frac{m - m_0}{\sigma}\right]^2\right), & \text{otherwise}
+        A \cdot \left(B - t\right)^{-n}, & \text{for } t < -|\alpha| \\
+        \exp\left(-\frac{1}{2} t^2\right), & \text{otherwise}
         \end{cases}
 
-    where:
+    where :math:`t = \operatorname{sign}(\alpha)\,(m - m_0)/\sigma` and:
 
     .. math::
 
         \begin{align}
-        A &= \left(\frac{n}{\alpha}\right)^{n} \cdot \exp\left(-\frac{\alpha^2}{2}\right) \\
-        B &= \frac{n}{\alpha} - \alpha
+        A &= \left(\frac{n}{|\alpha|}\right)^{n} \cdot \exp\left(-\frac{|\alpha|^2}{2}\right) \\
+        B &= \frac{n}{|\alpha|} - |\alpha|
         \end{align}
 
     Parameters:
         m: Observable variable
         m0: Peak position (mean)
         sigma: Width parameter (must be > 0)
-        alpha: Transition point (must be > 0)
+        alpha: Transition point; its sign selects the side of the tail
         n: Power law exponent (must be > 0)
 
     Note:
-        All parameters except m and m0 must be positive. This is the standard
-        single-sided Crystal Ball used widely in high-energy physics.
+        sigma and n must be positive. This is the standard single-sided
+        Crystal Ball used widely in high-energy physics.
 
     HS3 Reference:
         :external+hs3:ref:`crystalball_dist <hs3.crystal-ball-distribution>`
@@ -136,30 +139,53 @@ class CrystalBallDist(Distribution):
     n: str | float
     sigma: str | float
 
-    def likelihood(self, context: Context) -> TensorVar:
-        """
-        Evaluate the single-sided Crystal Ball distribution.
+    def _shape(self, context: Context) -> tuple[TensorVar, TensorVar, TensorVar]:
+        r"""
+        The tail-oriented distance ``t``, ``|alpha|`` and ``n``.
 
-        Implements the ROOT RooCrystalBall formula with a single tail.
-        All shape parameters (alpha, n, sigma) are assumed to be positive.
+        HS3 v0.3 puts the tail on the low side of :math:`m_0` for
+        :math:`\alpha > 0` and on the high side for :math:`\alpha < 0`, with
+        :math:`t = (m - m_0)/\sigma` and :math:`t = -(m - m_0)/\sigma`
+        respectively, so that the tail is always at :math:`t < -|\alpha|` (the
+        two forms agree at the junction); see
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+
+        ``|alpha|``, ``n`` and ``sigma`` are clipped at ``_SHAPE_CLIP_MIN`` > 0
+        (see ``_clip_shape``), which guards the divisors and the power-law
+        exponent against non-positive inputs. m and m0 are positions and stay
+        unclipped. Element-wise; each output has the broadcast shape of its
+        inputs.
+
+        Args:
+            context: Mapping of names to pytensor variables.
+
+        Returns:
+            ``(t, |alpha|, n)``.
         """
-        # Clip shape parameters at _SHAPE_CLIP_MIN > 0 (see _clip_shape): guards
-        # the sigma/alpha divisors and the power-law exponent n against <= 0
-        # inputs. m and m0 are positions and stay unclipped. Element-wise; keeps
-        # each input's shape.
-        alpha = _clip_shape(context[self._parameters["alpha"]])
+        alpha_signed = context[self._parameters["alpha"]]
+        alpha = _clip_shape(pt.abs(alpha_signed))
         m = context[self.m]
         m0 = context[self._parameters["m0"]]
         n = _clip_shape(context[self._parameters["n"]])
         sigma = _clip_shape(context[self._parameters["sigma"]])
 
-        # Calculate A and B per ROOT formula
-        # Note: alpha, n, sigma are assumed to be positive
+        # Mirror about m0 for a negative alpha; alpha = 0 keeps the low side.
+        direction = pt.switch(alpha_signed < 0, -1.0, 1.0)
+        t = direction * (m - m0) / sigma
+        return cast(TensorVar, t), alpha, n
+
+    def likelihood(self, context: Context) -> TensorVar:
+        """
+        Evaluate the single-sided Crystal Ball distribution.
+
+        Implements the ROOT RooCrystalBall formula with a single tail, on the
+        side of :math:`m_0` that the sign of alpha selects.
+        """
+        t, alpha, n = self._shape(context)
+
+        # Calculate A and B per ROOT formula, with alpha = |alpha| > 0
         A = (n / alpha) ** n * pt.exp(-(alpha**2) / 2)
         B = (n / alpha) - alpha
-
-        # Calculate normalized distance from peak
-        t = (m - m0) / sigma
 
         # Calculate each region per ROOT formula
         tail = A * ((B - t) ** (-n))
@@ -203,18 +229,8 @@ class CrystalBallDist(Distribution):
             pytensor.tensor.variable.TensorVariable: Symbolic representation
             of the single-sided Crystal Ball log-PDF.
         """
-        # Clip shape parameters at _SHAPE_CLIP_MIN > 0 (see _clip_shape): guards
-        # the sigma/alpha divisors and the power-law exponent n against <= 0
-        # inputs. m and m0 are positions and stay unclipped. Element-wise; keeps
-        # each input's shape.
-        alpha = _clip_shape(context[self._parameters["alpha"]])
-        m = context[self.m]
-        m0 = context[self._parameters["m0"]]
-        n = _clip_shape(context[self._parameters["n"]])
-        sigma = _clip_shape(context[self._parameters["sigma"]])
-
+        t, alpha, n = self._shape(context)
         B = (n / alpha) - alpha
-        t = (m - m0) / sigma
 
         log_tail = _crystalball_log_tail(n, alpha, B - t)
         log_core = -(t**2) / 2
@@ -252,6 +268,8 @@ class AsymmetricCrystalBallDist(Distribution):
     Parameters:
         m: Observable variable
         m0: Peak position (mean)
+        sigma: Width of both sides (must be > 0); given instead of
+            ``sigma_L`` and ``sigma_R``
         sigma_L: Left-side width parameter (must be > 0)
         sigma_R: Right-side width parameter (must be > 0)
         alpha_L: Left-side transition point (must be > 0)
@@ -265,7 +283,7 @@ class AsymmetricCrystalBallDist(Distribution):
         is set to zero.
 
     HS3 Reference:
-        Note: Asymmetric Crystal Ball distribution is not explicitly defined in the current HS3 specification.
+        :external+hs3:ref:`crystalball_doublesided_dist <hs3.double-sided-crystal-ball-distribution>`
     """
 
     type: Literal["crystalball_doublesided_dist"] = "crystalball_doublesided_dist"
@@ -275,8 +293,47 @@ class AsymmetricCrystalBallDist(Distribution):
     m0: str | float
     n_L: str | float
     n_R: str | float
-    sigma_R: str | float
-    sigma_L: str | float
+    # The width is either sigma or both sigma_L and sigma_R; the keys a
+    # document does not use stay out of its dump.
+    sigma: str | float | None = Field(default=None, exclude_if=lambda v: v is None)
+    sigma_R: str | float | None = Field(default=None, exclude_if=lambda v: v is None)
+    sigma_L: str | float | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _check_widths(self) -> AsymmetricCrystalBallDist:
+        """Require ``sigma`` alone or both ``sigma_L`` and ``sigma_R``.
+
+        See https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+        """
+        sides = (self.sigma_L is not None, self.sigma_R is not None)
+        if self.sigma is not None and any(sides):
+            msg = (
+                f"crystalball_doublesided_dist {self.name!r}: 'sigma' must not be "
+                f"given together with 'sigma_L' or 'sigma_R'."
+            )
+            raise ValueError(msg)
+        if self.sigma is None and not all(sides):
+            msg = (
+                f"crystalball_doublesided_dist {self.name!r}: give the width as "
+                f"'sigma', or as both 'sigma_L' and 'sigma_R'."
+            )
+            raise ValueError(msg)
+        return self
+
+    def _widths(self, context: Context) -> tuple[TensorVar, TensorVar]:
+        """``(sigma_L, sigma_R)``, both ``sigma`` when the shorthand is used.
+
+        Clipped at ``_SHAPE_CLIP_MIN`` > 0 (see ``_clip_shape``), which guards
+        the divisors against non-positive inputs. Element-wise; each keeps its
+        input's shape.
+        """
+        if self.sigma is not None:
+            sigma = _clip_shape(context[self._parameters["sigma"]])
+            return sigma, sigma
+        return (
+            _clip_shape(context[self._parameters["sigma_L"]]),
+            _clip_shape(context[self._parameters["sigma_R"]]),
+        )
 
     def likelihood(self, context: Context) -> TensorVar:
         """
@@ -295,8 +352,7 @@ class AsymmetricCrystalBallDist(Distribution):
         m0 = context[self._parameters["m0"]]
         n_L = _clip_shape(context[self._parameters["n_L"]])
         n_R = _clip_shape(context[self._parameters["n_R"]])
-        sigma_L = _clip_shape(context[self._parameters["sigma_L"]])
-        sigma_R = _clip_shape(context[self._parameters["sigma_R"]])
+        sigma_L, sigma_R = self._widths(context)
 
         # Calculate A_i and B_i per ROOT formula
         # Note: alpha, n, sigma are assumed to be positive
@@ -369,8 +425,7 @@ class AsymmetricCrystalBallDist(Distribution):
         m0 = context[self._parameters["m0"]]
         n_L = _clip_shape(context[self._parameters["n_L"]])
         n_R = _clip_shape(context[self._parameters["n_R"]])
-        sigma_L = _clip_shape(context[self._parameters["sigma_L"]])
-        sigma_R = _clip_shape(context[self._parameters["sigma_R"]])
+        sigma_L, sigma_R = self._widths(context)
 
         B_L = (n_L / alpha_L) - alpha_L
         B_R = (n_R / alpha_R) - alpha_R
@@ -428,8 +483,7 @@ class AsymmetricCrystalBallDist(Distribution):
         m0 = context[self._parameters["m0"]]
         n_L = _clip_shape(context[self._parameters["n_L"]])
         n_R = _clip_shape(context[self._parameters["n_R"]])
-        sigma_L = _clip_shape(context[self._parameters["sigma_L"]])
-        sigma_R = _clip_shape(context[self._parameters["sigma_R"]])
+        sigma_L, sigma_R = self._widths(context)
 
         # Same A_i and B_i as likelihood(); alpha, n, sigma assumed positive.
         A_L = (n_L / alpha_L) ** n_L * pt.exp(-(alpha_L**2) / 2)

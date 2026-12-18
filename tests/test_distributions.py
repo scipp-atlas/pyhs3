@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 from itertools import pairwise
+from typing import ClassVar
 
 import numpy as np
 import pytensor
@@ -401,19 +402,19 @@ class TestCrystalBallDist:
         norm = scipy_pdf[1] / pyhs3_raw[1]
         np.testing.assert_allclose(scipy_pdf, norm * pyhs3_raw, rtol=1e-6)
 
-    @pytest.mark.parametrize("negated", ["alpha", "n", "sigma"])
+    @pytest.mark.parametrize("negated", ["n", "sigma"])
     def test_crystal_dist_clips_negative_shape_inputs(self, negated):
-        r"""Negative alpha/n/sigma inputs are clipped inside the expression (#57).
+        r"""Negative n/sigma inputs are clipped inside the expression (#57).
 
-        The shape parameters alpha, n, sigma are mathematically required to be
+        The shape parameters n and sigma are mathematically required to be
         positive, but a negative value can still be fed in (the input may be a
         shared bounded scalar or a compound expression bounded for another
         distribution). Rather than constrain the input parameter, the
         expression clips each of these at ``_SHAPE_CLIP_MIN`` > 0. A negative
         input must therefore yield a finite pdf equal to the pdf evaluated with
-        that parameter replaced by ``_SHAPE_CLIP_MIN`` -- not a NaN (which the
-        un-clipped power-law tail produces for a negative alpha with a
-        non-integer n) and not a negative "pdf" value.
+        that parameter replaced by ``_SHAPE_CLIP_MIN`` -- not a NaN and not a
+        negative "pdf" value. A negative alpha is not clipped: it selects the
+        high-side tail (see ``test_negative_alpha_mirrors_the_tail``).
         """
         dist = CrystalBallDist(
             name="test_crystal", alpha="alpha", m="m", m0="m0", n="n", sigma="sigma"
@@ -438,6 +439,110 @@ class TestCrystalBallDist:
 
         assert np.all(np.isfinite(negative))
         np.testing.assert_allclose(negative, clipped, rtol=1e-12)
+
+    @staticmethod
+    def _crystal_ball_functions(alpha):
+        """Compile m -> (pdf, log-pdf) of a Crystal Ball with m0 = 0.3, sigma = 1.2, n = 3.5."""
+        dist = CrystalBallDist(
+            name="cb", alpha="alpha", m="m", m0="m0", n="n", sigma="sigma"
+        )
+        m_var = pt.vector("m", dtype="float64")
+        context = Context(
+            {
+                "alpha": pt.constant(alpha, dtype="float64"),
+                "m": m_var,
+                "m0": pt.constant(0.3, dtype="float64"),
+                "n": pt.constant(3.5, dtype="float64"),
+                "sigma": pt.constant(1.2, dtype="float64"),
+            }
+        )
+        return function(
+            [m_var], [dist.likelihood(context), dist.log_likelihood(context)]
+        )
+
+    def test_negative_alpha_mirrors_the_tail(self):
+        r"""A negative alpha puts the power-law tail on the high side of m0.
+
+        HS3 v0.3 defines ``t = -(m - m0)/sigma`` for ``alpha < 0``, with
+        ``|alpha|`` in ``A`` and ``B``, so the shape with ``-alpha`` is the
+        shape with ``alpha`` reflected about ``m0``:
+        ``f(m; -alpha) = f(2 m0 - m; alpha)``. See
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+        """
+        m0 = 0.3
+        # ms shape (7,): low and high tails, the junctions, and the core.
+        ms = np.array([-6.0, -1.5, m0 - 1.8, m0, m0 + 1.8, 2.5, 8.0])
+        low_tail = self._crystal_ball_functions(1.5)
+        high_tail = self._crystal_ball_functions(-1.5)
+
+        pdf_low, log_low = low_tail(2 * m0 - ms)
+        pdf_high, log_high = high_tail(ms)
+
+        np.testing.assert_allclose(pdf_high, pdf_low, rtol=1e-12)
+        np.testing.assert_allclose(log_high, log_low, rtol=1e-12)
+        # The tail is on the high side: far above m0 the power law is orders
+        # of magnitude above the Gaussian core at the same distance below m0.
+        assert pdf_high[-1] > 100 * pdf_high[0]
+
+    @pytest.mark.parametrize("alpha", [1.5, -1.5])
+    def test_log_likelihood_gradients_finite_for_both_signs(self, alpha):
+        """Gradients of the log-pdf stay finite for either sign of alpha.
+
+        The points include the core point where the unused tail's argument
+        ``B - t`` is exactly 0 (``B = n/|alpha| - |alpha| = 0.5``), the point
+        that needs the ``_crystalball_log_tail`` guard. ``Mode(linker="py",
+        optimizer=None)`` disables rewrites that could hide a NaN.
+        """
+        dist = CrystalBallDist(
+            name="cb", alpha="alpha", m="m", m0="m0", n="n", sigma="sigma"
+        )
+        names = ["alpha", "m", "m0", "n", "sigma"]
+        scalars = {name: pt.dscalar(name) for name in names}
+        log_pdf = dist.log_likelihood(Context(scalars))
+        grads = pt.grad(log_pdf, list(scalars.values()))
+        mode = pytensor.compile.mode.Mode(linker="py", optimizer=None)
+        fn = function(list(scalars.values()), grads, mode=mode)
+
+        sign = np.sign(alpha)
+        # t = sign * (m - m0): deep tail, junction, B - t = 0, core, far core
+        for t in [-8.0, -1.5, 0.5, 0.0, 3.0]:
+            values = fn(alpha, sign * t, 0.0, 3.0, 1.0)
+            assert np.all(np.isfinite(values)), f"t={t}: {values}"
+
+    def test_negative_alpha_normalizes(self):
+        """A negative alpha normalizes as the mirrored positive-alpha model.
+
+        Over [115, 140] with alpha = -1.2 the normalized density at m equals the
+        one with alpha = +1.2 over the mirrored domain [110, 135] at 2 m0 - m,
+        and it integrates to one within the accuracy of the quadrature for this
+        piecewise shape.
+        """
+        m0 = 125.0
+
+        def normalized(alpha, lower, upper):
+            m = pt.dvector("m")
+            context = Context(
+                parameters={
+                    "m": m,
+                    "alpha": pt.constant(alpha, dtype="float64"),
+                    "m0": pt.constant(m0, dtype="float64"),
+                    "n": pt.constant(4.0, dtype="float64"),
+                    "sigma": pt.constant(1.5, dtype="float64"),
+                },
+                observables={"m": (pt.constant(lower), pt.constant(upper))},
+                views={"m": m[:, None]},
+            )
+            dist = CrystalBallDist(
+                name="cb", alpha="alpha", m="m", m0="m0", n="n", sigma="sigma"
+            )
+            return function([m], dist._expression(context))
+
+        ms = np.linspace(115.0, 140.0, 20001)
+        high = normalized(-1.2, 115.0, 140.0)(ms)  # shape (20001, 1)
+        low = normalized(1.2, 110.0, 135.0)(2 * m0 - ms)  # shape (20001, 1)
+
+        np.testing.assert_allclose(high, low, rtol=1e-10)
+        np.testing.assert_allclose(integrate.trapezoid(high[:, 0], ms), 1.0, rtol=1e-3)
 
 
 _CRYSTAL_BALL_VALUES = {"alpha": 1.5, "m0": 0.2, "n": 3.0, "sigma": 1.2}
@@ -513,6 +618,80 @@ class TestNumericScalarFields:
 
 class TestAsymmetricCrystalBallDist:
     """Test AsymmetricCrystalBallDist (double-sided) implementation."""
+
+    _TAILS: ClassVar[dict[str, str]] = {
+        "alpha_L": "aL",
+        "alpha_R": "aR",
+        "n_L": "nL",
+        "n_R": "nR",
+    }
+
+    def test_sigma_shorthand_matches_equal_sides(self):
+        """``sigma`` gives the same shape and normalization as ``sigma_L = sigma_R = sigma``.
+
+        See https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+        """
+        shorthand = AsymmetricCrystalBallDist(
+            name="cb", m="m", m0="m0", sigma="s", **self._TAILS
+        )
+        explicit = AsymmetricCrystalBallDist(
+            name="cb", m="m", m0="m0", sigma_L="s", sigma_R="s", **self._TAILS
+        )
+        assert shorthand.parameters == explicit.parameters
+
+        m = pt.dvector("m")
+        values = {"aL": 1.2, "aR": 2.0, "nL": 4.0, "nR": 10.0, "m0": 125.0, "s": 1.5}
+        context = Context(
+            parameters={"m": m}
+            | {k: pt.constant(v, dtype="float64") for k, v in values.items()},
+            observables={"m": (pt.constant(110.0), pt.constant(140.0))},
+            views={"m": m[:, None]},
+        )
+        # ms shape (5,): both tails, both cores and the peak
+        ms = np.array([112.0, 123.5, 125.0, 126.0, 135.0])
+
+        for expression in ("_expression", "log_expression"):
+            got = function([m], getattr(shorthand, expression)(context))(ms)
+            want = function([m], getattr(explicit, expression)(context))(ms)
+            np.testing.assert_allclose(got, want, rtol=1e-12)
+
+    def test_sigma_shorthand_dumps_as_written(self):
+        """Only the width keys the document used are dumped."""
+        shorthand = {
+            "name": "cb",
+            "type": "crystalball_doublesided_dist",
+            "m": "m",
+            "m0": "m0",
+            "sigma": "s",
+            **self._TAILS,
+        }
+        explicit = {k: v for k, v in shorthand.items() if k != "sigma"} | {
+            "sigma_L": "sL",
+            "sigma_R": "sR",
+        }
+
+        for config in (shorthand, explicit):
+            dumped = Distributions([config])["cb"].model_dump()
+            assert dumped == config
+
+    @pytest.mark.parametrize(
+        "widths",
+        [
+            pytest.param({}, id="none"),
+            pytest.param({"sigma_L": "sL"}, id="only-sigma_L"),
+            pytest.param({"sigma_R": "sR"}, id="only-sigma_R"),
+            pytest.param({"sigma": "s", "sigma_L": "sL"}, id="sigma-and-sigma_L"),
+            pytest.param(
+                {"sigma": "s", "sigma_L": "sL", "sigma_R": "sR"}, id="all-three"
+            ),
+        ],
+    )
+    def test_width_must_be_sigma_or_both_sides(self, widths):
+        """The width is ``sigma`` alone, or both ``sigma_L`` and ``sigma_R``."""
+        with pytest.raises(ValidationError, match="sigma"):
+            AsymmetricCrystalBallDist(
+                name="cb", m="m", m0="m0", **widths, **self._TAILS
+            )
 
     def test_asymmetric_crystal_dist_creation(self):
         """Test AsymmetricCrystalBallDist can be created and configured."""

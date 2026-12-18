@@ -2800,6 +2800,26 @@ class TestPolynomialDist:
         assert dist.x == "mass"
         assert dist.coefficients == ["c0", "c1", "c2"]
 
+    def test_polynomial_dist_numeric_coefficients(self):
+        """Coefficients may be numbers as well as names (HS3 v0.3).
+
+        See https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+        """
+        config = {
+            "type": "polynomial_dist",
+            "name": "poly",
+            "x": "x",
+            "coefficients": [1.0, "a1", 3],
+        }
+        dist = Distributions([config])["poly"]
+        assert dist.model_dump() == config
+
+        context = Context(
+            {"x": pt.constant(2.0), "a1": pt.constant(-0.5)} | dist.constants
+        )
+        # 1 - 0.5 * 2 + 3 * 2**2 = 12
+        np.testing.assert_allclose(function([], dist.likelihood(context))(), 12.0)
+
     def test_polynomial_dist_expression_known_values(self):
         """Test PolynomialDist against known polynomial values."""
         # Test quadratic: 1 + 2x + 3x^2

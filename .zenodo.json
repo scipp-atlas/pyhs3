@@ -1,0 +1,41 @@
+{
+  "description": "pure-Python implementation of the HEP Statistics Serialization Standard (HS3), building statistical models as PyTensor computation graphs with autodiff support",
+  "license": "Apache-2.0",
+  "title": "scipp-atlas/pyhs3: v0.4.2",
+  "version": "v0.4.2",
+  "upload_type": "software",
+  "creators": [
+    {
+      "affiliation": "Enrico Fermi Institute, University of Chicago",
+      "name": "Giordon Stark",
+      "orcid": "0000-0001-6616-3433"
+    },
+    {
+      "affiliation": "SCIPP, University of California, Santa Cruz",
+      "name": "Michael Hance",
+      "orcid": "0000-0001-8392-0934"
+    },
+    {
+      "affiliation": "Brookhaven National Laboratory",
+      "name": "Allexindir Smith",
+      "orcid": "0009-0000-6568-9847"
+    }
+  ],
+  "access_right": "open",
+  "keywords": [
+    "physics",
+    "statistics",
+    "HS3",
+    "HEP",
+    "pytensor",
+    "jax",
+    "auto-differentiation"
+  ],
+  "related_identifiers": [
+    {
+      "scheme": "url",
+      "identifier": "https://github.com/scipp-atlas/pyhs3/tree/v0.4.2",
+      "relation": "isSupplementTo"
+    }
+  ]
+}

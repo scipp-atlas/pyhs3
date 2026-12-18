@@ -4,7 +4,7 @@
 pure-python implementation of HS3
 =================================
 
-|GitHub Project| |GitHub Discussion|
+|GitHub Project| |GitHub Discussion| |Zenodo DOI|
 
 |Docs from latest| |Docs from main|
 
@@ -18,6 +18,8 @@ pure-python implementation of HS3
    :target: https://github.com/scipp-atlas/pyhs3
 .. |GitHub Discussion| image:: https://img.shields.io/static/v1?label=Discussions&message=Ask&color=blue&logo=github
    :target: https://github.com/scipp-atlas/pyhs3/discussions
+.. |Zenodo DOI| image:: https://zenodo.org/badge/917429751.svg
+   :target: https://zenodo.org/badge/latestdoi/917429751
 .. |Docs from latest| image:: https://img.shields.io/badge/docs-v0.4.2-blue.svg
    :target: https://pyhs3.readthedocs.io/en/v0.4.2/
 .. |Docs from main| image:: https://img.shields.io/badge/docs-main-blue.svg

@@ -29,5 +29,5 @@ keywords:
   - statistics
   - pytensor
   - autodiff
-# No Zenodo DOI has been minted yet; add a `doi:` and/or `identifiers:` block
-# here once a release is archived on Zenodo.
+# Zenodo archives each published GitHub release (metadata in .zenodo.json).
+# Add the concept DOI as `doi:` once the first archived release is minted.

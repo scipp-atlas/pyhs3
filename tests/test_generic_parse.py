@@ -676,6 +676,18 @@ class TestExpressionCodeInjection:
         with pytest.raises(ExpressionParseError, match="not allowed"):
             parse_expression(payload)
 
+    @pytest.mark.parametrize(
+        ("payload", "name"),
+        [
+            ("f(_x=1)", "_x"),
+            ("sin(x, __class__=1)", "__class__"),
+        ],
+    )
+    def test_underscore_keyword_argument_is_rejected(self, payload, name):
+        """A keyword argument name survives auto_symbol, so the check rejects it."""
+        with pytest.raises(ExpressionParseError, match=f"name '{name}' is not allowed"):
+            parse_expression(payload)
+
     def test_comprehension_fails_to_parse(self):
         """A comprehension never reaches evaluation."""
         with pytest.raises(ExpressionParseError):

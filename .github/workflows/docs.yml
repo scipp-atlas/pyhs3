@@ -41,6 +41,17 @@ jobs:
         run: |
           pixi run docs-linkcheck -v --no-progress --format detailed
 
+      - name: Read the ROOT Doxygen version
+        id: root-doxygen
+        run: |
+          echo "version=$(cat docs/_scripts/ROOT_DOXYGEN_VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the ROOT Doxygen tag file
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docs/ROOT-${{ steps.root-doxygen.outputs.version }}.tag
+          key: root-doxygen-tag-${{ steps.root-doxygen.outputs.version }}
+
       - name: Build docs
         run: pixi run docs-build -W
 

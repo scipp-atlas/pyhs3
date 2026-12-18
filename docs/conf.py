@@ -271,12 +271,18 @@ napoleon_custom_sections = [
     ("ROOT Reference", "references_style"),
 ]
 
-# ROOT Doxygen cross-references
-_root_doxygen_version = "v636"
+# ROOT Doxygen cross-references. The version is set in
+# _scripts/ROOT_DOXYGEN_VERSION; _scripts/fetch_root_tag.py downloads the
+# matching tag file.
+_root_doxygen_version = (
+    (pathlib.Path(__file__).parent / "_scripts" / "ROOT_DOXYGEN_VERSION")
+    .read_text(encoding="utf-8")
+    .strip()
+)
 
 doxylink = {
     "root": (
-        str(pathlib.Path(__file__).parent / "ROOT.tag"),
+        str(pathlib.Path(__file__).parent / f"ROOT-{_root_doxygen_version}.tag"),
         f"https://root.cern/doc/{_root_doxygen_version}/",
     ),
 }
@@ -334,4 +340,12 @@ doxylink_parse_error_ignore_regexes = [
     "^Skipping function THnSparse::",
     "^Skipping function THnSparseT::",
     "^Skipping function TThreadTimer::",
+    # members declared through ROOT's deprecation macros
+    "R__DEPRECATED",
+    # Python signatures of the ML dataloader pythonization
+    "^Skipping function Py_ML::",
+    "^Skipping function RooAbsDataHelper::CallPartialUpdate",
+    "^Skipping function THnT?::",
+    "^Skipping function TMVA::Experimental::if",
+    "^Skipping function df042_ThreadSafeRNG.hxx::",
 ]

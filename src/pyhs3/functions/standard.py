@@ -195,10 +195,10 @@ class GenericFunction(GenericExpressionMixin, Function):
         >>> func = GenericFunction(name="sinusoid", expression="sin(x) * exp(-t)")
 
     HS3 Reference:
-        :external+hs3:ref:`generic_function <hs3.generic-function>`
+        :external+hs3:ref:`generic <hs3.generic-function>`
     """
 
-    type: Literal["generic_function"] = Field(default="generic_function", repr=False)
+    type: Literal["generic"] = Field(default="generic", repr=False)
 
     def _expression(self, context: Context) -> TensorVar:
         """
@@ -962,7 +962,7 @@ class RooRecursiveFractionFunction(Function):
 functions: dict[str, type[Function]] = {
     "sum": SumFunction,
     "product": ProductFunction,
-    "generic_function": GenericFunction,
+    "generic": GenericFunction,
     "interpolation": InterpolationFunction,
     "CMS::process_normalization": ProcessNormalizationFunction,
     "CMS::asympow": CMSAsymPowFunction,

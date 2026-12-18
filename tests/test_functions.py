@@ -395,7 +395,7 @@ class TestGenericFunction:
         """Test GenericFunction can be created and configured."""
         func = GenericFunction(name="test_generic", expression="x + y")
         assert func.name == "test_generic"
-        assert func.type == "generic_function"
+        assert func.type == "generic"
         assert func.expression_str == "x + y"
         assert func.parameters == {"x", "y"}
 
@@ -1356,7 +1356,7 @@ class TestRegisteredFunctions:
         [
             pytest.param("product", ProductFunction, id="product_function"),
             pytest.param("sum", SumFunction, id="sum_function"),
-            pytest.param("generic_function", GenericFunction, id="generic_function"),
+            pytest.param("generic", GenericFunction, id="generic_function"),
             pytest.param(
                 "interpolation", InterpolationFunction, id="interpolation_function"
             ),
@@ -1402,8 +1402,8 @@ class TestFunctions:
     def test_function_set_generic_functions(self):
         """Test Functions with generic functions."""
         functions_config = [
-            {"name": "gen1", "type": "generic_function", "expression": "x + y"},
-            {"name": "gen2", "type": "generic_function", "expression": "sin(t)"},
+            {"name": "gen1", "type": "generic", "expression": "x + y"},
+            {"name": "gen2", "type": "generic", "expression": "sin(t)"},
         ]
         function_set = Functions(functions_config)
         assert len(function_set) == 2
@@ -1444,7 +1444,7 @@ class TestFunctions:
         """Test Functions with mixed function types."""
         functions_config = [
             {"name": "prod", "type": "product", "factors": ["a", "b"]},
-            {"name": "gen", "type": "generic_function", "expression": "x**2"},
+            {"name": "gen", "type": "generic", "expression": "x**2"},
             {
                 "name": "interp",
                 "type": "interpolation",
@@ -1468,11 +1468,25 @@ class TestFunctions:
         functions_config = [
             {"name": "good", "type": "product", "factors": ["a"]},
             {"name": "bad", "type": "unknown_type", "param": "value"},
-            {"name": "good2", "type": "generic_function", "expression": "x"},
+            {"name": "good2", "type": "generic", "expression": "x"},
         ]
 
         with pytest.raises(
             ValidationError, match="Unknown function type 'unknown_type'"
+        ):
+            Functions(functions_config)
+
+    def test_function_set_rejects_generic_function_type(self):
+        """HS3 v0.3 names the generic function ``generic``; ``generic_function`` is unknown.
+
+        See https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.2_functions.md
+        """
+        functions_config = [
+            {"name": "gen", "type": "generic_function", "expression": "x"},
+        ]
+
+        with pytest.raises(
+            ValidationError, match="Unknown function type 'generic_function'"
         ):
             Functions(functions_config)
 
@@ -1481,7 +1495,7 @@ class TestFunctions:
         functions_config = [
             {"name": "good", "type": "product", "factors": ["a"]},
             {"name": "bad", "type": "product"},  # Missing factors
-            {"name": "good2", "type": "generic_function", "expression": "x"},
+            {"name": "good2", "type": "generic", "expression": "x"},
         ]
 
         with pytest.raises(ValidationError):
@@ -1573,12 +1587,12 @@ class TestFunctionIntegration:
             ],
             "functions": [
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "func1",
                     "expression": "x + y",
                 },
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "func2",
                     "expression": "func1 + 5",
                 },

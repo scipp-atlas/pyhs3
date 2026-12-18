@@ -1498,12 +1498,12 @@ class TestDependencyGraphErrors:
             ],
             "functions": [
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "func_a",
                     "expression": "func_b + 1",  # func_a depends on func_b
                 },
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "func_b",
                     "expression": "func_a * 2",  # func_b depends on func_a -> circular!
                 },
@@ -1746,7 +1746,7 @@ class TestCrossDependencies:
             ],
             "functions": [
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "computed_mean",
                     "expression": "x * 2",  # This will compute 2.0 * 2 = 4.0
                 }
@@ -1795,7 +1795,7 @@ class TestCrossDependencies:
             ],
             "functions": [
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "dist_transform",
                     "expression": "mu + 1",  # Simpler expression to avoid PyTensor name issues
                 }
@@ -1826,12 +1826,12 @@ class TestCrossDependencies:
             ],
             "functions": [
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "func1",
                     "expression": "base * 3",  # func1 depends on parameter
                 },
                 {
-                    "type": "generic_function",
+                    "type": "generic",
                     "name": "func2",
                     "expression": "base + 2",  # func2 also depends on parameter
                 },

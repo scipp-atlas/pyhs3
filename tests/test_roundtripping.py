@@ -326,7 +326,7 @@ class TestFunctionRoundtripping:
     def test_generic_function_roundtrip(self):
         """Test GenericFunction roundtripping."""
         config = {
-            "type": "generic_function",
+            "type": "generic",
             "name": "test_generic_func",
             "expression": "a + b*log(c)",
         }
@@ -381,7 +381,7 @@ class TestParametersHandling:
     def test_generic_function_parameters_from_expression(self):
         """Test that GenericFunction extracts parameters from expression."""
         config = {
-            "type": "generic_function",
+            "type": "generic",
             "name": "test_func",
             "expression": "x*y + sin(z)",
         }

@@ -21,7 +21,7 @@ def _workspace(
         functions=[
             {
                 "name": "fy",
-                "type": "generic_function",
+                "type": "generic",
                 "expression": "a0 - a1*sqrt(10*abs(y))",
             }
         ],

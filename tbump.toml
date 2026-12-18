@@ -46,6 +46,11 @@ src = ".zenodo.json"
 # so the default whole-file search is safe.
 src = "CITATION.cff"
 
+[[file]]
+# Bumps `title`/`version` and the release tag URL in the preferred citation.
+# The DOI is the Zenodo concept DOI, which does not change between releases.
+src = "docs/bib/preferred.bib"
+
 [[field]]
 # the name of the field
 name = "candidate"

@@ -288,6 +288,8 @@ copybutton_here_doc_delimiter = "EOF"
 
 # bibtex configuration
 bibtex_bibfiles = [
+    "bib/general_citations.bib",
+    "bib/preferred.bib",
     "bib/talks.bib",
 ]
 bibtex_default_style = "unsrt"

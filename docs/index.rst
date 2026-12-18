@@ -57,6 +57,7 @@
    :maxdepth: 2
    :caption: Academics
 
+   citations
    acknowledgements
    abstracts
    talks

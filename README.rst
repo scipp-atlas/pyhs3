@@ -20,8 +20,8 @@ pure-python implementation of HS3
    :target: https://github.com/scipp-atlas/pyhs3/discussions
 .. |Zenodo DOI| image:: https://zenodo.org/badge/917429751.svg
    :target: https://zenodo.org/badge/latestdoi/917429751
-.. |Docs from latest| image:: https://img.shields.io/badge/docs-v0.4.2-blue.svg
-   :target: https://pyhs3.readthedocs.io/en/v0.4.2/
+.. |Docs from latest| image:: https://img.shields.io/badge/docs-v0.5.0-blue.svg
+   :target: https://pyhs3.readthedocs.io/en/v0.5.0/
 .. |Docs from main| image:: https://img.shields.io/badge/docs-main-blue.svg
    :target: https://scipp-atlas.github.io/pyhs3
 .. |PyPI version| image:: https://badge.fury.io/py/pyhs3.svg

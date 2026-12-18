@@ -22,9 +22,11 @@ from pyhs3.context import Context
 # Import existing distributions for constraint terms
 from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.histfactory.data import SampleData
+from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
     ConstraintPair,
     HasConstraint,
+    InterpolatedModifier,
     Modifier,
     ParameterModifier,
     StatErrorModifier,
@@ -98,8 +100,16 @@ class HistFactoryDistChannel(Distribution, HasInternalNodes):
         - **Poisson constraints** (default): shapesys
         - All constraint types can be overridden via the ``constraint`` field
 
+    **Interpolation:**
+        Each ``histosys`` and ``normsys`` modifier responds to its parameter as
+        its ``interpolation`` descriptor says, or, without one, as the
+        channel's ``default_interpolation`` says. A channel with such a
+        modifier and neither fails validation: HS3 v0.3 gives no default.
+
     Parameters:
         axes (list): Array of axis definitions with binning information
+        default_interpolation: Interpolation descriptor for the ``histosys``
+            and ``normsys`` modifiers that give none
         samples (list): Array of sample definitions with data and modifiers
 
     Supported Modifiers:
@@ -128,6 +138,11 @@ class HistFactoryDistChannel(Distribution, HasInternalNodes):
 
     type: Literal["histfactory_dist"] = "histfactory_dist"
     axes: BinnedAxes = Field(..., json_schema_extra={"preprocess": False})
+    default_interpolation: Interpolation | None = Field(
+        default=None,
+        json_schema_extra={"preprocess": False},
+        exclude_if=lambda v: v is None,
+    )
     samples: Samples = Field(..., json_schema_extra={"preprocess": False})
     barlow_beeston_method: Literal["full", "lite"] = Field(
         default="lite",
@@ -169,6 +184,24 @@ class HistFactoryDistChannel(Distribution, HasInternalNodes):
     # (``<channel>_observed``) and keeps the per-instance caches above, so two
     # channels never share one built expression.
     share_identical_expressions: ClassVar[bool] = False
+
+    @model_validator(mode="after")
+    def _resolve_interpolations(self) -> HistFactoryDistChannel:
+        """Give each ``histosys`` and ``normsys`` modifier its interpolation.
+
+        A modifier without its own ``interpolation`` takes the channel's
+        ``default_interpolation``; HS3 v0.3 requires one of the two.
+        """
+        for sample in self.samples:
+            for mod in sample.modifiers:
+                if not isinstance(mod, InterpolatedModifier):
+                    continue
+                try:
+                    mod.resolve_interpolation(self.default_interpolation)
+                except ValueError as err:
+                    msg = f"In sample '{sample.name}' of channel '{self.name}': {err}"
+                    raise ValueError(msg) from err
+        return self
 
     @model_validator(mode="after")
     def _validate_staterror(self) -> HistFactoryDistChannel:

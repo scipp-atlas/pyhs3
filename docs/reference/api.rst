@@ -147,6 +147,7 @@ HistFactory
    modifiers.ModifierData
    modifiers.HasConstraint
    modifiers.ParameterModifier
+   modifiers.InterpolatedModifier
    modifiers.ParametersModifier
    modifiers.NormFactorModifier
    modifiers.NormSysModifier

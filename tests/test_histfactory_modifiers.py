@@ -33,6 +33,11 @@ from pyhs3.distributions.histfactory.modifiers import (
     StatErrorModifier,
 )
 
+# HS3 v0.3 interpolation descriptors of the pyhf/ROOT codes these tests use.
+CODE0 = {"type": "add", "in": "poly1", "out": None}
+CODE1 = {"type": "mult", "in": "exp", "out": None}
+CODE4 = {"type": "mult", "in": "poly6", "out": "exp"}
+
 
 class TestNormFactorModifier:
     """Test NormFactorModifier functionality."""
@@ -71,9 +76,13 @@ class TestNormSysModifier:
 
     def test_normsys_creation(self):
         """Test creating a normsys modifier."""
-        data = NormSysData(hi=1.1, lo=0.9, interpolation="code1")
+        data = NormSysData(hi=1.1, lo=0.9)
         modifier = NormSysModifier(
-            name="lumi", parameter="alpha_lumi", data=data, constraint="Gauss"
+            name="lumi",
+            parameter="alpha_lumi",
+            data=data,
+            interpolation=CODE1,
+            constraint="Gauss",
         )
 
         assert modifier.name == "lumi"
@@ -86,7 +95,7 @@ class TestNormSysModifier:
 
     @pytest.mark.parametrize(
         ("interpolation", "pyhf_interpolator"),
-        [("code1", pyhf.interpolators.code1), ("code4", pyhf.interpolators.code4)],
+        [(CODE1, pyhf.interpolators.code1), (CODE4, pyhf.interpolators.code4)],
     )
     @pytest.mark.parametrize("alpha", [-1.5, -0.7, -0.3, 0.3, 0.7, 1.5])
     def test_normsys_float32_exact_factors_keep_float64_precision(
@@ -99,8 +108,10 @@ class TestNormSysModifier:
         evaluated in float32 (about 1e-8 relative error) unless the constants
         are float64.
         """
-        data = NormSysData(hi=1.5, lo=0.5, interpolation=interpolation)
-        modifier = NormSysModifier(name="ns", parameter="alpha", data=data)
+        data = NormSysData(hi=1.5, lo=0.5)
+        modifier = NormSysModifier(
+            name="ns", parameter="alpha", data=data, interpolation=interpolation
+        )
         context = Context({"alpha": pt.constant(np.float64(alpha))})
 
         factor = modifier.expression(context).eval()
@@ -113,8 +124,10 @@ class TestNormSysModifier:
 
     def test_normsys_apply_positive_alpha(self):
         """Test applying normsys modifier with positive alpha."""
-        data = NormSysData(hi=1.2, lo=0.8, interpolation="code1")
-        modifier = NormSysModifier(name="lumi", parameter="alpha_lumi", data=data)
+        data = NormSysData(hi=1.2, lo=0.8)
+        modifier = NormSysModifier(
+            name="lumi", parameter="alpha_lumi", data=data, interpolation=CODE1
+        )
 
         # Set up context and rates
         context = Context({"alpha_lumi": pt.constant(1.0)})
@@ -129,8 +142,10 @@ class TestNormSysModifier:
 
     def test_normsys_apply_negative_alpha(self):
         """Test applying normsys modifier with negative alpha."""
-        data = NormSysData(hi=1.2, lo=0.8, interpolation="code1")
-        modifier = NormSysModifier(name="lumi", parameter="alpha_lumi", data=data)
+        data = NormSysData(hi=1.2, lo=0.8)
+        modifier = NormSysModifier(
+            name="lumi", parameter="alpha_lumi", data=data, interpolation=CODE1
+        )
 
         # Set up context and rates
         context = Context({"alpha_lumi": pt.constant(-1.0)})
@@ -204,10 +219,10 @@ class TestHistoSysModifier:
         """Test creating a histosys modifier."""
         hi_contents = HistoSysDataContents(contents=[15.0, 25.0])
         lo_contents = HistoSysDataContents(contents=[5.0, 15.0])
-        data = HistoSysData(hi=hi_contents, lo=lo_contents, interpolation="code0")
+        data = HistoSysData(hi=hi_contents, lo=lo_contents)
 
         modifier = HistoSysModifier(
-            name="shape_unc", parameter="alpha_shape", data=data
+            name="shape_unc", parameter="alpha_shape", data=data, interpolation=CODE0
         )
 
         assert modifier.name == "shape_unc"
@@ -232,10 +247,10 @@ class TestHistoSysModifier:
         """Test applying histosys modifier with positive alpha."""
         hi_contents = HistoSysDataContents(contents=[15.0, 25.0])
         lo_contents = HistoSysDataContents(contents=[5.0, 15.0])
-        data = HistoSysData(hi=hi_contents, lo=lo_contents, interpolation="code0")
+        data = HistoSysData(hi=hi_contents, lo=lo_contents)
 
         modifier = HistoSysModifier(
-            name="shape_unc", parameter="alpha_shape", data=data
+            name="shape_unc", parameter="alpha_shape", data=data, interpolation=CODE0
         )
 
         # Set up context and rates
@@ -253,10 +268,10 @@ class TestHistoSysModifier:
         """Test applying histosys modifier with negative alpha."""
         hi_contents = HistoSysDataContents(contents=[15.0, 25.0])
         lo_contents = HistoSysDataContents(contents=[5.0, 15.0])
-        data = HistoSysData(hi=hi_contents, lo=lo_contents, interpolation="code0")
+        data = HistoSysData(hi=hi_contents, lo=lo_contents)
 
         modifier = HistoSysModifier(
-            name="shape_unc", parameter="alpha_shape", data=data
+            name="shape_unc", parameter="alpha_shape", data=data, interpolation=CODE0
         )
 
         # Set up context and rates
@@ -274,10 +289,14 @@ class TestHistoSysModifier:
         """Test creating Poisson constraint for histosys."""
         hi_contents = HistoSysDataContents(contents=[15.0, 25.0])
         lo_contents = HistoSysDataContents(contents=[5.0, 15.0])
-        data = HistoSysData(hi=hi_contents, lo=lo_contents, interpolation="code0")
+        data = HistoSysData(hi=hi_contents, lo=lo_contents)
 
         modifier = HistoSysModifier(
-            name="shape_unc", parameter="alpha_shape", data=data, constraint="Poisson"
+            name="shape_unc",
+            parameter="alpha_shape",
+            data=data,
+            interpolation=CODE0,
+            constraint="Poisson",
         )
 
         # Create context and sample data
@@ -295,10 +314,14 @@ class TestHistoSysModifier:
         """Test creating LogNormal constraint for histosys."""
         hi_contents = HistoSysDataContents(contents=[15.0, 25.0])
         lo_contents = HistoSysDataContents(contents=[5.0, 15.0])
-        data = HistoSysData(hi=hi_contents, lo=lo_contents, interpolation="code0")
+        data = HistoSysData(hi=hi_contents, lo=lo_contents)
 
         modifier = HistoSysModifier(
-            name="shape_unc", parameter="alpha_shape", data=data, constraint="LogNormal"
+            name="shape_unc",
+            parameter="alpha_shape",
+            data=data,
+            interpolation=CODE0,
+            constraint="LogNormal",
         )
 
         # Create context and sample data
@@ -726,14 +749,14 @@ class TestModifierEdgeCases:
 
     def test_interpolation_method_variations(self):
         """Test different interpolation methods for normsys."""
-        data_code1 = NormSysData(hi=1.2, lo=0.8, interpolation="code1")
-        data_code4 = NormSysData(hi=1.2, lo=0.8, interpolation="code4")
+        data_code1 = NormSysData(hi=1.2, lo=0.8)
+        data_code4 = NormSysData(hi=1.2, lo=0.8)
 
         modifier_code1 = NormSysModifier(
-            name="test1", parameter="alpha", data=data_code1
+            name="test1", parameter="alpha", data=data_code1, interpolation=CODE1
         )
         modifier_code4 = NormSysModifier(
-            name="test4", parameter="alpha", data=data_code4
+            name="test4", parameter="alpha", data=data_code4, interpolation=CODE4
         )
 
         context = Context({"alpha": pt.constant(0.5)})
@@ -787,11 +810,12 @@ class TestLogConstraintParity:
     def test_histosys(self, constraint_type):
         hi_contents = HistoSysDataContents(contents=[15.0, 25.0])
         lo_contents = HistoSysDataContents(contents=[5.0, 15.0])
-        data = HistoSysData(hi=hi_contents, lo=lo_contents, interpolation="code0")
+        data = HistoSysData(hi=hi_contents, lo=lo_contents)
         modifier = HistoSysModifier(
             name="shape_unc",
             parameter="alpha_shape",
             data=data,
+            interpolation=CODE0,
             constraint=constraint_type,
         )
         context = Context({"alpha_shape": pt.constant(1.0, dtype="float64")})
@@ -991,6 +1015,7 @@ VALID_MODIFIERS = {
     "normsys": {
         "name": "lumi",
         "type": "normsys",
+        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
         "parameter": "alpha_lumi",
         "data": {"hi": 1.1, "lo": 0.9},
         "constraint": "Gauss",
@@ -998,6 +1023,7 @@ VALID_MODIFIERS = {
     "histosys": {
         "name": "shape",
         "type": "histosys",
+        "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
         "parameter": "alpha_shape",
         "data": {"hi": {"contents": [11.0]}, "lo": {"contents": [9.0]}},
         "constraint": "Gauss",
@@ -1040,3 +1066,124 @@ class TestUnknownModifierKeys:
         modifier = {**VALID_MODIFIERS[modifier_type], key: "Poisson"}
         with pytest.raises(ValidationError, match=key):
             Modifiers.model_validate([modifier])
+
+
+class TestModifierInterpolationDescriptor:
+    """``histosys`` and ``normsys`` respond as their HS3 v0.3 ``interpolation`` says."""
+
+    @staticmethod
+    def _normsys_factor(interpolation, alpha, hi=1.2, lo=0.7):
+        modifier = NormSysModifier(
+            name="ns",
+            parameter="alpha",
+            data=NormSysData(hi=hi, lo=lo),
+            interpolation=interpolation,
+        )
+        context = Context({"alpha": pt.constant(np.float64(alpha))})
+        return float(modifier.expression(context).eval())
+
+    @pytest.mark.parametrize(
+        ("alpha", "expected"),
+        [(0.5, 1.1), (1.0, 1.2), (2.0, 1.4), (-0.5, 0.85), (-2.0, 0.4)],
+    )
+    def test_normsys_add_is_one_plus_response(self, alpha, expected):
+        """For type ``add`` the factor is 1 + I with the triplet (lo, 1, hi)."""
+        factor = self._normsys_factor(
+            {"type": "add", "in": "poly1", "out": None}, alpha
+        )
+        np.testing.assert_allclose(factor, expected, rtol=1e-12)
+
+    @pytest.mark.parametrize("alpha", [-1.5, -0.4, 0.0, 0.6, 2.2])
+    def test_normsys_mult_exp_is_response(self, alpha):
+        """For type ``mult`` the factor is I itself."""
+        factor = self._normsys_factor({"type": "mult", "in": "exp", "out": None}, alpha)
+        expected = 1.2**alpha if alpha >= 0 else 0.7 ** (-alpha)
+        np.testing.assert_allclose(factor, expected, rtol=1e-12)
+
+    @pytest.mark.parametrize("alpha", [-1.5, -0.4, 0.6, 2.2])
+    def test_normsys_poly6_poly1_add_equals_mult(self, alpha):
+        """With nominal 1, I6 = 1 + I4, so both types give one factor."""
+        add = self._normsys_factor(
+            {"type": "add", "in": "poly6", "out": "poly1"}, alpha
+        )
+        mult = self._normsys_factor(
+            {"type": "mult", "in": "poly6", "out": "poly1"}, alpha
+        )
+        np.testing.assert_allclose(add, mult, rtol=1e-12)
+
+    def test_normsys_descriptor_changes_the_factor(self):
+        """Different descriptors give different factors outside the anchors."""
+        exp = self._normsys_factor({"type": "mult", "in": "exp", "out": None}, 2.0)
+        lin = self._normsys_factor({"type": "add", "in": "poly1", "out": None}, 2.0)
+        assert exp != pytest.approx(lin)
+
+    @pytest.mark.parametrize("alpha", [-2.0, -0.5, 0.3, 1.5])
+    def test_histosys_add_poly2_poly1(self, alpha):
+        """A histosys with ``{add, poly2, poly1}`` adds I3 bin by bin."""
+        nominal = np.array([10.0, 20.0])
+        hi = np.array([13.0, 21.0])
+        lo = np.array([8.0, 18.5])
+        modifier = HistoSysModifier(
+            name="hs",
+            parameter="alpha",
+            data=HistoSysData(
+                hi=HistoSysDataContents(contents=list(hi)),
+                lo=HistoSysDataContents(contents=list(lo)),
+            ),
+            interpolation={"type": "add", "in": "poly2", "out": "poly1"},
+        )
+        context = Context({"alpha": pt.constant(np.float64(alpha))})
+        result = modifier.apply(context, pt.constant(nominal)).eval()
+        s = 0.5 * (hi + lo) - nominal
+        d = 0.5 * (hi - lo)
+        if alpha > 1:
+            delta = (2 * s + d) * (alpha - 1) + hi - nominal
+        elif alpha < -1:
+            delta = -(2 * s - d) * (alpha + 1) + lo - nominal
+        else:
+            delta = s * alpha**2 + d * alpha
+        np.testing.assert_allclose(result, nominal + delta, rtol=1e-12)
+
+    def test_histosys_mult_is_not_implemented(self):
+        """A multiplicative histosys is valid HS3 v0.3 that pyhs3 does not evaluate."""
+        with pytest.raises(NotImplementedError, match="multiplicative histosys"):
+            HistoSysModifier(
+                name="hs",
+                parameter="alpha",
+                data=HistoSysData(
+                    hi=HistoSysDataContents(contents=[12.0]),
+                    lo=HistoSysDataContents(contents=[8.0]),
+                ),
+                interpolation={"type": "mult", "in": "poly6", "out": "exp"},
+            )
+
+    def test_unresolved_modifier_cannot_evaluate(self):
+        """Without its own interpolation and no channel default, there is no response."""
+        modifier = NormSysModifier(
+            name="ns", parameter="alpha", data=NormSysData(hi=1.1, lo=0.9)
+        )
+        with pytest.raises(ValueError, match="no 'interpolation'"):
+            modifier.expression(Context({"alpha": pt.constant(0.5)}))
+
+    def test_serializes_interpolation_by_alias_and_omits_none(self):
+        """``in`` is written as ``in``; a modifier without one writes no key."""
+        with_own = NormSysModifier(
+            name="ns",
+            parameter="alpha",
+            data=NormSysData(hi=1.1, lo=0.9),
+            interpolation={"type": "mult", "in": "poly6", "out": "exp"},
+        )
+        without = NormSysModifier(
+            name="ns", parameter="alpha", data=NormSysData(hi=1.1, lo=0.9)
+        )
+        assert with_own.model_dump()["interpolation"] == {
+            "type": "mult",
+            "in": "poly6",
+            "out": "exp",
+        }
+        assert "interpolation" not in without.model_dump()
+
+    def test_data_interpolation_key_is_rejected(self):
+        """pyhs3's HS3 v0.2 ``data.interpolation`` code is not read."""
+        with pytest.raises(ValidationError, match="interpolation"):
+            NormSysData(hi=1.1, lo=0.9, interpolation="code4")

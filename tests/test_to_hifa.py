@@ -474,6 +474,7 @@ class TestLumi:
             {
                 "name": "x",
                 "type": "normsys",
+                "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                 "parameter": "lumi",
                 "data": {"hi": 1.1, "lo": 0.9},
             }
@@ -804,9 +805,11 @@ class TestModifierSettings:
         spec = make_spec([NORMSYS])
         add_channel(spec, "CR", 2, NORMSYS)
         hs3 = hs3_of(spec)
-        sample(hs3, "background", "model_CR")["modifiers"][0]["data"][
-            "interpolation"
-        ] = "code1"
+        sample(hs3, "background", "model_CR")["modifiers"][0]["interpolation"] = {
+            "type": "mult",
+            "in": "exp",
+            "out": None,
+        }
         with pytest.raises(ValueError, match=r"normsys .* \['code1', 'code4'\]"):
             hifa_modifier_settings(Workspace(**copy.deepcopy(hs3)))
         with pytest.raises(ValueError, match=r"normsys .* \['code1', 'code4'\]"):
@@ -816,9 +819,11 @@ class TestModifierSettings:
         spec = make_spec([NORMSYS])
         add_channel(spec, "CR", 2, NORMSYS)
         hs3 = hs3_of(spec)
-        sample(hs3, "background", "model_CR")["modifiers"][0]["data"][
-            "interpolation"
-        ] = "code1"
+        sample(hs3, "background", "model_CR")["modifiers"][0]["interpolation"] = {
+            "type": "mult",
+            "in": "exp",
+            "out": None,
+        }
         hs3["likelihoods"].append(
             {"name": "SR_only", "distributions": ["model_SR"], "data": ["obsData_SR"]}
         )
@@ -826,6 +831,30 @@ class TestModifierSettings:
         assert hifa_modifier_settings(ws, likelihood="SR_only")["normsys"] == {
             "interpcode": "code4"
         }
+
+    def test_channel_default_interpolation_gives_the_code(self):
+        """A modifier without its own interpolation takes its channel's default."""
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        del sample(hs3, "background")["modifiers"][0]["interpolation"]
+        dist(hs3, "model_SR")["default_interpolation"] = {
+            "type": "mult",
+            "in": "exp",
+            "out": None,
+        }
+        assert hifa_modifier_settings(Workspace(**hs3))["normsys"] == {
+            "interpcode": "code1"
+        }
+
+    def test_interpolation_without_pyhf_code_raises(self):
+        """A descriptor that no pyhf code of the modifier type gives cannot convert."""
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        sample(hs3, "background", "model_SR")["modifiers"][0]["interpolation"] = {
+            "type": "add",
+            "in": "poly1",
+            "out": None,
+        }
+        with pytest.raises(ValueError, match="no pyhf normsys interpolation code"):
+            hifa_modifier_settings(Workspace(**hs3))
 
     def test_histosys_code2_warns(self, caplog):
         settings = {"histosys": {"interpcode": "code2"}}

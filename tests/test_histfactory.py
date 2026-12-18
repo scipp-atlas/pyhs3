@@ -96,6 +96,7 @@ class TestHistFactoryDist:
                     {
                         "name": "bkg_norm_sys",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "bkg_norm_sys",
                         "constraint": "Gauss",
                         "data": {"hi": 1.1, "lo": 0.9},
@@ -125,6 +126,7 @@ class TestHistFactoryDist:
                     {
                         "name": "signal_shape_sys",
                         "type": "histosys",
+                        "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
                         "parameter": "signal_shape_sys",
                         "constraint": "Gauss",
                         "data": {
@@ -162,6 +164,7 @@ class TestHistFactoryDist:
                     {
                         "name": "lumi_sys",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "lumi_sys",
                         "constraint": "Gauss",
                         "data": {"hi": 1.05, "lo": 0.95},
@@ -200,6 +203,7 @@ class TestHistFactoryDist:
                     {
                         "name": "bkg_norm_sys",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "bkg_norm_sys",
                         "constraint": "Gauss",
                         "data": {"hi": 1.1, "lo": 0.9},
@@ -388,6 +392,7 @@ class TestPyhfPrecisionValidation:
                     {
                         "name": "bkg_norm",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "bkg_norm",
                         "constraint": "Gauss",
                         "data": {"hi": 1.1, "lo": 0.9},
@@ -491,6 +496,7 @@ class TestPyhfPrecisionValidation:
                     {
                         "name": "alpha",
                         "type": "histosys",
+                        "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
                         "parameter": "alpha",
                         "constraint": "Gauss",
                         "data": {
@@ -881,6 +887,7 @@ class TestPyhfPrecisionValidation:
                     {
                         "name": "bkg_norm_sys",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "bkg_norm_sys",
                         "constraint": "Gauss",
                         "data": {"hi": 1.1, "lo": 0.9},
@@ -1175,6 +1182,7 @@ class TestHistFactoryAdditiveModifierPath:
                     {
                         "name": "shape_sys",
                         "type": "histosys",
+                        "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
                         "parameter": "alpha_shape",
                         "constraint": "Gauss",
                         "data": {
@@ -1229,6 +1237,7 @@ class TestModifierExpressions:
             name="test_normsys",
             parameter="alpha_test",
             data={"hi": 1.1, "lo": 0.9},
+            interpolation={"type": "mult", "in": "poly6", "out": "exp"},
         )
 
         # Create context with parameter
@@ -1361,7 +1370,10 @@ class TestModifierExpressions:
     def test_normsys_apply_equals_rates_times_expression(self):
         """apply(ctx, rates) must equal rates * expression(ctx) for NormSysModifier."""
         modifier = NormSysModifier(
-            name="alpha", parameter="alpha", data={"hi": 1.2, "lo": 0.8}
+            name="alpha",
+            parameter="alpha",
+            data={"hi": 1.2, "lo": 0.8},
+            interpolation={"type": "mult", "in": "poly6", "out": "exp"},
         )
 
         alpha_var = pt.dscalar("alpha")
@@ -1446,6 +1458,7 @@ class TestExtendedLikelihoodConstraintDedup:
                     {
                         "name": "lumi",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "alpha_lumi",
                         "data": {"hi": 1.1, "lo": 0.9},
                         "constraint": "Gauss",
@@ -1459,6 +1472,7 @@ class TestExtendedLikelihoodConstraintDedup:
                     {
                         "name": "lumi",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "alpha_lumi",
                         "data": {"hi": 1.1, "lo": 0.9},
                         "constraint": "Gauss",
@@ -1782,6 +1796,7 @@ class TestHistoSysNominalRates:
                 {
                     "name": "alpha",
                     "type": "histosys",
+                    "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
                     "parameter": "alpha",
                     "constraint": "Gauss",
                     "data": {
@@ -1822,6 +1837,7 @@ class TestHistoSysNominalRates:
                     {
                         "name": "alpha1",
                         "type": "histosys",
+                        "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
                         "parameter": "alpha1",
                         "constraint": "Gauss",
                         "data": {
@@ -1832,6 +1848,7 @@ class TestHistoSysNominalRates:
                     {
                         "name": "alpha2",
                         "type": "histosys",
+                        "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
                         "parameter": "alpha2",
                         "constraint": "Gauss",
                         "data": {
@@ -1864,6 +1881,7 @@ class TestHistoSysNominalRates:
         histosys_spec = {
             "name": "alpha",
             "type": "histosys",
+            "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
             "parameter": "alpha",
             "constraint": "Gauss",
             "data": {
@@ -1875,6 +1893,7 @@ class TestHistoSysNominalRates:
         normsys_spec = {
             "name": "mu",
             "type": "normsys",
+            "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
             "parameter": "mu",
             "constraint": "Gauss",
             "data": {"hi": 1.2, "lo": 0.8},
@@ -2281,6 +2300,7 @@ class TestBarlowBeestonLite:
                     {
                         "name": "bkg_norm",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "bkg_norm",
                         "constraint": "Gauss",
                         "data": {"hi": 1.1, "lo": 0.9},
@@ -2804,3 +2824,122 @@ class TestBarlowBeestonLiteVectorizedConstraint:
         calls["count"] = 0
         channel._make_barlow_beeston_lite_log_constraint(context)
         assert calls["count"] == 1
+
+
+MULT_POLY6_EXP = {"type": "mult", "in": "poly6", "out": "exp"}
+ADD_POLY6_POLY1 = {"type": "add", "in": "poly6", "out": "poly1"}
+ADD_POLY1 = {"type": "add", "in": "poly1", "out": None}
+
+
+class TestChannelDefaultInterpolation:
+    """A channel's ``default_interpolation`` serves modifiers without their own (HS3 v0.3)."""
+
+    @staticmethod
+    def _channel(normsys_interpolation=None, histosys_interpolation=None, default=None):
+        normsys = {
+            "name": "ns",
+            "type": "normsys",
+            "parameter": "alpha_ns",
+            "data": {"hi": 1.2, "lo": 0.7},
+        }
+        histosys = {
+            "name": "hs",
+            "type": "histosys",
+            "parameter": "alpha_hs",
+            "data": {
+                "hi": {"contents": [12.0, 21.0]},
+                "lo": {"contents": [9.0, 18.5]},
+            },
+        }
+        if normsys_interpolation is not None:
+            normsys["interpolation"] = normsys_interpolation
+        if histosys_interpolation is not None:
+            histosys["interpolation"] = histosys_interpolation
+        config = {
+            "name": "SR",
+            "axes": [{"name": "x", "min": 0.0, "max": 2.0, "nbins": 2}],
+            "samples": [
+                {
+                    "name": "bkg",
+                    "data": {"contents": [10.0, 20.0], "errors": [1.0, 1.0]},
+                    "modifiers": [normsys, histosys],
+                }
+            ],
+        }
+        if default is not None:
+            config["default_interpolation"] = default
+        return HistFactoryDistChannel(**config)
+
+    @staticmethod
+    def _rates(channel, alpha_ns, alpha_hs):
+        context = Context(
+            {
+                "alpha_ns": pt.constant(np.float64(alpha_ns)),
+                "alpha_hs": pt.constant(np.float64(alpha_hs)),
+            }
+        )
+        return channel.expected_rates(context).eval()
+
+    def test_missing_interpolation_and_default_is_rejected(self):
+        """The spec gives no default: such a document must be rejected."""
+        with pytest.raises(ValidationError, match="default_interpolation"):
+            self._channel()
+
+    def test_partial_interpolations_without_default_are_rejected(self):
+        """One modifier without its own and no default is enough to reject."""
+        with pytest.raises(ValidationError, match="normsys modifier 'ns'"):
+            self._channel(histosys_interpolation=ADD_POLY6_POLY1)
+
+    def test_default_serves_both_modifier_kinds(self):
+        """One additive default serves a normsys (1 + I) and a histosys (+ I)."""
+        channel = self._channel(default=ADD_POLY1)
+        rates = self._rates(channel, alpha_ns=2.0, alpha_hs=-0.5)
+        normsys = 1 + 2.0 * (1.2 - 1.0)
+        histosys = np.array([10.0, 20.0]) + -0.5 * (
+            np.array([10.0, 20.0]) - np.array([9.0, 18.5])
+        )
+        np.testing.assert_allclose(rates, histosys * normsys, rtol=1e-12)
+
+    def test_own_interpolation_overrides_default(self):
+        """The HWW pattern: histosys {add, poly6, poly1}, channel default {mult, poly6, exp}."""
+        channel = self._channel(
+            histosys_interpolation=ADD_POLY6_POLY1, default=MULT_POLY6_EXP
+        )
+        normsys, histosys = channel.samples[0].modifiers
+        assert normsys.effective_interpolation.model_dump() == MULT_POLY6_EXP
+        assert histosys.effective_interpolation.model_dump() == ADD_POLY6_POLY1
+        rates = self._rates(channel, alpha_ns=1.5, alpha_hs=1.5)
+        # Outside |alpha| < 1: exponential normsys, linear histosys.
+        expected = (np.array([10.0, 20.0]) + 1.5 * np.array([2.0, 1.0])) * 1.2**1.5
+        np.testing.assert_allclose(rates, expected, rtol=1e-12)
+
+    def test_default_changes_the_prediction(self):
+        """The channel default is used, not a pyhs3 choice."""
+        exp = self._rates(
+            self._channel(histosys_interpolation=ADD_POLY1, default=MULT_POLY6_EXP),
+            alpha_ns=2.0,
+            alpha_hs=0.0,
+        )
+        lin = self._rates(
+            self._channel(histosys_interpolation=ADD_POLY1, default=ADD_POLY1),
+            alpha_ns=2.0,
+            alpha_hs=0.0,
+        )
+        np.testing.assert_allclose(exp, np.array([10.0, 20.0]) * 1.2**2, rtol=1e-12)
+        np.testing.assert_allclose(lin, np.array([10.0, 20.0]) * 1.4, rtol=1e-12)
+
+    def test_mult_default_on_histosys_without_own_is_not_implemented(self):
+        """A mult default makes a histosys without its own multiplicative."""
+        with pytest.raises(NotImplementedError, match="multiplicative histosys"):
+            self._channel(default=MULT_POLY6_EXP)
+
+    def test_default_interpolation_round_trips(self):
+        """``default_interpolation`` is written back with the ``in`` key."""
+        channel = self._channel(
+            histosys_interpolation=ADD_POLY6_POLY1, default=MULT_POLY6_EXP
+        )
+        dumped = channel.model_dump()
+        assert dumped["default_interpolation"] == MULT_POLY6_EXP
+        assert "interpolation" not in dumped["samples"][0]["modifiers"][0]
+        assert dumped["samples"][0]["modifiers"][1]["interpolation"] == ADD_POLY6_POLY1
+        assert HistFactoryDistChannel(**dumped).model_dump() == dumped

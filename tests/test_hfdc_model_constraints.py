@@ -139,6 +139,7 @@ class TestConstraintModifiers:
                     {
                         "name": "lumi",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "lumi",
                         "constraint": "Gauss",
                         "data": {"hi": 1.05, "lo": 0.95},
@@ -187,6 +188,7 @@ class TestConstraintModifiers:
                     {
                         "name": "lumi",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "lumi",
                         "constraint": "Gauss",
                         "data": {"hi": 1.05, "lo": 0.95},
@@ -224,6 +226,11 @@ class TestConstraintModifiers:
                         {
                             "name": "lumi",
                             "type": "normsys",
+                            "interpolation": {
+                                "type": "mult",
+                                "in": "poly6",
+                                "out": "exp",
+                            },
                             "parameter": "lumi",
                             "constraint": "Gauss",
                             "data": {"hi": 1.05, "lo": 0.95},
@@ -237,6 +244,11 @@ class TestConstraintModifiers:
                         {
                             "name": "lumi",
                             "type": "normsys",
+                            "interpolation": {
+                                "type": "mult",
+                                "in": "poly6",
+                                "out": "exp",
+                            },
                             "parameter": "lumi",
                             "constraint": "Gauss",
                             "data": {"hi": 1.05, "lo": 0.95},
@@ -268,6 +280,11 @@ class TestConstraintModifiers:
                         {
                             "name": "lumi",
                             "type": "normsys",
+                            "interpolation": {
+                                "type": "mult",
+                                "in": "poly6",
+                                "out": "exp",
+                            },
                             "parameter": "lumi",
                             "constraint": "Gauss",
                             "data": {"hi": 1.05, "lo": 0.95},
@@ -281,6 +298,11 @@ class TestConstraintModifiers:
                         {
                             "name": "lumi",
                             "type": "normsys",
+                            "interpolation": {
+                                "type": "mult",
+                                "in": "poly6",
+                                "out": "exp",
+                            },
                             "parameter": "lumi",
                             "constraint": "Gauss",
                             "data": {"hi": 1.05, "lo": 0.95},
@@ -479,6 +501,11 @@ class TestHFDCLogProb:
                         {
                             "name": "lumi",
                             "type": "normsys",
+                            "interpolation": {
+                                "type": "mult",
+                                "in": "poly6",
+                                "out": "exp",
+                            },
                             "parameter": "lumi",
                             "constraint": "Gauss",
                             "data": {"hi": 1.05, "lo": 0.95},
@@ -790,6 +817,7 @@ class TestBBLiteStaterrorModelBuild:
             {
                 "name": "alpha_aux",
                 "type": "normsys",
+                "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                 "parameter": "alpha_aux",
                 "constraint": "Gauss",
                 "data": {"hi": 1.1, "lo": 0.9},
@@ -985,6 +1013,7 @@ def _single_channel_normsys_workspace() -> Workspace:
                     {
                         "name": "lumi",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "lumi",
                         "constraint": "Gauss",
                         "data": {"hi": 1.05, "lo": 0.95},
@@ -1261,6 +1290,7 @@ class TestConstraintDeduplication:
         normsys_mod = {
             "name": "lumi",
             "type": "normsys",
+            "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
             "parameter": "lumi",
             "constraint": "Gauss",
             "data": {"hi": 1.05, "lo": 0.95},
@@ -1300,6 +1330,7 @@ class TestConstraintDeduplication:
         normsys_mod = {
             "name": "lumi",
             "type": "normsys",
+            "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
             "parameter": "lumi",
             "constraint": "Gauss",
             "data": {"hi": 1.05, "lo": 0.95},
@@ -1352,6 +1383,11 @@ class TestConstraintDeduplication:
                         {
                             "name": "alpha_sr",
                             "type": "normsys",
+                            "interpolation": {
+                                "type": "mult",
+                                "in": "poly6",
+                                "out": "exp",
+                            },
                             "parameter": "alpha_sr",
                             "constraint": "Gauss",
                             "data": {"hi": 1.1, "lo": 0.9},
@@ -1365,6 +1401,11 @@ class TestConstraintDeduplication:
                         {
                             "name": "alpha_cr",
                             "type": "normsys",
+                            "interpolation": {
+                                "type": "mult",
+                                "in": "poly6",
+                                "out": "exp",
+                            },
                             "parameter": "alpha_cr",
                             "constraint": "Gauss",
                             "data": {"hi": 1.2, "lo": 0.8},
@@ -1404,6 +1445,7 @@ class TestConstraintDeduplication:
         normsys_sr = {
             "name": "alpha_sr",
             "type": "normsys",
+            "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
             "parameter": "alpha_sr",
             "constraint": "Gauss",
             "data": {"hi": 1.1, "lo": 0.9},
@@ -1411,6 +1453,7 @@ class TestConstraintDeduplication:
         normsys_cr = {
             "name": "alpha_cr",
             "type": "normsys",
+            "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
             "parameter": "alpha_cr",
             "constraint": "Gauss",
             "data": {"hi": 1.2, "lo": 0.8},
@@ -1520,6 +1563,7 @@ class TestConstraintValidator:
                 {
                     "name": "lumi",
                     "type": "normsys",
+                    "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                     "parameter": "lumi",
                     "constraint": "Gauss",
                     "data": {"hi": 1.05, "lo": 0.95},
@@ -1533,6 +1577,7 @@ class TestConstraintValidator:
                 {
                     "name": "lumi",
                     "type": "normsys",
+                    "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                     "parameter": "lumi",
                     "constraint": "LogNormal",
                     "data": {"hi": 1.05, "lo": 0.95},
@@ -1580,6 +1625,7 @@ class TestConstraintValidator:
         normsys = {
             "name": "lumi",
             "type": "normsys",
+            "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
             "parameter": "lumi",
             "constraint": "Gauss",
             "data": {"hi": 1.05, "lo": 0.95},

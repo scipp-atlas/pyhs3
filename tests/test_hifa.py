@@ -227,9 +227,10 @@ class TestNormSys:
             {
                 "name": "bkg_norm",
                 "type": "normsys",
+                "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                 "parameter": "bkg_norm",
                 "constraint": "Gauss",
-                "data": {"hi": 1.1, "lo": 0.9, "interpolation": "code4"},
+                "data": {"hi": 1.1, "lo": 0.9},
             }
         ]
 
@@ -242,7 +243,11 @@ class TestNormSys:
         ws = from_hifa(
             make_spec([NORMSYS]), modifier_settings={"normsys": {"interpcode": "code1"}}
         )
-        assert modifiers_of(ws, "background")[0]["data"]["interpolation"] == "code1"
+        assert modifiers_of(ws, "background")[0]["interpolation"] == {
+            "type": "mult",
+            "in": "exp",
+            "out": None,
+        }
 
 
 class TestHistoSys:
@@ -254,12 +259,12 @@ class TestHistoSys:
             {
                 "name": "bkg_shape",
                 "type": "histosys",
+                "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
                 "parameter": "bkg_shape",
                 "constraint": "Gauss",
                 "data": {
                     "hi": {"contents": [55.0, 62.0]},
                     "lo": {"contents": [45.0, 58.0]},
-                    "interpolation": "code4p",
                 },
             }
         ]
@@ -269,12 +274,19 @@ class TestHistoSys:
         assert points_of(ws)["bkg_shape"] == {"value": 0.0, "const": False}
         assert bounds_of(ws)["bkg_shape"] == (-5.0, 5.0)
 
-    @pytest.mark.parametrize("code", ["code0", "code2", "code4p"])
-    def test_interpcode_override(self, code):
+    @pytest.mark.parametrize(
+        ("code", "descriptor"),
+        [
+            ("code0", {"type": "add", "in": "poly1", "out": None}),
+            ("code2", {"type": "add", "in": "poly2", "out": "poly1"}),
+            ("code4p", {"type": "add", "in": "poly6", "out": "poly1"}),
+        ],
+    )
+    def test_interpcode_override(self, code, descriptor):
         ws = from_hifa(
             make_spec([HISTOSYS]), modifier_settings={"histosys": {"interpcode": code}}
         )
-        assert modifiers_of(ws, "background")[0]["data"]["interpolation"] == code
+        assert modifiers_of(ws, "background")[0]["interpolation"] == descriptor
 
     def test_override_one_type_keeps_other_default(self):
         ws = from_hifa(
@@ -282,8 +294,8 @@ class TestHistoSys:
             modifier_settings={"histosys": {"interpcode": "code0"}},
         )
         normsys, histosys = modifiers_of(ws, "background")
-        assert normsys["data"]["interpolation"] == "code4"
-        assert histosys["data"]["interpolation"] == "code0"
+        assert normsys["interpolation"] == {"type": "mult", "in": "poly6", "out": "exp"}
+        assert histosys["interpolation"] == {"type": "add", "in": "poly1", "out": None}
 
     def test_shared_with_normsys(self):
         """pyhf correlates a normsys and a histosys of the same name."""

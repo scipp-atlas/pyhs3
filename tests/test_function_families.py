@@ -21,6 +21,17 @@ from pyhs3.parameter_points import ParameterSet
 
 _NOMINALS = [10.0, 3.0, 0.5, 7.0]
 
+#: HS3 v0.3 interpolation descriptors keyed by the ROOT interpolation code each
+#: reproduces.
+ROOT_CODE_DESCRIPTORS = {
+    0: {"type": "add", "in": "poly1", "out": None},
+    1: {"type": "mult", "in": "exp", "out": None},
+    2: {"type": "add", "in": "poly2", "out": "poly1"},
+    4: {"type": "add", "in": "poly6", "out": "poly1"},
+    5: {"type": "mult", "in": "poly6", "out": "exp"},
+    6: {"type": "mult", "in": "poly6", "out": "poly1"},
+}
+
 
 def _interp(name, codes, nom, entries, positive_definite=False):
     """InterpolationFunction whose i-th entry is ``entries[i]`` with hi/lo names."""
@@ -29,7 +40,7 @@ def _interp(name, codes, nom, entries, positive_definite=False):
         high=[f"{name}_hi_{i}" for i in range(len(codes))],
         low=[f"{name}_lo_{i}" for i in range(len(codes))],
         nom=nom,
-        interpolationCodes=codes,
+        interpolations=[ROOT_CODE_DESCRIPTORS[code] for code in codes],
         positiveDefinite=positive_definite,
         vars=entries,
     )
@@ -117,7 +128,7 @@ class TestBatchedInterpolationMatchesPerFunction:
         "codes",
         [
             pytest.param([[5, 5, 1], [1], [5, 5, 5, 5]], id="multiplicative"),
-            pytest.param([[0, 0], [2, 3], [4]], id="additive"),
+            pytest.param([[0, 0], [2, 2], [4]], id="additive"),
             pytest.param([[6, 6], [0, 2], [1, 5, 5], []], id="mixed_kinds_and_empty"),
         ],
     )

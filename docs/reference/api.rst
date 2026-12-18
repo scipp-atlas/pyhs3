@@ -161,6 +161,7 @@ HistFactory
    modifiers.StatErrorData
    modifiers.Modifiers
    modifiers.gamma_constraint
+   interpolations.Interpolation
 
 Axes
 ----

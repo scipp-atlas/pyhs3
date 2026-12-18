@@ -39,6 +39,22 @@ from pyhs3.functions.standard import (
     _asym_interpolation,
 )
 
+#: HS3 v0.3 interpolation descriptors keyed by the ROOT interpolation code each
+#: reproduces; the numpy references below are written in ROOT's codes.
+ROOT_CODE_DESCRIPTORS = {
+    0: {"type": "add", "in": "poly1", "out": None},
+    1: {"type": "mult", "in": "exp", "out": None},
+    2: {"type": "add", "in": "poly2", "out": "poly1"},
+    4: {"type": "add", "in": "poly6", "out": "poly1"},
+    5: {"type": "mult", "in": "poly6", "out": "exp"},
+    6: {"type": "mult", "in": "poly6", "out": "poly1"},
+}
+
+
+def descriptors(codes):
+    """The descriptors reproducing ROOT interpolation ``codes``, in order."""
+    return [ROOT_CODE_DESCRIPTORS[code] for code in codes]
+
 
 class TestFunction:
     """Test the base Function class."""
@@ -493,7 +509,7 @@ class TestInterpolationFunction:
             high=[f"high_{name}" for name in names],
             low=[f"low_{name}" for name in names],
             nom="nominal",
-            interpolationCodes=[1, 1, 1],
+            interpolations=descriptors([1, 1, 1]),
             positiveDefinite=False,
             vars=[f"theta_{name}" for name in names],
         )
@@ -543,7 +559,7 @@ class TestInterpolationFunction:
             high=["high"],
             low=["low"],
             nom="nominal",
-            interpolationCodes=[1],
+            interpolations=descriptors([1]),
             positiveDefinite=False,
             vars=["nuisance"],
         )
@@ -573,7 +589,7 @@ class TestInterpolationFunction:
             high=["high1", "high2"],
             low=["low1", "low2"],
             nom="nominal",
-            interpolationCodes=[0, 1],
+            interpolations=descriptors([0, 1]),
             positiveDefinite=True,
             vars=["var1", "var2"],
         )
@@ -582,7 +598,7 @@ class TestInterpolationFunction:
         assert func.high == ["high1", "high2"]
         assert func.low == ["low1", "low2"]
         assert func.nom == "nominal"
-        assert func.interpolationCodes == [0, 1]
+        assert [i.model_dump() for i in func.interpolations] == descriptors([0, 1])
         assert func.positiveDefinite is True
         expected_params = ["high1", "high2", "low1", "low2", "nominal", "var1", "var2"]
         assert func.parameters == set(expected_params)
@@ -596,7 +612,7 @@ class TestInterpolationFunction:
                     "high": ["h1"],
                     "low": ["l1"],
                     "nom": "n1",
-                    "interpolationCodes": [0],
+                    "interpolations": descriptors([0]),
                     "positiveDefinite": False,
                     "vars": ["x"],
                 },
@@ -608,7 +624,7 @@ class TestInterpolationFunction:
                     "high": ["h1", "h2", "h3"],
                     "low": ["l1", "l2", "l3"],
                     "nom": "nominal",
-                    "interpolationCodes": [0, 1, 2],
+                    "interpolations": descriptors([0, 1, 2]),
                     "positiveDefinite": True,
                     "vars": ["x", "y", "z"],
                 },
@@ -620,7 +636,7 @@ class TestInterpolationFunction:
                     "high": [],
                     "low": [],
                     "nom": "nominal",
-                    "interpolationCodes": [],
+                    "interpolations": [],
                     "positiveDefinite": False,
                     "vars": [],
                 },
@@ -635,7 +651,7 @@ class TestInterpolationFunction:
         assert func.high == config["high"]
         assert func.low == config["low"]
         assert func.nom == config["nom"]
-        assert func.interpolationCodes == config["interpolationCodes"]
+        assert [i.model_dump() for i in func.interpolations] == config["interpolations"]
         assert func.positiveDefinite == config["positiveDefinite"]
         # Parameters include all dependencies: high, low, nom, and vars
         expected_params = (
@@ -650,7 +666,7 @@ class TestInterpolationFunction:
             high=[],
             low=[],
             nom="nominal",
-            interpolationCodes=[],
+            interpolations=[],
             positiveDefinite=True,
             vars=[],
         )
@@ -667,7 +683,7 @@ class TestInterpolationFunction:
             high=["high_var"],
             low=["low_var"],
             nom="nominal",
-            interpolationCodes=[0],
+            interpolations=descriptors([0]),
             positiveDefinite=False,
             vars=["nuisance_param"],
         )
@@ -694,7 +710,7 @@ class TestInterpolationFunction:
             high=["high_var"],
             low=["low_var"],
             nom="nominal",
-            interpolationCodes=[1],
+            interpolations=descriptors([1]),
             positiveDefinite=False,
             vars=["nuisance_param"],
         )
@@ -722,7 +738,7 @@ class TestInterpolationFunction:
             high=["high_var"],
             low=["low_var"],
             nom="nominal",
-            interpolationCodes=[0],
+            interpolations=descriptors([0]),
             positiveDefinite=True,
             vars=["nuisance_param"],
         )
@@ -743,7 +759,7 @@ class TestInterpolationFunction:
         # With constraint: max(-1.0, 0.0) = 0.0
         np.testing.assert_allclose(result_val, 0.0, rtol=1e-10)
 
-    @pytest.mark.parametrize("interp_code", [0, 1, 2, 3, 4, 5, 6])
+    @pytest.mark.parametrize("interp_code", sorted(ROOT_CODE_DESCRIPTORS))
     def test_interpolation_function_all_codes_at_zero(self, interp_code):
         """Test InterpolationFunction with all interpolation codes at theta=0."""
         func = InterpolationFunction(
@@ -751,7 +767,7 @@ class TestInterpolationFunction:
             high=["high_var"],
             low=["low_var"],
             nom="nominal",
-            interpolationCodes=[interp_code],
+            interpolations=descriptors([interp_code]),
             positiveDefinite=False,
             vars=["nuisance_param"],
         )
@@ -777,7 +793,7 @@ class TestInterpolationFunction:
             high=["high_var"],
             low=["low_var"],
             nom="nominal",
-            interpolationCodes=[6],
+            interpolations=descriptors([6]),
             positiveDefinite=False,
             vars=["nuisance_param"],
         )
@@ -815,7 +831,7 @@ class TestInterpolationFunction:
             high=["high_var"],  # Only one element
             low=["low_var"],  # Only one element
             nom="nominal",
-            interpolationCodes=[0],  # Only one element
+            interpolations=descriptors([0]),  # Only one element
             positiveDefinite=False,
             vars=["param1", "param2"],  # Two parameters - exceeds lists!
         )
@@ -843,36 +859,59 @@ class TestInterpolationFunction:
         # Expected: 10.0 + 0.5 * (12.0 - 10.0) = 11.0
         np.testing.assert_allclose(result_val, 11.0, rtol=1e-10)
 
-    def test_interpolation_function_unknown_code_raises_exception(self):
-        """Test InterpolationFunction raises exception for unknown interpolation codes."""
-        # Test invalid code during initialization
-        with pytest.raises(
-            ValidationError,
-            match=r"Unknown interpolation code 99 in function 'bad_interp'. Valid codes are 0, 1, 2, 3, 4, 5 or 6.",
-        ):
+    def test_interpolation_function_rejects_integer_codes(self):
+        """ROOT's integer interpolation codes are not HS3 v0.3 descriptors."""
+        with pytest.raises(ValidationError, match="interpolations"):
             InterpolationFunction(
                 name="bad_interp",
                 high=["high_var"],
                 low=["low_var"],
                 nom="nominal",
-                interpolationCodes=[99],  # Invalid code
+                interpolations=[0],
                 positiveDefinite=False,
                 vars=["param"],
             )
 
-        # Test mix of valid and invalid codes
-        with pytest.raises(
-            ValidationError,
-            match=r"Unknown interpolation code -1 in function 'bad_interp2'. Valid codes are 0, 1, 2, 3, 4, 5 or 6.",
-        ):
+    def test_interpolation_function_rejects_v02_key(self):
+        """The HS3 v0.2 key ``interpolationCodes`` is not read."""
+        with pytest.raises(ValidationError, match="interpolations\n  Field required"):
             InterpolationFunction(
-                name="bad_interp2",
+                name="bad_interp",
+                high=["high_var"],
+                low=["low_var"],
+                nom="nominal",
+                interpolationCodes=[0],
+                positiveDefinite=False,
+                vars=["param"],
+            )
+
+    def test_interpolation_function_undefined_descriptor(self):
+        """A descriptor the spec leaves undefined fails validation."""
+        with pytest.raises(ValidationError, match="not defined by HS3"):
+            InterpolationFunction(
+                name="bad_interp",
                 high=["high1", "high2"],
                 low=["low1", "low2"],
                 nom="nominal",
-                interpolationCodes=[0, -1],  # Mix of valid and invalid
+                interpolations=[
+                    ROOT_CODE_DESCRIPTORS[0],
+                    {"type": "add", "in": "exp", "out": None},
+                ],
                 positiveDefinite=False,
                 vars=["param1", "param2"],
+            )
+
+    def test_interpolation_function_unimplemented_descriptor(self):
+        """A valid descriptor pyhs3 cannot evaluate raises NotImplementedError."""
+        with pytest.raises(NotImplementedError, match="does not implement"):
+            InterpolationFunction(
+                name="bad_interp",
+                high=["high_var"],
+                low=["low_var"],
+                nom="nominal",
+                interpolations=[{"type": "mult", "in": "poly1", "out": None}],
+                positiveDefinite=False,
+                vars=["param"],
             )
 
     def test_interpolation_function_integration(self):
@@ -886,7 +925,7 @@ class TestInterpolationFunction:
                 "high": ["high_variation"],
                 "low": ["low_variation"],
                 "nom": "nominal_shape",
-                "interpolationCodes": [0],
+                "interpolations": descriptors([0]),
                 "positiveDefinite": False,
                 "vars": ["shape_param"],
             }
@@ -900,7 +939,7 @@ class TestInterpolationFunction:
         assert interp_func.nom == "nominal_shape"
         assert interp_func.high == ["high_variation"]
         assert interp_func.low == ["low_variation"]
-        assert interp_func.interpolationCodes == [0]
+        assert [i.model_dump() for i in interp_func.interpolations] == descriptors([0])
         # parameters is now a dict containing all dependencies
         expected_params = {
             "high_variation",
@@ -925,7 +964,7 @@ class TestInterpolationFunction:
         # Expected: 100.0 + 0.2 * (110.0 - 100.0) = 102.0
         np.testing.assert_allclose(result_val, 102.0, rtol=1e-10)
 
-    @pytest.mark.parametrize("code", range(7))
+    @pytest.mark.parametrize("code", sorted(ROOT_CODE_DESCRIPTORS))
     def test_second_derivative_finite_at_zero(self, code):
         """d2/dtheta2 is finite at the nominal point theta = 0 for every code."""
         func = InterpolationFunction(
@@ -933,7 +972,7 @@ class TestInterpolationFunction:
             high=["high"],
             low=["low"],
             nom="nominal",
-            interpolationCodes=[code],
+            interpolations=descriptors([code]),
             positiveDefinite=False,
             vars=["theta"],
         )
@@ -1386,7 +1425,7 @@ class TestFunctions:
                 "high": ["h1"],
                 "low": ["l1"],
                 "nom": "n1",
-                "interpolationCodes": [0],
+                "interpolations": descriptors([0]),
                 "positiveDefinite": True,
                 "vars": ["x"],
             }
@@ -1412,7 +1451,7 @@ class TestFunctions:
                 "high": [],
                 "low": [],
                 "nom": "nominal_param",
-                "interpolationCodes": [],
+                "interpolations": [],
                 "positiveDefinite": False,
                 "vars": [],
             },
@@ -1508,7 +1547,7 @@ class TestFunctionIntegration:
             high=[],
             low=[],
             nom="nominal",
-            interpolationCodes=[],
+            interpolations=[],
             positiveDefinite=True,
             vars=["param1", "param2"],
         )
@@ -2023,7 +2062,7 @@ class TestAsymInterpolation:
 
 
 class TestInterpolationFunctionCodes:
-    """Continuity and reference-value tests for InterpolationFunction codes 2-6."""
+    """Continuity and reference-value tests for the descriptors of ROOT codes 0-6."""
 
     @staticmethod
     def _evaluate(interp_code, nom, hi, lo, theta):
@@ -2033,7 +2072,7 @@ class TestInterpolationFunctionCodes:
             high=["hi"],
             low=["lo"],
             nom="nom",
-            interpolationCodes=[interp_code],
+            interpolations=descriptors([interp_code]),
             positiveDefinite=False,
             vars=["theta"],
         )
@@ -2045,7 +2084,7 @@ class TestInterpolationFunctionCodes:
         }
         return float(function([], func.expression(context))())
 
-    @pytest.mark.parametrize("interp_code", [0, 1, 2, 3, 4, 5, 6])
+    @pytest.mark.parametrize("interp_code", sorted(ROOT_CODE_DESCRIPTORS))
     def test_continuity_at_boundaries(self, interp_code):
         """Every code is continuous across alpha=+1 and alpha=-1."""
         nom, hi, lo = 10.0, 13.0, 8.0
@@ -2075,16 +2114,6 @@ class TestInterpolationFunctionCodes:
         np.testing.assert_allclose(
             self._evaluate(2, nom, hi, lo, theta), expected, rtol=1e-5
         )
-
-    def test_code3_equals_code2(self):
-        """ROOT maps code 3 onto code 2; results must be identical."""
-        nom, hi, lo = 10.0, 13.0, 8.0
-        for theta in (-1.5, -0.4, 0.2, 1.2):
-            np.testing.assert_allclose(
-                self._evaluate(3, nom, hi, lo, theta),
-                self._evaluate(2, nom, hi, lo, theta),
-                rtol=1e-6,
-            )
 
     def test_code4_matches_root_poly6(self):
         """Code 4 central region matches ROOT's 6th-degree polynomial."""
@@ -2168,7 +2197,7 @@ def _reference_code5_factor(theta, hi_r, lo_r):
 def _reference_flexible_interp(codes, nom, his, los, thetas, positive_definite):
     """Sequential numpy reference for ROOT's FlexibleInterpVar/PiecewiseInterpolation.
 
-    Applies each entry in order: additive codes (0, 2, 3, 4) add a delta to the
+    Applies each entry in order: additive codes (0, 2, 4) add a delta to the
     running total, multiplicative codes (1, 5, 6) multiply it by a factor.
     """
     total = nom
@@ -2177,7 +2206,7 @@ def _reference_flexible_interp(codes, nom, his, los, thetas, positive_definite):
             total += theta * (hi - nom) if theta >= 0 else theta * (nom - lo)
         elif code == 1:
             total *= (hi / nom) ** theta if theta >= 0 else (lo / nom) ** (-theta)
-        elif code in (2, 3):
+        elif code == 2:
             s = 0.5 * (hi + lo) - nom
             d = 0.5 * (hi - lo)
             if theta > 1:
@@ -2226,7 +2255,7 @@ class TestInterpolationFunctionVectorized:
             high=[f"hi_{i}" for i in range(n)],
             low=[f"lo_{i}" for i in range(n)],
             nom="nom",
-            interpolationCodes=codes,
+            interpolations=descriptors(codes),
             positiveDefinite=positive_definite,
             vars=[f"theta_{i}" for i in range(n)],
         )
@@ -2267,7 +2296,7 @@ class TestInterpolationFunctionVectorized:
             [5] * 8,
             [1] * 8,
             [0] * 8,
-            [0, 1, 2, 3, 4, 5, 6],
+            [0, 1, 2, 4, 5, 6],
             # interleaved additive/multiplicative entries are order dependent
             [0, 5, 0, 1, 4, 6, 2, 5],
         ],

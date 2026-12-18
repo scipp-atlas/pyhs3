@@ -219,7 +219,11 @@ class TestJaxifyInterpolationGradient:
             high=[f"hi_{i}" for i in range(n_entries)],
             low=[f"lo_{i}" for i in range(n_entries)],
             nom="nom",
-            interpolationCodes=[5, 1, 5, 1],
+            interpolations=[
+                {"type": "mult", "in": "poly6", "out": "exp"},
+                {"type": "mult", "in": "exp", "out": None},
+            ]
+            * 2,
             positiveDefinite=False,
             vars=[f"theta_{i}" for i in range(n_entries)],
         )

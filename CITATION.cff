@@ -29,5 +29,6 @@ keywords:
   - statistics
   - pytensor
   - autodiff
-# Zenodo archives each published GitHub release (metadata in .zenodo.json).
-# Add the concept DOI as `doi:` once the first archived release is minted.
+# Concept DOI: resolves to the latest release archived on Zenodo (metadata in
+# .zenodo.json); each release also has its own version DOI.
+doi: 10.5281/zenodo.25366914

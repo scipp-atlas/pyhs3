@@ -4756,15 +4756,14 @@ class TestMixtureDist:
                 ref_coef_norm=["coeff1"],  # Should not be allowed
             )
 
-        # Test extended=False with N coefficients (invalid)
+        # Test N coefficients without extended (invalid: extended is required)
         with pytest.raises(
-            ValueError, match=r"extended must be True when N coefficients = N summands"
+            ValueError, match=r"extended is required when N coefficients = N summands"
         ):
             MixtureDist(
                 name="test_mixture",
                 summands=["pdf1", "pdf2", "pdf3"],
                 coefficients=["coeff1", "coeff2", "coeff3"],  # N coefficients
-                extended=False,  # Should be True
             )
 
         # Test extended=True with N-1 coefficients (invalid)
@@ -4778,6 +4777,49 @@ class TestMixtureDist:
                 coefficients=["coeff1", "coeff2"],  # N-1 coefficients
                 extended=True,  # Should be False
             )
+
+    def test_mixture_dist_n_coefficients_non_extended(self):
+        """N coefficients with ``extended: false`` is a normalized, non-extended mixture.
+
+        HS3 v0.3: the coefficients then sum to (approximately) one, and the
+        mixture carries no Poisson term for the number of events. See
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md
+        """
+        dist = MixtureDist(
+            name="mix",
+            summands=["f1", "f2"],
+            coefficients=["c1", "c2"],
+            extended=False,
+        )
+        assert dist.extended is False
+
+        context = Context(
+            {
+                "f1": pt.constant(np.array([0.2, 0.4])),
+                "f2": pt.constant(np.array([0.6, 0.1])),
+                "c1": pt.constant(0.3),
+                "c2": pt.constant(0.7),
+            }
+        )
+        # (2,) per-event densities: 0.3 f1 + 0.7 f2
+        value = function([], dist.expression(context))()
+        np.testing.assert_allclose(value, [0.48, 0.19], rtol=1e-12)
+
+        terms = dist.log_prob_terms(
+            {"mix": dist.expression(context)},
+            {"mix": dist.log_expression(context)},
+            Distributions([]),
+        )
+        # No once-per-channel yield term for a non-extended mixture.
+        assert terms.channel == []
+        assert len(terms.per_event) == 1
+
+    def test_mixture_dist_n_minus_1_coefficients_may_omit_extended(self):
+        """With N-1 coefficients ``extended`` may be omitted; it is false."""
+        dist = MixtureDist.model_validate(
+            {"name": "mix", "summands": ["f1", "f2"], "coefficients": ["c1"]}
+        )
+        assert dist.extended is False
 
     def test_mixture_dist_json_roundtrip(self):
         """Test JSON serialization and deserialization with ref_coef_norm."""

@@ -296,6 +296,7 @@ class TestDistributionNormalization:
             name="mixture",
             summands=["generic"],
             coefficients=["coeff"],
+            extended=True,
         )
 
         x_var = pt.vector("x")

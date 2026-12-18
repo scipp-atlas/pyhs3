@@ -39,6 +39,9 @@ class GaussianDist(SampleableDistribution):
 
         f(x; \mu, \sigma) = \frac{1}{\sigma\sqrt{2\pi}} \exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)
 
+    The HS3 type is ``gaussian_dist`` or, equivalently, ``normal_dist``; the
+    type a document uses is kept when the distribution is dumped.
+
     Parameters:
         mean (str): Parameter name for the mean (μ).
         sigma (str): Parameter name for the standard deviation (sigma).
@@ -48,7 +51,7 @@ class GaussianDist(SampleableDistribution):
         :ref:`hs3:hs3.gaussiannormal-distribution`
     """
 
-    type: Literal["gaussian_dist"] = "gaussian_dist"
+    type: Literal["gaussian_dist", "normal_dist"] = "gaussian_dist"
     mean: str | float | int
     sigma: str | float | int
     x: str | float | int
@@ -1037,6 +1040,7 @@ class GenNormalDist(Distribution):
 # Registry of basic distributions
 distributions: dict[str, type[Distribution]] = {
     "gaussian_dist": GaussianDist,
+    "normal_dist": GaussianDist,
     "uniform_dist": UniformDist,
     "poisson_dist": PoissonDist,
     "exponential_dist": ExponentialDist,

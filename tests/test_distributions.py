@@ -3806,6 +3806,33 @@ class TestDistributionsContainer:
         assert background_dist.name == "background"
         assert background_dist.type == "uniform_dist"
 
+    def test_normal_dist_is_gaussian_dist(self):
+        """HS3 v0.3 accepts ``normal_dist`` as a name of ``gaussian_dist``.
+
+        The document's type key is kept, so the distribution dumps as it was read.
+        """
+        config = {
+            "type": "normal_dist",
+            "name": "signal",
+            "x": "mass",
+            "mean": "mu",
+            "sigma": "sig",
+        }
+        distributions = Distributions([config])
+
+        dist = distributions["signal"]
+        assert isinstance(dist, GaussianDist)
+        assert dist.type == "normal_dist"
+        assert dist.model_dump() == config
+
+        context = Context(
+            {"mass": pt.constant(1.5), "mu": pt.constant(1.0), "sig": pt.constant(2.0)}
+        )
+        np.testing.assert_allclose(
+            float(function([], dist.expression(context))()),
+            norm.pdf(1.5, loc=1.0, scale=2.0),
+        )
+
 
 class TestCMSDistributions:
     """Test CMS-specific distributions."""

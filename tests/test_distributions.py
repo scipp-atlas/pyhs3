@@ -3331,7 +3331,7 @@ def _scipy_landau(mean, sigma):
 def _landau_functions():
     """Compile LandauDist pdf/log-pdf for vector x and scalar mean, sigma."""
     x, mean, sigma = pt.vector("x"), pt.scalar("mean"), pt.scalar("sigma")
-    dist = LandauDist(name="landau", x="x", mean="mean", sigma="sigma")
+    dist = LandauDist(name="landau", x="x", mu="mean", sigma="sigma")
     context = Context({"x": x, "mean": mean, "sigma": sigma})
     pdf = dist.likelihood(context)
     log_pdf = dist.log_likelihood(context)
@@ -3425,7 +3425,7 @@ class TestLandauDistAccuracy:
 
     def test_observable_view_broadcasts_against_parameter_batch(self):
         """(N, 1) x against (1, B) parameters gives an (N, B) density."""
-        dist = LandauDist(name="landau", x="x", mean="mean", sigma="sigma")
+        dist = LandauDist(name="landau", x="x", mu="mean", sigma="sigma")
         xv = pt.tensor("x", shape=(None, 1))
         mu = pt.tensor("mean", shape=(1, None))
         sg = pt.tensor("sigma", shape=(1, None))
@@ -3449,21 +3449,28 @@ class TestLandauDist:
         dist = LandauDist(
             name="test_landau",
             x="x_var",
-            mean="mu",
+            mu="mu",
             sigma="sig",
         )
         assert dist.name == "test_landau"
         assert dist.x == "x_var"
-        assert dist.mean == "mu"
+        assert dist.mu == "mu"
         assert dist.sigma == "sig"
         assert set(dist.parameters) == {"x_var", "mu", "sig"}
+
+    def test_landau_requires_mu(self):
+        """HS3 v0.3 names the location ``mu``; a ``mean`` key leaves it missing."""
+        with pytest.raises(ValidationError, match="mu"):
+            LandauDist.model_validate(
+                {"name": "landau", "x": "x", "mean": "loc", "sigma": "s"}
+            )
 
     def test_landau_expression_evaluation(self):
         """Test LandauDist expression evaluation."""
         dist = LandauDist(
             name="landau_test",
             x="x",
-            mean="mean_param",
+            mu="mean_param",
             sigma="sigma_param",
         )
 
@@ -3488,14 +3495,14 @@ class TestLandauDist:
         dist = LandauDist(
             name="landau_asym",
             x="x",
-            mean=0.0,
+            mu=0.0,
             sigma=1.0,
         )
 
         # Test that the distribution has the expected asymmetric behavior
         # (values above mean should generally be different from values below mean by same distance)
         context_below = {
-            "constant_landau_asym_mean": pt.constant(0.0),
+            "constant_landau_asym_mu": pt.constant(0.0),
             "constant_landau_asym_sigma": pt.constant(1.0),
             "x": pt.constant(-1.0),  # Below mean
         }
@@ -3504,7 +3511,7 @@ class TestLandauDist:
         val_below = f_below()
 
         context_above = {
-            "constant_landau_asym_mean": pt.constant(0.0),
+            "constant_landau_asym_mu": pt.constant(0.0),
             "constant_landau_asym_sigma": pt.constant(1.0),
             "x": pt.constant(1.0),  # Above mean
         }
@@ -3526,7 +3533,7 @@ class TestLandauDist:
         dist = LandauDist(
             name="landau_scale",
             x="x",
-            mean=0.0,
+            mu=0.0,
             sigma="sigma_param",
         )
 
@@ -3534,7 +3541,7 @@ class TestLandauDist:
         x_val = 1.0
         for sigma_val in [0.5, 1.0, 2.0]:
             context = {
-                "constant_landau_scale_mean": pt.constant(0.0),
+                "constant_landau_scale_mu": pt.constant(0.0),
                 "sigma_param": pt.constant(sigma_val),
                 "x": pt.constant(x_val),
             }

@@ -802,18 +802,18 @@ class LandauDist(Distribution):
     different expressions on ``v < -5.5``, ``[-5.5, -1)``, ``[-1, 1)``,
     ``[1, 5)``, ``[5, 12)``, ``[12, 50)``, ``[50, 300)`` and ``v >= 300``.
 
-    Parameter mapping: ``mean`` is the location parameter of the distribution,
+    Parameter mapping: ``mu`` is the location parameter of the distribution,
     not its mean (the Landau distribution has no finite mean) and not its most
     probable value. The mode lies at :math:`\mu - 0.22278\,\sigma`. The pyhs3
     parameters map onto ROOT's ``RooLandau(x, mean, sigma)`` and
-    ``TMath::Landau(x, mean, sigma)`` unchanged. ``scipy.stats.landau`` uses a
-    different standardization (its variable is rescaled by :math:`2/\pi` and
-    shifted by :math:`\ln(\pi/2)`), so the mapping is
-    ``loc = mean + sigma * log(pi / 2)`` and ``scale = sigma * pi / 2``.
+    ``TMath::Landau(x, mean, sigma)`` with ``mean = mu``. ``scipy.stats.landau``
+    uses a different standardization (its variable is rescaled by :math:`2/\pi`
+    and shifted by :math:`\ln(\pi/2)`), so the mapping is
+    ``loc = mu + sigma * log(pi / 2)`` and ``scale = sigma * pi / 2``.
 
     Parameters:
         x (str): Input variable name.
-        mean (str): Location parameter.
+        mu (str): Location parameter.
         sigma (str): Scale parameter, must be positive.
 
     Note:
@@ -821,7 +821,7 @@ class LandauDist(Distribution):
         observable view broadcast against parameter batches in the usual way.
 
     HS3 Reference:
-        Note: Landau distribution is not explicitly defined in the current HS3 specification.
+        :external+hs3:ref:`landau_dist <hs3.landau-distribution>`
 
     ROOT Reference:
         :root:`RooLandau`
@@ -829,7 +829,7 @@ class LandauDist(Distribution):
 
     type: Literal["landau_dist"] = "landau_dist"
     x: str | float | int
-    mean: str | float | int
+    mu: str | float | int
     sigma: str | float | int
 
     def likelihood(self, context: Context) -> TensorVar:
@@ -869,10 +869,10 @@ class LandauDist(Distribution):
             Landau log-PDF.
         """
         x = context[self._parameters["x"]]
-        mean = context[self._parameters["mean"]]
+        mu = context[self._parameters["mu"]]
         sigma = context[self._parameters["sigma"]]
 
-        return cast(TensorVar, _landau_log_density((x - mean) / sigma) - pt.log(sigma))
+        return cast(TensorVar, _landau_log_density((x - mu) / sigma) - pt.log(sigma))
 
 
 class GenNormalDist(Distribution):

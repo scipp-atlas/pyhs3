@@ -1886,7 +1886,7 @@ class Model:
             :meth:`logpdf_unsafe`: Log PDF with automatic type conversion
 
         Example:
-            >>> model.pdf_unsafe("gauss", x=1.5, mu=0.0, sigma=1.0)  # floats ok  # doctest: +SKIP
+            >>> model.pdf_unsafe("gauss", x=1.5, mu=0.0, sigma=1.0)  # floats ok, also for a vector input  # doctest: +SKIP
             >>> model.pdf_unsafe("gauss", x=[1.5], mu=0.0, sigma=1.0)  # lists ok  # doctest: +SKIP
         """
         # Convert all parameter values to numpy arrays
@@ -1894,7 +1894,9 @@ class Model:
             key: ensure_array(value) for key, value in parametervalues.items()
         }
         func = self._get_compiled_function(name)
-        return func(*self._reorder_params(name, converted_params))
+        return func(
+            *self._promote_inputs(name, self._reorder_params(name, converted_params))
+        )
 
     def pdf(
         self, name: str, **parametervalues: npt.NDArray[np.float64]
@@ -1966,7 +1968,9 @@ class Model:
             key: ensure_array(value) for key, value in parametervalues.items()
         }
         func = self._get_compiled_log_function(name)
-        return func(*self._reorder_params(name, converted_params))
+        return func(
+            *self._promote_inputs(name, self._reorder_params(name, converted_params))
+        )
 
     def logpdf(
         self, name: str, **parametervalues: npt.NDArray[np.float64]
@@ -2087,6 +2091,34 @@ class Model:
                     f"{var.ndim}-dimensional array, got shape {value.shape}."
                 )
                 raise ValueError(msg)
+
+    def _promote_inputs(
+        self, name: str, values: Sequence[npt.NDArray[np.float64]]
+    ) -> list[npt.NDArray[np.float64]]:
+        """Give each array at least the dimensionality of its compiled input.
+
+        The compiled functions skip PyTensor's input validation
+        (``trust_input=True``), and the C backend reads an array with fewer
+        dimensions than its input past the end of its buffer, which can crash
+        the interpreter (e.g. a float for a vector observable). Leading
+        length-1 axes are added, so a value of shape ``s`` for a ``k``-dimensional
+        input becomes shape ``(1,) * (k - len(s)) + s``; a float for a vector
+        input becomes shape ``(1,)``. Arrays with as many or more dimensions are
+        passed unchanged.
+
+        Args:
+            name: Distribution name; its function must already be compiled.
+            values: Parameter values in the order of :meth:`pars`.
+
+        Returns:
+            The values, each with at least its input's number of dimensions.
+        """
+        return [
+            value.reshape((1,) * (var.ndim - value.ndim) + value.shape)
+            if value.ndim < var.ndim
+            else value
+            for var, value in zip(self._compiled_inputs[name], values, strict=True)
+        ]
 
     def _reorder_params(
         self,

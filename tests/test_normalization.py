@@ -20,6 +20,7 @@ from pytensor.graph.traversal import io_toposort
 from scipy import special, stats
 from scipy.stats import gennorm
 
+from pyhs3 import Workspace
 from pyhs3.axes import RegularAxis
 from pyhs3.context import Context
 from pyhs3.distributions.basic import (
@@ -1121,3 +1122,78 @@ class TestGenNormalDependentShape:
         dist = GenNormalDist(name="d", x="x", mean="mu", alpha="alpha", beta="beta")
 
         assert dist.normalization_expression(context, "x") is not None
+
+
+class TestUnboundedObservable:
+    """An observable whose axis omits a bound (HS3 v0.3 section 3.5).
+
+    The standard normalizes over the natural support of the distribution on
+    an open side (section 2.1, "Normalization range"); pyhs3 has no notion of
+    a distribution's natural support, so it refuses to normalize instead.
+    """
+
+    @pytest.mark.parametrize(
+        ("lower", "upper"),
+        [(-np.inf, 5.0), (-5.0, np.inf), (-np.inf, np.inf)],
+        ids=["lower", "upper", "both"],
+    )
+    @pytest.mark.parametrize(
+        "dist",
+        [
+            GaussianDist(name="g", x="x", mean="mu", sigma="sigma"),
+            GenericDist(name="generic", expression="exp(-0.5*(x-mu)**2/sigma**2)"),
+        ],
+        ids=["analytic", "quadrature"],
+    )
+    @pytest.mark.parametrize("space", ["_expression", "log_expression"])
+    def test_raises(self, dist, lower, upper, space):
+        x = pt.dvector("x")
+        view = x[:, None]
+        view.name = "x"
+        context = Context(
+            parameters={"x": x, "mu": pt.dscalar("mu"), "sigma": pt.dscalar("sigma")},
+            observables={
+                "x": (
+                    pt.constant(lower, dtype="float64"),
+                    pt.constant(upper, dtype="float64"),
+                )
+            },
+            views={"x": view},
+        )
+        with pytest.raises(NotImplementedError, match="natural support"):
+            getattr(dist, space)(context)
+
+    def test_workspace_model_raises(self):
+        """An unbounded data axis reaches normalization through Workspace.model."""
+        ws = Workspace(
+            metadata={"hs3_version": "0.2"},
+            distributions=[
+                {
+                    "name": "g",
+                    "type": "gaussian_dist",
+                    "x": "x",
+                    "mean": "mu",
+                    "sigma": "sigma",
+                }
+            ],
+            parameter_points=[
+                {
+                    "name": "init",
+                    "parameters": [
+                        {"name": "mu", "value": 0.0},
+                        {"name": "sigma", "value": 1.0},
+                    ],
+                }
+            ],
+            data=[
+                {
+                    "name": "obs",
+                    "type": "unbinned",
+                    "axes": [{"name": "x", "min": -5.0}],
+                    "entries": [[0.5]],
+                }
+            ],
+            likelihoods=[{"name": "L", "distributions": ["g"], "data": ["obs"]}],
+        )
+        with pytest.raises(NotImplementedError, match=r"'x'.*natural support"):
+            ws.model(ws.likelihoods["L"], progress=False).log_prob  # noqa: B018

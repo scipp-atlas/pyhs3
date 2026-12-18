@@ -313,6 +313,7 @@ Utilities
    :nosignatures:
 
     normalization.gauss_legendre_integral
+    normalization.require_finite_bounds
     normalization.substitute_variable
     tensorutils.create_bounded_tensor
     tensorutils.ensure_array

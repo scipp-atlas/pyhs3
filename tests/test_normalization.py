@@ -17,7 +17,7 @@ from pydantic import (
 from pytensor.compile.maker import function
 from pytensor.compile.mode import Mode, get_mode
 from pytensor.graph.traversal import io_toposort
-from scipy import stats
+from scipy import special, stats
 from scipy.stats import gennorm
 
 from pyhs3.axes import RegularAxis
@@ -26,6 +26,8 @@ from pyhs3.distributions.basic import (
     ExponentialDist,
     GaussianDist,
     GenNormalDist,
+    PoissonContinuousDist,
+    PoissonDist,
     UniformDist,
 )
 from pyhs3.distributions.composite import MixtureDist
@@ -903,6 +905,141 @@ class TestGaussianAnalyticNormalization:
         assert np.all(np.isfinite(pdf))
         expected = stats.norm.pdf(events) / (stats.norm.sf(30.0) - stats.norm.sf(31.0))
         np.testing.assert_allclose(pdf[:, 0], expected, rtol=1e-10)
+
+
+class TestPoissonSumNormalization:
+    r"""Poisson distributions normalize by the sum over the integers in the domain.
+
+    HS3 v0.3 defines :math:`\mathcal{M}` of ``poisson_dist`` and
+    ``poisson_continuous_dist`` as the sum of the probability mass function
+    over the integers in the current domain of ``x``, not its integral; see
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+    """
+
+    @staticmethod
+    def _functions(dist_cls):
+        """Compile (lower, upper, mean) -> normalization sum and its d/d(mean)."""
+        lower, upper = pt.dscalar("lower"), pt.dscalar("upper")
+        mean = pt.dscalar("mean")
+        x = pt.dvector("x")
+        context = Context(
+            parameters={"x": x, "mean": mean},
+            observables={"x": (lower, upper)},
+            views={"x": x[:, None]},
+        )
+        dist = dist_cls(name="p", x="x", mean="mean")
+        total = dist._normalization_integral(context, "x", lower, upper)
+        assert total is not None
+        # shape (1, 1) for a scalar mean: one bound pair, one parameter point
+        scalar = total[0, 0]
+        inputs = [lower, upper, mean]
+        return function(inputs, scalar), function(inputs, pt.grad(scalar, mean))
+
+    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
+    @pytest.mark.parametrize(
+        ("lower", "upper", "mean"),
+        [
+            pytest.param(0.0, 5.0, 3.0, id="integer-bounds"),
+            pytest.param(0.5, 3.7, 2.0, id="fractional-bounds"),
+            pytest.param(-4.0, 2.0, 1.5, id="negative-lower"),
+            pytest.param(0.0, 20.0, 0.3, id="small-mean"),
+            pytest.param(40.0, 45.0, 3.0, id="right-far-tail"),
+            pytest.param(0.0, 2.0, 60.0, id="left-far-tail"),
+            pytest.param(0.0, 1000.0, 10.0, id="covers-support"),
+            pytest.param(3.0, np.inf, 2.0, id="unbounded-above"),
+            pytest.param(2.2, 2.8, 2.0, id="no-integer"),
+        ],
+    )
+    def test_sum_matches_scipy(self, cls, lower, upper, mean):
+        """The sum over the integers in [lower, upper] matches scipy to 1e-10."""
+        value, _ = self._functions(cls)
+        k_lo = max(np.ceil(lower), 0.0)
+        k_hi = np.floor(upper)
+        expected = (
+            stats.poisson.sf(k_lo - 1, mean) - stats.poisson.sf(k_hi, mean)
+            if k_lo + k_hi > 2 * mean
+            else stats.poisson.cdf(k_hi, mean) - stats.poisson.cdf(k_lo - 1, mean)
+        )
+
+        np.testing.assert_allclose(
+            value(lower, upper, mean), max(expected, 0.0), rtol=1e-10, atol=0
+        )
+
+    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
+    @pytest.mark.parametrize(
+        ("lower", "upper", "mean"),
+        [(0.0, 5.0, 3.0), (0.5, 3.7, 2.0), (4.0, 9.0, 1.0), (0.0, 20.0, 0.3)],
+    )
+    def test_gradient_matches_finite_differences(self, cls, lower, upper, mean):
+        """d(sum)/d(mean) agrees with central differences.
+
+        Where the window holds nearly all the mass the derivative is tiny and
+        the central difference is round-off, hence the absolute tolerance.
+        """
+        value, grad = self._functions(cls)
+        h = 1e-6
+        expected = (value(lower, upper, mean + h) - value(lower, upper, mean - h)) / (
+            2 * h
+        )
+
+        got = grad(lower, upper, mean)
+        assert np.isfinite(got)
+        np.testing.assert_allclose(got, expected, rtol=1e-6, atol=1e-9)
+
+    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
+    def test_normalized_mass_sums_to_one_over_domain(self, cls):
+        """The normalized pmf sums to one over the integers of the domain [0, 5]."""
+        mean = pt.dscalar("mean")
+        x = pt.dvector("x")
+        context = Context(
+            parameters={"x": x, "mean": mean},
+            observables={"x": (pt.constant(0.0), pt.constant(5.0))},
+            views={"x": x[:, None]},
+        )
+        dist = cls(name="p", x="x", mean="mean")
+        counts = np.arange(6.0)
+
+        pmf = function([x, mean], dist._expression(context))(counts, 3.0)
+        log_pmf = function([x, mean], dist.log_expression(context))(counts, 3.0)
+
+        # pmf shape (6, 1): six counts, one parameter point
+        np.testing.assert_allclose(pmf.sum(), 1.0, rtol=1e-12)
+        expected = stats.poisson.pmf(counts, 3.0) / stats.poisson.cdf(5, 3.0)
+        np.testing.assert_allclose(pmf[:, 0], expected, rtol=1e-10)
+        np.testing.assert_allclose(log_pmf[:, 0], np.log(expected), rtol=1e-10)
+
+    def test_continuous_at_fractional_count(self):
+        """At a fractional count the continuous form is the Gamma-continued pmf over the integer sum."""
+        mean = pt.dscalar("mean")
+        x = pt.dvector("x")
+        context = Context(
+            parameters={"x": x, "mean": mean},
+            observables={"x": (pt.constant(0.0), pt.constant(20.0))},
+            views={"x": x[:, None]},
+        )
+        dist = PoissonContinuousDist(name="p", x="x", mean="mean")
+        counts = np.array([0.5, 1.0, 7.25])
+
+        log_pmf = function([x, mean], dist.log_expression(context))(counts, 4.0)
+
+        # shape (3, 1): three counts, one parameter point
+        raw = counts * np.log(4.0) - 4.0 - special.gammaln(counts + 1.0)
+        expected = raw - np.log(stats.poisson.cdf(20, 4.0))
+        np.testing.assert_allclose(log_pmf[:, 0], expected, rtol=1e-10)
+
+    def test_mean_depending_on_the_observable_is_rejected(self):
+        """A sum over x is not defined here when the mean itself is built from x."""
+        x = pt.dvector("x")
+        view = x[:, None]
+        context = Context(
+            parameters={"x": x, "mean": 1.0 + 0.1 * view},
+            observables={"x": (pt.constant(0.0), pt.constant(5.0))},
+            views={"x": view},
+        )
+        dist = PoissonDist(name="p", x="x", mean="mean")
+
+        with pytest.raises(NotImplementedError, match="depends on its variate"):
+            dist._expression(context)
 
 
 class TestGenNormalDependentShape:

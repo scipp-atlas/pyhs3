@@ -109,6 +109,7 @@ Distributions
    GaussianDist
    UniformDist
    PoissonDist
+   PoissonContinuousDist
    ExponentialDist
    LogNormalDist
    LandauDist

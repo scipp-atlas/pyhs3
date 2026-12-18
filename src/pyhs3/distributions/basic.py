@@ -361,25 +361,23 @@ class UniformDist(Distribution):
         )
 
 
-class PoissonDist(SampleableDistribution):
+class _PoissonBase(SampleableDistribution):
     r"""
-    Poisson probability distribution.
+    Poisson probability mass function, shared by :class:`PoissonDist` and
+    :class:`PoissonContinuousDist`.
 
-    Implements the Poisson probability mass function:
+    Both evaluate
 
     .. math::
 
-        P(k; \lambda) = \frac{\lambda^k e^{-\lambda}}{k!}
+        P(x; \lambda) = \frac{1}{\mathcal{M}}
+        \exp\left(x \ln\lambda - \lambda - \ln\Gamma(x+1)\right)
 
-    Parameters:
-        mean (str): Parameter name for the rate parameter (λ).
-        x (str): Input variable name (discrete count).
-
-    HS3 Reference:
-        :ref:`hs3:hs3.dist:poisson`
+    and both normalize by the sum over the integers in the domain of ``x``
+    (see :meth:`_normalization_integral`), not by the integral. They differ in
+    the values of ``x`` HS3 defines them for.
     """
 
-    type: Literal["poisson_dist"] = "poisson_dist"
     mean: str | float | int
     x: str | float | int
 
@@ -455,6 +453,147 @@ class PoissonDist(SampleableDistribution):
                 context[self._parameters["mean"]],
             ),
         )
+
+    def _normalization_integral(
+        self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
+    ) -> TensorVar | None:
+        r"""
+        Sum of the probability mass function over the integers in the domain.
+
+        HS3 normalizes ``poisson_dist`` and ``poisson_continuous_dist`` by the
+        sum of the mass function over the integers :math:`k` with
+        :math:`\text{lower} \le k \le \text{upper}`, clipped to the
+        natural support :math:`k \ge 0`, not by its integral. With
+        :math:`k_\text{lo} = \max(\lceil\text{lower}\rceil, 0)` and
+        :math:`k_\text{hi} = \lfloor\text{upper}\rfloor`, the sum is a
+        difference of regularized incomplete gamma functions:
+
+        .. math::
+
+            \mathcal{M} = Q(k_\text{hi} + 1, \lambda) - Q(k_\text{lo}, \lambda)
+                         = P(k_\text{lo}, \lambda) - P(k_\text{hi} + 1, \lambda),
+
+        with :math:`Q` (``pt.gammaincc``) the Poisson CDF and :math:`P`
+        (``pt.gammainc``) the Poisson survival function. The CDF form is used
+        when the window's midpoint lies below :math:`\lambda` and the survival
+        form otherwise, so that the two terms are never both close to one,
+        where their difference would lose its significant digits. A window far
+        in either tail still gives a sum that can underflow to 0, and the
+        normalized density is then infinite.
+
+        The bounds are substituted into the observable's view, so the result
+        has the view's shape with every axis of length 1, as for the base-class
+        integral.
+
+        Returns None, deferring to the base class, when the observable is not
+        this distribution's ``x``.
+
+        See https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+
+        Args:
+            context: Mapping of names to pytensor variables.
+            obs_name: Name of the observable to sum over.
+            lower: Lower bound of the domain.
+            upper: Upper bound of the domain.
+
+        Returns:
+            Symbolic normalization sum, or None for the base-class fallback.
+
+        Raises:
+            NotImplementedError: If ``mean`` is built from ``x``, for which the
+                sum has no closed form here.
+        """
+        if obs_name != self._parameters["x"]:
+            return None
+        if self._depends_on_observable(context, obs_name, ("mean",)):
+            msg = (
+                f"{self.type} {self.name!r}: the mean depends on its variate "
+                f"{obs_name!r}, so its normalization sum over the integers of "
+                f"the domain is not supported."
+            )
+            raise NotImplementedError(msg)
+
+        leaf = context.parameters[obs_name]
+        view = context[self._parameters["x"]]
+        mean = context[self._parameters["mean"]]
+
+        # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
+        lower_t = pt.as_tensor_variable([lower], dtype=leaf.dtype)
+        upper_t = pt.as_tensor_variable([upper], dtype=leaf.dtype)
+        k_lo = pt.maximum(pt.ceil(substitute_variable(view, leaf, lower_t)), 0.0)
+        k_hi = pt.floor(substitute_variable(view, leaf, upper_t))
+        # gammainc/gammaincc need a shape parameter a > 0 and a finite a; the
+        # cases a <= 0 (k_lo = 0) and a = inf (no upper bound) are their
+        # limits, selected by the switches below. The placeholder 1.0 keeps
+        # the unused branch, and its gradient, finite.
+        a_lo = pt.switch(k_lo > 0, k_lo, 1.0)
+        unbounded = pt.isinf(k_hi)
+        a_hi = pt.switch(unbounded, 1.0, k_hi + 1.0)
+
+        # P(K < k_lo) and P(K <= k_hi), and the matching survival functions.
+        cdf_below = pt.switch(k_lo > 0, pt.gammaincc(a_lo, mean), 0.0)
+        cdf_upto = pt.switch(unbounded, 1.0, pt.gammaincc(a_hi, mean))
+        sf_from = pt.switch(k_lo > 0, pt.gammainc(a_lo, mean), 1.0)
+        sf_above = pt.switch(unbounded, 0.0, pt.gammainc(a_hi, mean))
+
+        upper_tail = (k_lo + k_hi) > 2.0 * mean
+        total = pt.switch(upper_tail, sf_from - sf_above, cdf_upto - cdf_below)
+        # A window holding no integer (k_lo > k_hi) has an empty sum.
+        return cast(TensorVar, pt.switch(k_lo > k_hi, 0.0, total))
+
+
+class PoissonDist(_PoissonBase):
+    r"""
+    Poisson probability distribution of an integer count.
+
+    Implements the Poisson probability mass function:
+
+    .. math::
+
+        P(k; \lambda) = \frac{1}{\mathcal{M}} \frac{\lambda^k e^{-\lambda}}{k!}
+
+    where :math:`\mathcal{M}` is the sum of the mass function over the integers
+    in the domain of ``x`` (1 when the domain holds every non-negative
+    integer). HS3 defines ``poisson_dist`` for non-negative integer ``x`` only;
+    use :class:`PoissonContinuousDist` for counts that can be fractional, such
+    as those of an Asimov data set.
+
+    Parameters:
+        mean (str): Parameter name for the rate parameter (λ).
+        x (str): Input variable name (discrete count).
+
+    HS3 Reference:
+        :ref:`hs3:hs3.dist:poisson`
+    """
+
+    type: Literal["poisson_dist"] = "poisson_dist"
+
+
+class PoissonContinuousDist(_PoissonBase):
+    r"""
+    Poisson distribution continued to non-negative real counts.
+
+    Implements
+
+    .. math::
+
+        P(x; \lambda) = \frac{1}{\mathcal{M}} \frac{\lambda^x e^{-\lambda}}{\Gamma(x+1)}
+
+    for real :math:`x \ge 0`, with :math:`\mathcal{M}` the sum over the
+    integers in the domain of ``x``, as for :class:`PoissonDist`, not the
+    integral over real ``x``. At integer ``x`` it equals :class:`PoissonDist`.
+    It describes counts that need not be integers, such as those of an Asimov
+    data set or the auxiliary observations of constraint terms.
+
+    Parameters:
+        mean (str): Parameter name for the rate parameter (λ).
+        x (str): Input variable name (non-negative real count).
+
+    HS3 Reference:
+        :ref:`hs3:hs3.dist:poisson-continuous`
+    """
+
+    type: Literal["poisson_continuous_dist"] = "poisson_continuous_dist"
 
 
 class ExponentialDist(Distribution):
@@ -1043,6 +1182,7 @@ distributions: dict[str, type[Distribution]] = {
     "normal_dist": GaussianDist,
     "uniform_dist": UniformDist,
     "poisson_dist": PoissonDist,
+    "poisson_continuous_dist": PoissonContinuousDist,
     "exponential_dist": ExponentialDist,
     "lognormal_dist": LogNormalDist,
     "generalized_normal_dist": GenNormalDist,
@@ -1056,6 +1196,7 @@ __all__ = [
     "GenNormalDist",
     "LandauDist",
     "LogNormalDist",
+    "PoissonContinuousDist",
     "PoissonDist",
     "UniformDist",
     "distributions",

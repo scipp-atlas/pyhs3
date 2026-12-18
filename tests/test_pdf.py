@@ -7,6 +7,7 @@ import numpy as np
 import pytensor.tensor as pt
 import pytest
 from pytensor import function
+from scipy import stats
 
 from pyhs3 import Workspace
 from pyhs3.exceptions import WorkspaceValidationError
@@ -211,6 +212,13 @@ def test_combine_long_exercise_logpdf_evaluation(datadir):
 
     # Verify logPDF is finite
     assert np.isfinite(default_logpdf_val)
+
+    # The domain bounds n_obs below only, at 0, so the sum over the integers
+    # of the domain is 1 and the value is the plain Poisson log-pmf.
+    expected_rate = 4.43803 + 3.18309 + 3.7804 + 1.63396 + 0.711064
+    np.testing.assert_allclose(
+        default_logpdf_val, stats.poisson.logpmf(10, expected_rate), rtol=1e-10
+    )
 
     # Test logPDF evaluation with different r values (parameter of interest)
     params_r05 = default_params.copy()

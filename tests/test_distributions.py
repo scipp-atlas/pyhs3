@@ -42,6 +42,7 @@ from pyhs3.distributions import (
     LandauDist,
     LogNormalDist,
     MixtureDist,
+    PoissonContinuousDist,
     PoissonDist,
     PolynomialDist,
     ProductDist,
@@ -1321,6 +1322,117 @@ class TestPoissonDist:
         pdf_value = model.pdf("count_dist", rate=np.array(2.5), observed=np.array(3.0))
         assert pdf_value is not None
         assert pdf_value > 0.0
+
+
+class TestPoissonContinuousDist:
+    """Test PoissonContinuousDist, the ``poisson_continuous_dist`` of HS3 v0.3."""
+
+    def test_from_collection(self):
+        """``poisson_continuous_dist`` loads as PoissonContinuousDist and dumps unchanged."""
+        config = {
+            "type": "poisson_continuous_dist",
+            "name": "aux",
+            "mean": "rate",
+            "x": "n_obs",
+        }
+        dist = Distributions([config])["aux"]
+
+        assert isinstance(dist, PoissonContinuousDist)
+        assert dist.model_dump() == config
+        assert dist.parameters == {"rate", "n_obs"}
+
+    def test_poisson_dist_stays_discrete(self):
+        """``poisson_dist`` loads as the discrete PoissonDist."""
+        dist = Distributions(
+            [{"type": "poisson_dist", "name": "count", "mean": "rate", "x": "n"}]
+        )["count"]
+
+        assert isinstance(dist, PoissonDist)
+        assert not isinstance(dist, PoissonContinuousDist)
+
+    @pytest.mark.parametrize("k_val", [0.0, 1.0, 4.0, 12.0])
+    def test_coincides_with_discrete_at_integers(self, k_val):
+        """At integer counts the continuous form equals the discrete pmf."""
+        context = Context({"rate": pt.constant(3.5), "k": pt.constant(k_val)})
+        continuous = PoissonContinuousDist(name="c", mean="rate", x="k")
+        discrete = PoissonDist(name="d", mean="rate", x="k")
+
+        np.testing.assert_allclose(
+            function([], continuous.expression(context))(),
+            function([], discrete.expression(context))(),
+            rtol=1e-12,
+        )
+
+    def test_fractional_count(self):
+        """At a fractional count the value is lambda^x e^-lambda / Gamma(x + 1)."""
+        context = Context(
+            {
+                "rate": pt.constant(2.0, dtype="float64"),
+                "k": pt.constant(2.5, dtype="float64"),
+            }
+        )
+        dist = PoissonContinuousDist(name="c", mean="rate", x="k")
+
+        expected = math.exp(2.5 * math.log(2.0) - 2.0 - math.lgamma(3.5))
+        np.testing.assert_allclose(
+            function([], dist.expression(context))(), expected, rtol=1e-12
+        )
+
+    def test_integration_with_workspace(self):
+        """In a workspace the data axis [0, 5] gives the normalization sum.
+
+        The axis is the domain of the observable ``n``, so the density is the
+        Gamma-continued pmf divided by P(0 <= K <= 5), not by its integral.
+        """
+        test_data = {
+            "parameter_points": [
+                {
+                    "name": "test_params",
+                    "parameters": [{"name": "rate", "value": 3.0}],
+                }
+            ],
+            "distributions": [
+                {
+                    "type": "poisson_continuous_dist",
+                    "name": "aux",
+                    "mean": "rate",
+                    "x": "n",
+                }
+            ],
+            "data": [
+                {
+                    "name": "data1",
+                    "type": "point",
+                    "value": 2.5,
+                    "axes": [{"name": "n", "min": 0.0, "max": 5.0}],
+                }
+            ],
+            "likelihoods": [
+                {"name": "likelihood1", "distributions": ["aux"], "data": ["data1"]}
+            ],
+            "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
+            "functions": [],
+            "metadata": {"hs3_version": "0.2"},
+        }
+
+        ws = Workspace(**test_data)
+        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+
+        # n is a vector-kind observable: (2,) counts give a (2,) log-density.
+        counts = np.array([2.5, 4.0])
+        log_pdf = model.logpdf("aux", n=counts, rate=np.array(3.0))
+
+        raw = (
+            counts * math.log(3.0)
+            - 3.0
+            - np.array([math.lgamma(c + 1) for c in counts])
+        )
+        expected = raw - math.log(
+            sum(
+                math.exp(k * math.log(3.0) - 3.0 - math.lgamma(k + 1)) for k in range(6)
+            )
+        )
+        np.testing.assert_allclose(np.ravel(log_pdf), expected, rtol=1e-10)
 
 
 class TestBoundedScalar:

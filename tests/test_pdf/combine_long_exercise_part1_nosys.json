@@ -21,10 +21,9 @@
       "type": "product_dist"
     },
     {
-      "integer": false,
       "mean": "n_exp_binsignal_region_bonly",
       "name": "pdf_binsignal_region_bonly",
-      "type": "poisson_dist",
+      "type": "poisson_continuous_dist",
       "x": "n_obs_binsignal_region"
     },
     {
@@ -33,10 +32,9 @@
       "type": "product_dist"
     },
     {
-      "integer": false,
       "mean": "n_exp_binsignal_region",
       "name": "pdf_binsignal_region",
-      "type": "poisson_dist",
+      "type": "poisson_continuous_dist",
       "x": "n_obs_binsignal_region"
     },
     {

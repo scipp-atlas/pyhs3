@@ -36,6 +36,11 @@ search = "Bump version: {current_version} → "
 src = "README.rst"
 
 [[file]]
+# Bumps `title`/`version` and the version-pinned `related_identifiers` URL
+# in the Zenodo deposition metadata.
+src = ".zenodo.json"
+
+[[file]]
 # Bumps `version:` plus the version-pinned `repository-code`/`url` in the
 # citation metadata. All package-version occurrences in the file are intentional,
 # so the default whole-file search is safe.

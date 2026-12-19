@@ -417,7 +417,7 @@ class TestDistributionNormalization:
         from the observable domain with no ``lower``/``upper`` distribution
         parameters.
         """
-        dist = UniformDist(name="uniform", x=["x"])
+        dist = UniformDist(name="uniform", x="x")
 
         x_var = pt.vector("x", dtype="float64")
         lower = pt.constant(2.0, name="x_lower", dtype="float64")

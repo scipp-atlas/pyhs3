@@ -673,7 +673,7 @@ class TestUniformLogLikelihood:
         Bounds come from the observable domain; on-support the density is the
         constant 1/(7-2) = 0.2, so log_likelihood == log(0.2).
         """
-        dist = UniformDist(name="u", x=["x"])
+        dist = UniformDist(name="u", x="x")
         context = Context(
             parameters={"x": _c(4.5)},
             observables={"x": (_c(2.0), _c(7.0))},

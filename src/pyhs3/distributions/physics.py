@@ -279,8 +279,9 @@ class AsymmetricCrystalBallDist(Distribution):
 
     Note:
         All parameters except m and m0 must be positive. The distribution
-        reduces to a single-sided Crystal Ball when one of the alpha parameters
-        is set to zero.
+        approaches a single-sided Crystal Ball as one of the alpha parameters
+        grows: that side's tail starts at ``alpha`` widths from the peak, so a
+        large ``alpha`` leaves the side Gaussian over the observable's range.
 
     HS3 Reference:
         :external+hs3:ref:`crystalball_doublesided_dist <hs3.double-sided-crystal-ball-distribution>`

@@ -21,7 +21,6 @@ authors:
     affiliation: "Brookhaven National Laboratory"
   - family-names: "Shevchuk"
     given-names: "Daryna"
-    orcid: "https://orcid.org/0009-0003-4183-196X"
     affiliation: "Ukrainian Catholic University"
 license: Apache-2.0
 version: "0.5.0"

@@ -356,3 +356,10 @@ def test_categorical_data_axis_not_implemented_in_model(datum):
     )
     with pytest.raises(NotImplementedError, match="categorical axis 'channel'"):
         ws.model(ws.likelihoods["L"], progress=False)
+
+
+def test_observables_skip_unresolved_data_references():
+    """A likelihood built on its own keeps names in ``data``; a name carries no axes."""
+    likelihood = Likelihood(name="L", distributions=["g"], data=["obs"])
+
+    assert Workspace._extract_observables(likelihood) == {}

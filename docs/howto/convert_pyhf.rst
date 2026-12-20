@@ -63,8 +63,9 @@ by ``mu``, and a background with a ``normsys`` and a per-bin ``shapesys``:
     ...
 
 Channel ``SR`` becomes the ``histfactory_dist`` ``model_SR`` with observed
-data ``obsData_SR``, and measurement ``meas`` becomes a likelihood, an
-analysis, a domain and a parameter point, all named ``meas``. A per-bin
+data ``obsData_SR``. Measurement ``meas`` becomes a likelihood and an
+analysis named ``meas``, the domain ``meas_domain`` and the parameter point
+``meas_init``. A per-bin
 modifier such as ``bkg_unc`` gets one parameter per bin, ``bkg_unc_bin_<i>``
 for pyhf's ``bkg_unc[i]``. Each constrained parameter ``p`` gets its
 constraint distribution ``p_constraint``, which the modifier names in its
@@ -74,7 +75,7 @@ constraint distribution ``p_constraint``, which the modifier names in its
 
     >>> [d.name for d in ws.distributions], [d.name for d in ws.data]
     (['model_SR', 'bkg_norm_constraint', 'bkg_unc_bin_0_constraint', 'bkg_unc_bin_1_constraint'], ['obsData_SR'])
-    >>> [p.name for p in ws.parameter_points["meas"]]
+    >>> [p.name for p in ws.parameter_points["meas_init"]]
     ['bkg_norm', 'bkg_unc_bin_0', 'bkg_unc_bin_1', 'mu']
 
 ``from_hifa`` also accepts a ``pyhf.Workspace``, which is a ``dict``.

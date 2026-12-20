@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from pyhs3 import Workspace
+from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.generic_parse import RESERVED_NAMES
 
 
@@ -58,6 +59,126 @@ def _workspace(**overrides: Any) -> dict[str, Any]:
     }
     spec.update(overrides)
     return spec
+
+
+class TestGlobalNamespace:
+    """Names of all named objects are unique within a document."""
+
+    def test_distinct_names_load(self):
+        """The baseline workspace has no clash."""
+        Workspace(**_workspace())
+
+    @pytest.mark.parametrize(
+        ("collection", "item"),
+        [
+            ("data", {"name": "model", "type": "point", "value": 1.0}),
+            (
+                "likelihoods",
+                {"name": "model", "distributions": ["model"], "data": ["obs"]},
+            ),
+            ("domains", {"name": "model", "type": "product_domain", "axes": []}),
+            ("parameter_points", {"name": "model", "parameters": []}),
+            ("functions", {"name": "model", "type": "sum", "summands": ["mu"]}),
+        ],
+    )
+    def test_object_named_like_a_distribution(self, collection, item):
+        """An object of any collection may not share the name of a distribution."""
+        spec = _workspace()
+        spec[collection] = [*spec[collection], item]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"'model' is defined 2 times: as distribution 'model' and as ",
+        ):
+            Workspace(**spec)
+
+    @pytest.mark.parametrize(
+        ("collection", "item"),
+        [
+            ("data", {"name": "obs", "type": "point", "value": 1.0}),
+            (
+                "likelihoods",
+                {"name": "lh", "distributions": ["model"], "data": ["obs"]},
+            ),
+            ("domains", {"name": "dom", "type": "product_domain", "axes": []}),
+            ("parameter_points", {"name": "init", "parameters": []}),
+        ],
+    )
+    def test_duplicate_within_a_collection(self, collection, item):
+        """Two objects of one collection may not share a name either."""
+        spec = _workspace()
+        spec[collection] = [*spec[collection], item]
+        with pytest.raises(
+            WorkspaceValidationError, match=rf"'{item['name']}' is defined 2 times"
+        ):
+            Workspace(**spec)
+
+    def test_parameter_named_like_a_function(self):
+        """A domain axis lists a parameter, whose name may not be a function's."""
+        spec = _workspace()
+        spec["domains"][0]["axes"].append({"name": "mu_shift", "min": 0.0, "max": 1.0})
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"'mu_shift' is defined 2 times: as function 'mu_shift' and as parameter "
+            r"or variable 'mu_shift' \(axis of domain 'dom'\)",
+        ):
+            Workspace(**spec)
+
+    def test_fixed_axis_parameter_named_like_data(self):
+        """A fixed axis lists a parameter as well."""
+        spec = _workspace()
+        spec["domains"][0]["axes"].append({"name": "obs", "value": 1.0})
+        with pytest.raises(WorkspaceValidationError, match=r"'obs' is defined"):
+            Workspace(**spec)
+
+    def test_all_clashes_in_one_error(self):
+        """Every clash is reported in the same error."""
+        spec = _workspace()
+        spec["data"].append({"name": "model", "type": "point", "value": 1.0})
+        spec["parameter_points"].append({"name": "lh", "parameters": []})
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace(**spec)
+        message = str(excinfo.value)
+        assert "'model' is defined" in message
+        assert "'lh' is defined" in message
+
+    def test_parameter_in_several_domains(self):
+        """Listing a parameter in several domains defines one name."""
+        spec = _workspace()
+        spec["domains"].append(
+            {
+                "name": "dom_narrow",
+                "type": "product_domain",
+                "axes": [{"name": "mu", "min": -0.5, "max": 0.5}],
+            }
+        )
+        Workspace(**spec)
+
+    def test_parameter_in_several_parameter_points(self):
+        """Parameter point entries refer to parameters and define no name."""
+        spec = _workspace()
+        spec["parameter_points"].append(
+            {"name": "other", "parameters": [{"name": "mu", "value": 0.3}]}
+        )
+        Workspace(**spec)
+
+    def test_categorical_domain_axis_is_not_in_the_namespace(self):
+        """A categorical axis declares labels, so it may share an object's name."""
+        spec = _workspace()
+        spec["domains"][0]["axes"].append({"name": "lh", "categories": ["SR", "CR"]})
+        Workspace(**spec)
+
+    def test_analysis_named_like_its_likelihood(self):
+        """Analyses are not in the global namespace."""
+        spec = _workspace()
+        spec["analyses"][0]["name"] = "lh"
+        Workspace(**spec)
+
+    def test_duplicate_analyses(self):
+        """Analyses must be unique among analyses."""
+        spec = _workspace()
+        spec["analyses"].append(dict(spec["analyses"][0]))
+        with pytest.raises(ValidationError, match="duplicate item name"):
+            Workspace(**spec)
 
 
 class TestIdentifiers:

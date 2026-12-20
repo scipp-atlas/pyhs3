@@ -198,7 +198,7 @@ class TestWorkspaceNormalization:
                     )
                 ]
             ),
-            domains=Domains([ProductDomain(name="default")]),
+            domains=Domains([ProductDomain(name="default_domain")]),
             parameter_points=ParameterPoints(
                 [
                     ParameterSet(
@@ -242,7 +242,7 @@ class TestWorkspaceNormalization:
                     )
                 ]
             ),
-            domains=Domains([ProductDomain(name="default")]),
+            domains=Domains([ProductDomain(name="default_domain")]),
             parameter_points=ParameterPoints(
                 [
                     ParameterSet(
@@ -280,7 +280,7 @@ class TestWorkspaceNormalization:
             distributions=Distributions(
                 [GenericDist(name="test_dist", expression="exp(c*x)")]
             ),
-            domains=Domains([ProductDomain(name="default")]),
+            domains=Domains([ProductDomain(name="default_domain")]),
             parameter_points=ParameterPoints(
                 [
                     ParameterSet(
@@ -350,7 +350,7 @@ class TestWorkspaceNormalization:
                     )
                 ]
             ),
-            domains=Domains([ProductDomain(name="default")]),
+            domains=Domains([ProductDomain(name="default_domain")]),
             parameter_points=ParameterPoints(
                 [
                     ParameterSet(

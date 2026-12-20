@@ -711,11 +711,13 @@ def _emit_measurement(
             "name": name,
             "likelihood": name,
             "parameters_of_interest": [measurement.config.poi],
-            "domains": [name],
-            "init": name,
+            "domains": [f"{name}_domain"],
+            "init": f"{name}_init",
         },
-        "domain": {"name": name, "type": "product_domain", "axes": axes},
-        "parameter_point": {"name": name, "parameters": points},
+        # The likelihood, domain and parameter point share the global
+        # namespace (HS3 v0.3 section 1); the analysis does not.
+        "domain": {"name": f"{name}_domain", "type": "product_domain", "axes": axes},
+        "parameter_point": {"name": f"{name}_init", "parameters": points},
     }
 
 
@@ -742,8 +744,9 @@ def from_hifa(
     channel ``c`` with ``n`` bins  ``histfactory_dist`` ``model_c`` with axis
                                    ``obs_x_c`` (``min=0``, ``max=n``, ``nbins=n``)
     observation of channel ``c``   ``binned`` data ``obsData_c`` on axis ``obs_x_c``
-    measurement ``m``              likelihood, analysis, ``product_domain`` and
-                                   parameter point, all named ``m``
+    measurement ``m``              likelihood and analysis ``m``,
+                                   ``product_domain`` ``m_domain`` and parameter
+                                   point ``m_init``
     scalar modifier ``x``          parameter ``x`` (no ``alpha_`` prefix)
     per-bin modifier ``x``         parameters ``x_bin_0``, ``x_bin_1``, ... (pyhf's
                                    ``x[i]``, which ROOT rejects as a name)
@@ -910,9 +913,9 @@ def from_hifa(
         ...     "version": "1.0.0",
         ... }
         >>> ws = pyhs3.from_hifa(spec)
-        >>> [p.name for p in ws.parameter_points["meas"]]
+        >>> [p.name for p in ws.parameter_points["meas_init"]]
         ['bkg_norm', 'mu']
-        >>> ws.domains["meas"]["mu"]
+        >>> ws.domains["meas_domain"]["mu"]
         (0.0, 10.0)
     """
     hifa = _HiFaWorkspace.model_validate(dict(spec))

@@ -84,8 +84,62 @@ class Workspace(BaseModel):
     misc: dict[str, Any] | None = Field(default_factory=dict)
 
     def model_post_init(self, __context: Any, /) -> None:
-        """Resolve foreign key references after workspace construction."""
+        """Check the global namespace, then resolve foreign key references."""
+        self._check_global_namespace()
         self._resolve_foreign_keys()
+
+    def _check_global_namespace(self) -> None:
+        """Require every name the document defines to be defined once.
+
+        HS3 v0.3
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/1_introduction.md,
+        "Global namespace"): the names of distributions, functions, data,
+        likelihoods, parameters, variables, domains and parameter points "form
+        a single namespace and must be unique within an HS3 document". Only
+        the definition of an object introduces a name. The document has no
+        definition of a parameter or variable other than the continuous or
+        fixed domain axes that list it, so a name listed in several domains is
+        one parameter. Parameter point entries, analyses, data axes and
+        categorical domain axes introduce no name.
+
+        Raises:
+            WorkspaceValidationError: naming each clash and its definitions.
+        """
+        # name -> ["<kind> '<name>'", ...], one entry per definition
+        definitions: dict[str, list[str]] = {}
+        collections: list[tuple[str, Iterable[Any]]] = [
+            ("distribution", self.distributions or []),
+            ("function", self.functions or []),
+            ("data", self.data or []),
+            ("likelihood", self.likelihoods or []),
+            ("domain", self.domains or []),
+            ("parameter point", self.parameter_points or []),
+        ]
+        for kind, collection in collections:
+            for item in collection:
+                definitions.setdefault(item.name, []).append(f"{kind} '{item.name}'")
+        # parameter or variable -> the domains listing it
+        listed: dict[str, list[str]] = {}
+        for domain in self.domains or []:
+            for axis in domain.axes:
+                if not isinstance(axis, CategoricalAxis):
+                    listed.setdefault(axis.name, []).append(f"'{domain.name}'")
+        for name, domains in listed.items():
+            definitions.setdefault(name, []).append(
+                f"parameter or variable '{name}' (axis of domain {', '.join(domains)})"
+            )
+
+        clashes = [
+            f"'{name}' is defined {len(where)} times: as {' and as '.join(where)}"
+            for name, where in definitions.items()
+            if len(where) > 1
+        ]
+        if clashes:
+            msg = (
+                "Workspace violates the HS3 global namespace, in which every "
+                "name must be unique:\n" + "\n".join(f"  - {c}" for c in clashes)
+            )
+            raise WorkspaceValidationError(msg)
 
     def _resolve_foreign_keys(self) -> None:
         """Resolve string references to actual objects with referential integrity checking."""

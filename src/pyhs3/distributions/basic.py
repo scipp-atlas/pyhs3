@@ -280,13 +280,11 @@ class UniformDist(Distribution):
     x: str
     _normalizable: bool = PrivateAttr(default=False)
 
-    # Docstring refs a private method autodoc never renders (known gap: #327).
     def _resolved_bounds(self, context: Context) -> tuple[TensorVar, TensorVar]:
         """
         ``(lower, upper)`` domain bounds of ``x``.
 
-        Bounds come from the observable domain via
-        :meth:`~pyhs3.distributions.core.Distribution._matching_observables`.
+        Bounds come from the observable domain of ``x`` in the context.
 
         Args:
             context: Mapping of names to pytensor variables (includes observables).
@@ -298,11 +296,8 @@ class UniformDist(Distribution):
             ValueError: If ``x`` has no observable/domain bounds.
         """
         name = self._parameters["x"]
-        bounds = {
-            obs_name: (lower, upper)
-            for obs_name, lower, upper in self._matching_observables(context)
-        }
-        if name not in bounds:
+        bounds = context.observables.get(name)
+        if bounds is None:
             msg = (
                 f"uniform_dist {self.name!r} requires domain/observable bounds "
                 f"for {name!r}, but none were found in the context. "
@@ -310,7 +305,7 @@ class UniformDist(Distribution):
                 f"(e.g. observables={{{name!r}: (lower, upper)}})."
             )
             raise ValueError(msg)
-        return bounds[name]
+        return bounds
 
     def likelihood(self, context: Context) -> TensorVar:
         """

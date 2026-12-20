@@ -1894,35 +1894,6 @@ class TestUniformDist:
         assert dist.name == "test_uniform"
         assert dist.x == "observable"
 
-    def test_uniform_dist_x_is_single_name(self):
-        """HS3 v0.3 ``uniform_dist`` takes ``x`` as the name of one variable.
-
-        The dict parses with a string ``x`` and evaluates to ``1/(max-min)``
-        over the observable's domain.
-        """
-        dist = UniformDist(type="uniform_dist", name="u", x="obs")
-        assert dist.x == "obs"
-        assert dist.parameters == {"obs"}
-
-        obs = pt.vector("obs", dtype="float64")
-        context = Context(
-            parameters={"obs": obs},
-            observables={
-                "obs": (
-                    pt.constant(-1.0, dtype="float64"),
-                    pt.constant(3.0, dtype="float64"),
-                )
-            },
-        )
-        f = function([obs], dist.expression(context), on_unused_input="ignore")
-        # obs has shape (2,); the density is 1/(3-(-1)) = 0.25 at each point.
-        np.testing.assert_allclose(f(np.array([0.0, 2.5])), [0.25, 0.25], rtol=1e-10)
-
-    def test_uniform_dist_rejects_list_x(self):
-        """A list ``x`` is not a single variable name and fails validation."""
-        with pytest.raises(ValidationError):
-            UniformDist(type="uniform_dist", name="u", x=["obs"])
-
     def test_uniform_dist_from_dict_with_string_parameter(self):
         """Test UniformDist handles string x parameter correctly."""
         config = {

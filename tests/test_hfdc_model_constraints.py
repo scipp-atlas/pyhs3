@@ -415,6 +415,37 @@ class TestHFDCContextGuardedCache:
         assert fresh_lumi in inputs
         assert fresh_observed in inputs
 
+    def test_log_likelihood_reuses_its_bin_log_probs_for_the_same_context(
+        self, monkeypatch
+    ):
+        """A second ``log_likelihood`` call for the context that populated the
+        cache reuses the cached per-bin log-probabilities instead of rebuilding
+        the expected rates."""
+        calls: list[str] = []
+        original = HistFactoryDistChannel._compute_expected_rates
+
+        def counted(
+            self: HistFactoryDistChannel, context: Context, total_bins: int
+        ) -> object:
+            calls.append(self.name)
+            return original(self, context, total_bins)
+
+        monkeypatch.setattr(HistFactoryDistChannel, "_compute_expected_rates", counted)
+
+        ws = _single_channel_normsys_workspace()
+        dist = next(iter(ws.distributions))
+        lumi = pt.dscalar("lumi")
+        observed = pt.dvector("SR_observed")
+        context = Context({"lumi": lumi, "SR_observed": observed})
+
+        dist.log_likelihood(context)
+        expr = dist.log_likelihood(context)
+        assert calls == ["SR"]
+
+        fn = pytensor.function([lumi, observed], expr)
+        expected = 10.0 * math.log(10.0) - 10.0 - math.lgamma(11.0)
+        assert float(fn(0.0, np.array([10.0]))) == pytest.approx(expected, rel=1e-10)
+
     def test_log_likelihood_reuses_cached_expected_rates_after_bin_log_probs_failure(
         self, monkeypatch
     ):

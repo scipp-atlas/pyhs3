@@ -382,6 +382,13 @@ class TestPerBinModifiers:
         with pytest.raises(ValueError, match=r"pyhf's sf\[0\] would be both"):
             convert(hs3)
 
+    def test_one_name_for_two_pyhf_parameters_raises(self):
+        hs3 = hs3_of(make_spec([SHAPEFACTOR]))
+        # The signal's normfactor reuses the HS3 parameter of the first sf bin.
+        sample(hs3, "signal")["modifiers"][0]["parameters"] = ["sf_bin_0"]
+        with pytest.raises(ValueError, match=r"HS3 parameter 'sf_bin_0' would be both"):
+            convert(hs3)
+
     def test_partly_overlapping_parameter_lists_raise(self):
         spec = make_spec([SHAPEFACTOR])
         add_channel(spec, "CR", 3)

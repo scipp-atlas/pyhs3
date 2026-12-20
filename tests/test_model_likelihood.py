@@ -1058,6 +1058,22 @@ def test_log_prob_point_data_without_axes_raises():
         _ = model.log_prob
 
 
+def test_aux_distribution_on_an_observable_raises():
+    """Names of an aux distribution take values from domains or the parameter
+    point, never from the likelihood's data (HS3 v0.3, section 2.4)."""
+    constraint = {**_WS_AUX["distributions"][1], "x": "x_obs"}
+    with pytest.raises(
+        WorkspaceValidationError,
+        match=r"'L'.*aux distribution 'constraint'.*'x_obs'.*data",
+    ):
+        Workspace(
+            **{
+                **_WS_AUX,
+                "distributions": [_WS_AUX["distributions"][0], constraint],
+            }
+        )
+
+
 def test_log_prob_point_data_as_auxiliary_measurement():
     """A point datum constrains a nuisance alongside an unbinned channel."""
     ws = Workspace(

@@ -120,7 +120,10 @@ def _summarize(ws: Workspace) -> dict[str, Any]:
         {
             "name": lk.name,
             "distributions": [_ref_name(d) for d in lk.distributions],
-            "data": [_ref_name(d) for d in lk.data],
+            # null for a pure model; numbers given in-line stay numbers.
+            "data": None
+            if lk.data is None
+            else [d if isinstance(d, float) else _ref_name(d) for d in lk.data],
         }
         for lk in (ws.likelihoods or [])
     ]
@@ -259,7 +262,9 @@ def _render_table(summary: dict[str, Any], verbose: bool = False) -> None:
         (
             Text(lk["name"]),
             Text(", ".join(lk["distributions"])),
-            Text(", ".join(lk["data"])),
+            Text(
+                "null" if lk["data"] is None else ", ".join(str(d) for d in lk["data"])
+            ),
         )
         for lk in summary["likelihoods"]
     ]

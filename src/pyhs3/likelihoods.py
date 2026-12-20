@@ -7,18 +7,23 @@ including likelihood mappings between distributions and data.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, cast
+from typing import TYPE_CHECKING, Annotated, Any
 
 import numpy as np
 import numpy.typing as npt
-from pydantic import Field, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    WithJsonSchema,
+    model_serializer,
+    model_validator,
+)
 
 from pyhs3.collections import NamedCollection, NamedModel
-from pyhs3.data import BinnedData, Data, Datum
+from pyhs3.data import BinnedData, DataType, Datum
 
 if TYPE_CHECKING:
     from pyhs3.workspace import Workspace
-from pyhs3.distributions import Distributions
 from pyhs3.distributions.core import Distribution
 from pyhs3.typing.annotations import (
     FKListSchema,
@@ -33,33 +38,54 @@ class Likelihood(NamedModel):
 
     Represents a likelihood function that combines parameterized distributions
     with observations to generate a likelihood function L(θ₁, θ₂, ...).
-    The likelihood is the product of PDFs evaluated at observed data points.
+    The likelihood consists of exactly the terms it lists: one per entry of
+    ``distributions``, evaluated on the entry of ``data`` at the same
+    position, and one per entry of ``aux_distributions``
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md).
 
     Attributes:
         name: Custom string identifier for the likelihood
         distributions: Array of strings referencing distributions
-        data: Array of strings referencing data or inline values for constraints
-        aux_distributions: Optional array of auxiliary distributions for regularization
+        data: Array of strings referencing data or numbers given in-line, one
+            per distribution; ``None`` for a pure model, whose distributions
+            are paired with no data and contribute no term until data is
+            supplied
+        aux_distributions: Optional array of distributions that enter without
+            paired data, such as constraint terms
     """
 
     distributions: Annotated[
-        list[str] | Distributions,
+        list[str] | list[Distribution],
         make_fk_list_validator(Distribution),
         FKListSerializer,
         FKListSchema,
     ] = Field(..., repr=False)
-    data: Annotated[
-        list[str] | Data,
-        make_fk_list_validator(Datum),
-        FKListSerializer,
-        FKListSchema,
-    ] = Field(..., repr=False)
+    data: (
+        Annotated[
+            list[str | float] | list[DataType | float],
+            make_fk_list_validator(Datum, numbers=True),
+            FKListSerializer,
+            WithJsonSchema({"type": "array", "items": {"type": ["string", "number"]}}),
+        ]
+        | None
+    ) = Field(..., repr=False)
     aux_distributions: Annotated[
-        list[str] | Distributions | None,
+        list[str] | list[Distribution] | None,
         make_fk_list_validator(Distribution),
         FKListSerializer,
         FKListSchema,
     ] = Field(default=None, repr=False)
+
+    @model_serializer(mode="wrap")
+    def _write_data(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Write ``data`` even when it is null and the dump excludes ``None``.
+
+        ``data: null`` marks a pure model; dropping it would write a
+        likelihood without its required ``data`` component.
+        """
+        dumped: dict[str, Any] = handler(self)
+        dumped.setdefault("data", self.data)
+        return dumped
 
     def validate_unique_axis_names(self, workspace: Workspace | None = None) -> None:
         """Raise ValueError if any observable axis name appears more than once.
@@ -70,13 +96,16 @@ class Likelihood(NamedModel):
         """
         seen: dict[str, str] = {}
         duplicates: list[str] = []
-        for entry in self.data:
+        for entry in self.data or []:
             if isinstance(entry, str):
                 if workspace is None or workspace.data is None:
                     continue
                 datum = workspace.data.get(entry)
                 if datum is None:
                     continue
+            elif isinstance(entry, float):
+                # A number given in-line has no axes.
+                continue
             else:
                 datum = entry
             for axis in datum.axes or []:
@@ -106,8 +135,9 @@ class Likelihood(NamedModel):
         """
         result: dict[str, npt.NDArray[np.float64]] = {}
         # self.data is guaranteed FK-resolved (no string entries after workspace construction).
-        for datum in cast(Data, self.data):
-            if datum.axes is None:
+        for datum in self.data or []:
+            # A number given in-line has no axes.
+            if isinstance(datum, str | float) or datum.axes is None:
                 continue
             entries = getattr(datum, "entries", None)
             if entries is None:
@@ -134,6 +164,8 @@ class Likelihood(NamedModel):
         channel, for example) reads its observed bin counts from the input named
         ``{distribution}_observed``. These inputs are data, not parameters.
         """
+        if self.data is None:
+            return {}
         # zip() joins str and Distribution to object for mypy; narrow on the class.
         return {
             f"{dist.name if isinstance(dist, Distribution) else str(dist)}_observed": datum
@@ -144,7 +176,7 @@ class Likelihood(NamedModel):
     @model_validator(mode="after")
     def validate_distributions_data_pairing(self) -> Likelihood:
         """Validate that distributions and data are properly paired."""
-        if len(self.distributions) != len(self.data):
+        if self.data is not None and len(self.distributions) != len(self.data):
             msg = (
                 f"Likelihood '{self.name}': distributions and data must have the same length, "
                 f"got {len(self.distributions)} distributions and {len(self.data)} data entries"

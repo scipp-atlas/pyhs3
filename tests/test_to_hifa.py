@@ -632,6 +632,20 @@ class TestUnsupportedContent:
         with pytest.raises(ValueError, match=r"'obsData_SR' is unbinned"):
             convert(hs3)
 
+    def test_pure_model_raises(self):
+        hs3 = hs3_of(make_spec())
+        hs3["likelihoods"][0]["data"] = None
+        with pytest.raises(ValueError, match=r"'.*' is a pure model"):
+            convert(hs3)
+
+    def test_pure_model_beside_a_likelihood_with_data_raises(self):
+        hs3 = hs3_of(make_spec())
+        hs3["likelihoods"].append(
+            {**hs3["likelihoods"][0], "name": "pure", "data": None}
+        )
+        with pytest.raises(ValueError, match=r"pair the channels with different data"):
+            convert(hs3)
+
     def test_data_with_another_bin_count_raises(self):
         hs3 = hs3_of(make_spec())
         hs3["data"][0]["axes"][0].update(max=3.0, nbins=3)

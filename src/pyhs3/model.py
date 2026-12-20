@@ -236,8 +236,8 @@ class Model:
         # constant, keyed by constraint name in the order they enter log_prob;
         # log_prob keeps each observable distinct from equal constants, so
         # that compile_nll(auxdata_inputs=True) can replace exactly these.
-        # Auxiliary and ProductDist constraint distributions are collected
-        # when log_prob is built.
+        # The auxiliary distributions of the likelihood are collected when
+        # log_prob is built.
         self._auxdata_terms: dict[str, _AuxdataTerm] = {}
         # Constraint terms with no global observable a toy can draw, mapped to
         # the distribution type, for sample_data's NotImplementedError.
@@ -323,26 +323,18 @@ class Model:
     def auxdata(self) -> dict[str, npt.NDArray[np.float64]]:
         """Observed global observables of the constraint terms, keyed by constraint name.
 
-        Each constraint term of the likelihood measures its parameters
-        through a global observable (auxiliary datum), a constant of
-        :attr:`log_prob`:
-
-        - a HistFactory modifier's constraint, keyed ``constraint_{modifier}``
-          (``constraint_bblite_{channel}`` for a channel's Barlow-Beeston-lite
-          ``staterror`` group): 0 for a ``Gauss`` and 1 for a ``Poisson`` or
-          ``LogNormal`` single-parameter constraint (``normsys``,
-          ``histosys``), of shape ``()``; for a per-bin constraint
-          (``shapesys``, ``staterror``) an array of shape ``(B',)``, ``B'``
-          the number of constrained bins, of ``tau = 1 / sigma_rel**2``
-          (``Poisson``) or 1 (``Gauss``, ``LogNormal``).  A name a workspace
-          distribution or an earlier constraint already has gets a suffix
-          ``_1``, ``_2``, ...
-        - an auxiliary distribution of the likelihood, or a constraint factor
-          of a ``ProductDist`` channel, keyed by its name: its ``x``, if
-          that is a number or a ``const`` parameter, else, for a Gaussian, its
-          ``mean`` (ROOT writes Gauss(alpha | nom_alpha, 1)), of shape
-          ``()``.  Terms with neither, or of another distribution type than
-          Gaussian, Poisson or log-normal, have no entry.
+        HS3 v0.3 has no separate concept of a global observable: the observed
+        value of an auxiliary measurement is a constant of a distribution the
+        likelihood lists in ``aux_distributions``
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md).
+        Each such distribution, keyed by its name, has an entry of shape
+        ``()``: its ``x``, if that is a constant of :attr:`log_prob` (a
+        number, a ``const`` parameter or a fixed axis of the domains), else,
+        for a Gaussian, its ``mean`` (ROOT writes Gauss(alpha | nom_alpha,
+        1)).  Terms with neither, or of another distribution type than
+        Gaussian, Poisson or log-normal, have no entry, and neither do
+        constraint terms listed in ``distributions``, whose observed values
+        are data.
 
         These are the values :attr:`log_prob` bakes in, the default
         auxiliary data of a likelihood compiled with
@@ -351,7 +343,8 @@ class Model:
         copies, in the order the terms enter :attr:`log_prob`.
 
         Raises:
-            RuntimeError: If the model was built without a likelihood.
+            RuntimeError: If the model was built without a likelihood, or
+                from a pure model (``data: null``).
         """
         if self._likelihood is None:
             msg = "auxdata requires a likelihood context; build via ws.model(analysis)"
@@ -515,7 +508,8 @@ class Model:
             CompiledNLL: The compiled likelihood.
 
         Raises:
-            RuntimeError: If the model was built without a likelihood.
+            RuntimeError: If the model was built without a likelihood, or
+                from a pure model (``data: null``).
             ValueError: If a free parameter has no starting value in the
                 parameter set (the message lists every such name).  Also if a
                 free parameter is batched (``kind=pt.vector``);
@@ -942,7 +936,13 @@ class Model:
         and :attr:`free_params`.
 
         Only available when the model was built via ``ws.model(analysis)`` or
-        ``ws.model(likelihood)``.  Raises ``RuntimeError`` otherwise.
+        ``ws.model(likelihood)``.  Raises ``RuntimeError`` otherwise, and for
+        a pure model (``data: null``), which has no terms until data is
+        paired with its distributions.  Raises ``ValueError`` for a
+        distribution pyhs3 cannot evaluate on its data, such as one paired
+        with an in-line number or point data without ``axes`` (pyhs3 cannot
+        determine a distribution's single variate) or with unbinned data none
+        of whose axes it depends on.
 
         Example::
 
@@ -960,21 +960,23 @@ class Model:
             msg = "log_prob requires a likelihood context; build via ws.model(analysis)"
             raise RuntimeError(msg)
 
-        # Collect per-channel and aux terms into a flat list, then combine with a
+        if self._likelihood.data is None:
+            msg = (
+                f"Likelihood '{self._likelihood.name}' is a pure model: its "
+                "data is null, so its distributions are paired with no data "
+                "and it has no terms to evaluate until data is supplied."
+            )
+            raise RuntimeError(msg)
+
+        # The likelihood is exactly its listed terms (HS3 v0.3, section 2.4,
+        # https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md):
+        # one per pair of distribution and data, one per auxiliary
+        # distribution, and nothing else.  A term listed twice enters twice.
+        # Collect them into a flat list, then combine with a
         # single n-ary pt.add so that PyTensor sees one Elemwise{add} node rather
         # than a left-deep chain of binary Adds.  Summing over axis 0 (events)
         # yields shape (M,) per term — the parameter batch size.
         terms: list[TensorVar] = []
-
-        # Track constraint factor names already contributed so that constraints
-        # shared across multiple channels are only counted once globally.
-        # This prevents the N-fold overcounting that occurs when constraint PDFs
-        # (which do not depend on the observable) appear in a ProductDist alongside
-        # the shape PDF: naively summing log(shape x Π_j constr_j) over N events
-        # multiplies each constr_j term by N rather than counting it once.
-        # Once-per-likelihood counting matches RooFit but is not specified by
-        # HS3; see https://github.com/scipp-atlas/pyhs3/issues/240.
-        seen_constraint_factors: set[str] = set()
 
         for dist_obj, datum in zip(
             self._likelihood.distributions, self._likelihood.data, strict=True
@@ -986,10 +988,24 @@ class Model:
             dist_name = (
                 dist_obj.name if isinstance(dist_obj, Distribution) else str(dist_obj)
             )
+            if isinstance(datum, float):
+                # A number given in-line supplies the single variate of the
+                # distribution.  HS3 v0.3 section 2.4 leaves determining that
+                # variate to the implementation, which must reject the
+                # document where it cannot; pyhs3 never determines it.
+                msg = (
+                    f"Distribution '{dist_name}' is paired with the in-line "
+                    f"value {datum}, but pyhs3 cannot determine the "
+                    f"distribution's single variate. Pair it with point data "
+                    f"whose 'axes' name the variate."
+                )
+                # The document's content, not an argument's type, is what
+                # pyhs3 cannot evaluate, as for point data without axes.
+                raise ValueError(msg)  # noqa: TRY004
 
             if entries is None:
-                # HFDC: log_prob uses the Poisson-only term here; deduplicated
-                # constraint terms are added after the loop.  Non-HFDC distributions
+                # HFDC: log_prob uses the Poisson-only term here; the
+                # constraint terms are listed terms of their own.  Non-HFDC distributions
                 # paired with BinnedData raise: HS3 does not define the
                 # likelihood of a continuous pdf evaluated on binned data
                 # (bin centers vs bin integrals), and ROOT exports do not record
@@ -1045,10 +1061,9 @@ class Model:
                 weights_t = pt.constant(weights_arr)[:, None]
 
             # Each distribution describes its own structured contributions
-            # (per-event log-density, once-per-channel scalars, named
-            # constraints) via Distribution.log_prob_terms; the model owns
-            # the channel-dataset pairing and applies event weights, sums
-            # over events, and deduplicates constraints globally.
+            # (per-event log-density, once-per-channel scalars) via
+            # Distribution.log_prob_terms; the model owns the channel-dataset
+            # pairing and applies event weights and sums over events.
             contrib = self._distribution_objects[dist_name].log_prob_terms(
                 self.distributions,
                 self.log_distributions,
@@ -1067,6 +1082,17 @@ class Model:
                     if len(contrib.per_event) > 1
                     else contrib.per_event[0]
                 )
+                # Observables enter as (N, 1) views, so a density on an axis
+                # of the data has an event axis 0 that is not length-1; a
+                # batched parameter's (1, M) view only adds a length-1 one.
+                if log_pdf.ndim == 0 or log_pdf.type.broadcastable[0]:
+                    msg = (
+                        f"Distribution '{dist_name}' depends on no axis of its "
+                        f"data '{datum.name}', so it has no density per entry; "
+                        f"HS3 matches the variates of a distribution to the "
+                        f"axes of its data by name."
+                    )
+                    raise ValueError(msg)
                 if weights_t is not None:
                     terms.append(pt.sum(weights_t * log_pdf, axis=0))  # type: ignore[no-untyped-call]
                 else:
@@ -1076,15 +1102,9 @@ class Model:
             # extended mixture).
             terms.extend(contrib.channel)
 
-            # Add each unique constraint exactly once globally; constraints
-            # shared with an earlier channel are skipped.
-            for factor_name, constraint_expr in contrib.constraints.items():
-                if factor_name not in seen_constraint_factors:
-                    seen_constraint_factors.add(factor_name)
-                    terms.append(constraint_expr)
-                    self._register_workspace_auxdata_term(factor_name, constraint_expr)
-
-        # Auxiliary distributions (constraint terms) are scalars; they broadcast
+        # Auxiliary distributions (constraint terms) are scalars: their names
+        # take values from the parameter point or fixed axes, never from data
+        # (see Workspace._check_aux_distributions_use_no_data).  They broadcast
         # onto the parameter-scan axis when non-scalar params are present.
         for aux in self._likelihood.aux_distributions or []:
             aux_name = aux if isinstance(aux, str) else aux.name

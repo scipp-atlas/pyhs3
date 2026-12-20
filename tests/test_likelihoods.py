@@ -292,9 +292,37 @@ class TestForeignKeyResolution:
         assert properties["distributions"]["type"] == "array"
         assert properties["distributions"]["items"]["type"] == "string"
 
-        # data should be array of strings
-        assert properties["data"]["type"] == "array"
-        assert properties["data"]["items"]["type"] == "string"
+        # data is an array of data set names or in-line numbers, or null
+        assert properties["data"]["anyOf"] == [
+            {"type": "array", "items": {"type": ["string", "number"]}},
+            {"type": "null"},
+        ]
+
+    def test_likelihood_accepts_inline_numbers(self):
+        """An entry of data may be a number given in-line (HS3 v0.3, 2.4)."""
+        likelihood = Likelihood(
+            name="L", distributions=["d1", "d2", "d3"], data=["obs1", 0, 1.5]
+        )
+        assert likelihood.data == ["obs1", 0, 1.5]
+        assert likelihood.model_dump()["data"] == ["obs1", 0, 1.5]
+
+    @pytest.mark.parametrize("entry", [None, True, float("nan"), float("inf")], ids=str)
+    def test_likelihood_rejects_data_entry(self, entry):
+        """An entry is a name or a finite number; null applies to data as a whole."""
+        with pytest.raises(
+            TypeError, match="Expected string reference, number or Datum"
+        ):
+            Likelihood(name="L", distributions=["d1"], data=[entry])
+
+    def test_likelihood_pure_model(self):
+        """data null is a pure model: distributions paired with nothing."""
+        likelihood = Likelihood(name="L", distributions=["d1", "d2"], data=None)
+        assert likelihood.data is None
+        assert likelihood.model_dump()["data"] is None
+        # null is the value of the required component, not an absent one.
+        assert likelihood.model_dump(exclude_none=True)["data"] is None
+        assert likelihood.data_arrays() == {}
+        assert likelihood.binned_observed_inputs() == {}
 
 
 class TestWorkspaceFKResolution:

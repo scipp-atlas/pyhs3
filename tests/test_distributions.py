@@ -72,27 +72,6 @@ class TestDistribution:
                 type="test",
             )
 
-    def test_distribution_extended_likelihood_default(self):
-        """Test that base distribution extended_likelihood method returns 1.0."""
-
-        # Create a minimal concrete implementation
-        class TestDist(Distribution):
-            def likelihood(self, _context):
-                return pt.constant(0.5)
-
-        dist = TestDist(name="test", type="test")
-        context = {}
-
-        # Test with no data
-        result = dist.extended_likelihood(context, None)
-        f = function([], result)
-        assert np.isclose(f(), 1.0)
-
-        # Test with data
-        result = dist.extended_likelihood(context, pt.constant(10.0))
-        f = function([], result)
-        assert np.isclose(f(), 1.0)
-
     def test_distribution_log_prob_terms_default(self):
         """Base default: a single per-event log(PDF) term, nothing else."""
 
@@ -109,7 +88,6 @@ class TestDistribution:
 
         assert len(terms.per_event) == 1
         assert terms.channel == []
-        assert terms.constraints == {}
         f = function([], terms.per_event[0])
         assert np.isclose(f(), np.log(0.5))
 
@@ -131,9 +109,10 @@ class TestProductDist:
         assert dist.name == "test_product"
         assert dist.factors == ["pdf1", "pdf2", "pdf3"]
 
-    def test_product_dist_log_prob_terms_splits_factors(self):
-        """Observable-dependent factors contribute per-event; scalar-only factors
-        become named constraints."""
+    def test_product_dist_log_prob_terms_multiplies_every_factor_per_entry(self):
+        """Every factor enters the per-entry density, including factors of
+        parameters alone: a product paired with data is a plain product on
+        every entry (HS3 v0.3, section 2.4)."""
         dist = ProductDist(name="channel", factors=["shape", "constr"])
         x = pt.dvector("x")
         alpha = pt.dscalar("alpha")
@@ -154,13 +133,11 @@ class TestProductDist:
 
         terms = dist.log_prob_terms(expressions, log_expressions, distributions)
 
-        assert len(terms.per_event) == 1
+        assert len(terms.per_event) == 2
         assert terms.channel == []
-        assert set(terms.constraints) == {"constr"}
-        f = function([x, alpha], [terms.per_event[0], terms.constraints["constr"]])
-        per_event_val, constr_val = f([1.0, 2.0], 3.0)
-        np.testing.assert_allclose(per_event_val, [-1.0, -2.0])  # log(exp(-x)) = -x
-        np.testing.assert_allclose(constr_val, -9.0)  # log(exp(-alpha^2))
+        f = function([x, alpha], pt.add(*terms.per_event))
+        # log(exp(-x)) + log(exp(-alpha^2)) at every entry
+        np.testing.assert_allclose(f([1.0, 2.0], 3.0), [-10.0, -11.0])
 
     def test_product_dist_log_prob_terms_recurses_into_extended_mixture(self):
         """A shape factor that is an extended mixture contributes its unnormalized
@@ -198,13 +175,13 @@ class TestProductDist:
 
         terms = dist.log_prob_terms(expressions, log_expressions, distributions)
 
-        assert len(terms.per_event) == 1
+        assert len(terms.per_event) == 2
         assert len(terms.channel) == 1
-        assert set(terms.constraints) == {"constr"}
-        f = function([x], [terms.per_event[0], terms.channel[0]])
-        per_event_val, channel_val = f([0.0])
-        # per-event at x=0: log(10*1 + 20*1) = log(30); channel: -(10+20)
-        np.testing.assert_allclose(per_event_val, [np.log(30.0)])
+        f = function([x, alpha], [pt.add(*terms.per_event), terms.channel[0]])
+        per_event_val, channel_val = f([0.0], 3.0)
+        # per-event at x=0: log(10*1 + 20*1) + log(exp(-alpha^2)) = log(30) - 9;
+        # channel: -(10+20)
+        np.testing.assert_allclose(per_event_val, [np.log(30.0) - 9.0])
         np.testing.assert_allclose(channel_val, -30.0)
 
     def test_product_dist_expression(self):
@@ -5101,7 +5078,6 @@ class TestMixtureDist:
 
         assert len(terms.per_event) == 1
         assert len(terms.channel) == 1
-        assert terms.constraints == {}
         f = function([], [terms.per_event[0], terms.channel[0]])
         per_event_val, channel_val = f()
         # per-event: log(10*0.5 + 20*0.25) = log(10); channel: -nu = -(10+20)
@@ -5135,29 +5111,8 @@ class TestMixtureDist:
 
         assert len(terms.per_event) == 1
         assert terms.channel == []
-        assert terms.constraints == {}
         f = function([], terms.per_event[0])
         assert np.isclose(f(), np.log(0.7))
-
-    def test_mixture_dist_extended_likelihood_inherits_default(self):
-        """MixtureDist does not override extended_likelihood; the Poisson yield
-        term is data-dependent and assembled by Model.log_prob instead."""
-        dist = MixtureDist(
-            name="test_mixture",
-            summands=["pdf1", "pdf2", "pdf3"],
-            coefficients=["coeff1", "coeff2", "coeff3"],
-            extended=True,
-        )
-
-        context = {
-            "coeff1": pt.constant(10.0),
-            "coeff2": pt.constant(20.0),
-            "coeff3": pt.constant(30.0),
-        }
-
-        result = dist.extended_likelihood(context)
-        f = function([], result)
-        assert np.isclose(f(), 1.0)
 
     def test_mixture_dist_log_expression(self):
         """Test log_expression method returns log of expression."""

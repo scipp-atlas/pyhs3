@@ -44,26 +44,23 @@ class LogProbTerms:
     Distributions describe *what* they contribute via
     :meth:`Distribution.log_prob_terms`; the model owns the channel-dataset
     pairing and decides *how* the pieces enter the joint log-likelihood
-    (event weighting, summing over events, global constraint deduplication).
+    (event weighting, summing over events).
 
     Attributes:
-        per_event: Log-density terms with the observable as a free pt.vector
-            input, broadcasting to shape (N, M) for N events and parameter
-            batch size M.  The model sums these over the event axis (applying
+        per_event: Log-density terms evaluated on every entry: with the
+            observable as a free pt.vector input, broadcasting to shape (N, M)
+            for N events and parameter batch size M; a term of parameters
+            alone (a scalar, or (1, M) when batched) broadcasts against them.
+            The model adds these, then sums over the event axis (applying
             per-event weights when present).
         channel: Terms added once per channel (e.g. the -nu yield term of an
             extended mixture): scalars, or (1, M) when built from batched
             parameters; the model combines them onto the (M,) parameter batch
             axis.
-        constraints: Log-terms keyed by factor name, depending only on
-            nuisance parameters (scalars, or (1, M) when batched).  The model
-            adds each name exactly once globally, so constraints shared
-            across channels are not double-counted.
     """
 
     per_event: list[TensorVar] = field(default_factory=list)
     channel: list[TensorVar] = field(default_factory=list)
-    constraints: dict[str, TensorVar] = field(default_factory=dict)
 
 
 class Distribution(Evaluable, ABC):
@@ -399,16 +396,13 @@ class Distribution(Evaluable, ABC):
 
     def _expression(self, context: Context) -> TensorVar:
         """
-        Complete probability combining main likelihood with extended terms.
-
-        Returns the product of likelihood() and extended_likelihood().
-        This provides the complete probability for the distribution.
+        Complete probability density of the distribution.
 
         All distributions are automatically normalized over observables present
         in the context, unless explicitly opted out via _normalizable = False.
 
         Subclasses typically do not need to override this method - just
-        implement likelihood() and optionally extended_likelihood().
+        implement likelihood().
 
         Args:
             context: Mapping of names to pytensor variables
@@ -416,21 +410,16 @@ class Distribution(Evaluable, ABC):
         Returns:
             TensorVar: Complete probability density
         """
-        raw = self.likelihood(context)
-
         # Apply normalization (respects _normalizable flag internally)
-        raw = self._apply_normalization(raw, context)
-
-        return cast(TensorVar, raw * self.extended_likelihood(context))
+        return self._apply_normalization(self.likelihood(context), context)
 
     def log_expression(self, context: Context) -> TensorVar:
         """
-        Log-probability combining main likelihood with extended terms.
+        Log-probability density of the distribution.
 
-        Returns log_likelihood() plus log(extended_likelihood()), minus the log
-        of the normalization integral where normalization applies. This is
-        mathematically equivalent to log(likelihood * extended_likelihood) but
-        starts from log_likelihood() so that a distribution's analytic log form
+        Returns log_likelihood() minus the log of the normalization integral
+        where normalization applies. This is mathematically equivalent to
+        log(_expression()) but starts from log_likelihood() so that a distribution's analytic log form
         (e.g. Gaussian, Poisson, LogNormal) is used directly instead of round-
         tripping through a probability value that can underflow to 0.0.
 
@@ -463,36 +452,7 @@ class Distribution(Evaluable, ABC):
                 integral = self._normalization_integral_for(raw, context, matching)
                 log_raw = log_raw - pt.log(integral)
 
-        return cast(
-            TensorVar,
-            log_raw + pt.log(self.extended_likelihood(context)),
-        )
-
-    def extended_likelihood(
-        self, _context: Context, _data: TensorVar | None = None
-    ) -> TensorVar:
-        """
-        Extended likelihood contribution in normal space.
-
-        Returns additional likelihood terms for extended ML fitting.
-        Override only when the extended terms belong in the distribution's
-        per-event density.  Terms that enter the likelihood once per channel
-        (e.g. the Poisson yield term of an extended MixtureDist, which
-        involves the observed event count) must not use this hook: ``_expression()`` multiplies the result into
-        the density, so ``Model.log_prob`` would count it once per event when
-        summing over data.  Such terms are assembled once per channel by
-        ``Model.log_prob``, which owns the channel-dataset pairing.
-
-        Default: no contribution (returns 1.0 in normal space).
-
-        Args:
-            context: Mapping of names to pytensor variables
-            data: Optional data tensor for data-dependent terms
-
-        Returns:
-            TensorVar: Likelihood contribution (default: 1.0 = no contribution)
-        """
-        return pt.constant(1.0)
+        return log_raw
 
     def log_prob_terms(
         self,
@@ -506,9 +466,8 @@ class Distribution(Evaluable, ABC):
         Called by :attr:`pyhs3.Model.log_prob` for each channel after the
         model graph is built.  Override when the distribution's terms do not
         all enter the likelihood as a per-event log-density — e.g. once-per-
-        channel yield terms (extended :class:`~pyhs3.distributions.MixtureDist`)
-        or globally-deduplicated constraint factors
-        (:class:`~pyhs3.distributions.ProductDist`).
+        channel yield terms (extended :class:`~pyhs3.distributions.MixtureDist`,
+        also as a factor of a :class:`~pyhs3.distributions.ProductDist`).
 
         Default: a single per-event ``log(PDF)`` term sourced from the
         pre-built log-space expression so it stays finite where the
@@ -524,7 +483,7 @@ class Distribution(Evaluable, ABC):
                 distributions can delegate to their components' hooks.
 
         Returns:
-            LogProbTerms: per-event, per-channel, and constraint contributions.
+            LogProbTerms: per-event and per-channel contributions.
         """
         return LogProbTerms(per_event=[log_expressions[self.name]])
 

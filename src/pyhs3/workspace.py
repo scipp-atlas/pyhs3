@@ -17,7 +17,7 @@ from pytensor.configdefaults import config
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.data import Data, DataType
-from pyhs3.distributions import Distributions, DistributionType, HistFactoryDistChannel
+from pyhs3.distributions import Distributions, HistFactoryDistChannel
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
@@ -101,6 +101,7 @@ class Workspace(BaseModel):
             for likelihood in self.likelihoods:
                 try:
                     likelihood.validate_unique_axis_names(self)
+                    self._check_aux_distributions_use_no_data(likelihood)
                 except ValueError as exc:
                     errors.append(str(exc))
 
@@ -199,6 +200,29 @@ class Workspace(BaseModel):
         for likelihood in self.likelihoods or []:
             self._check_constraints_listed_once(likelihood, named)
 
+    def _referenced_names(self, roots: Iterable[str]) -> list[str]:
+        """Names ``roots`` refer to, directly or through other components, roots included.
+
+        Returns the names in the order of a depth-first walk, each once.
+        """
+        components = {
+            component.name: component
+            for component in [
+                *(self.functions or []),
+                *(self.distributions or Distributions()),
+            ]
+        }
+        seen: dict[str, None] = {}
+        pending = list(roots)
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen[name] = None
+            if name in components:
+                pending.extend(components[name].parameters)
+        return list(seen)
+
     def _check_constraints_listed_once(
         self, likelihood: Likelihood, named: dict[str, dict[str, str]]
     ) -> None:
@@ -210,21 +234,7 @@ class Workspace(BaseModel):
         such as an ``array_dist`` counts by its own name.
         """
         listed = likelihood.distribution_names()
-        components = {
-            component.name: component
-            for component in [
-                *(self.functions or []),
-                *(self.distributions or Distributions()),
-            ]
-        }
-        seen: set[str] = set()
-        pending = list(listed)
-        while pending:
-            name = pending.pop()
-            if name in seen or name not in components:
-                continue
-            seen.add(name)
-            pending.extend(components[name].parameters)
+        for name in self._referenced_names(listed):
             for constraint, where in named.get(name, {}).items():
                 count = listed.count(constraint)
                 if count == 1:
@@ -242,6 +252,38 @@ class Workspace(BaseModel):
                         "times in its distributions and aux_distributions"
                     )
                 msg += "; HS3 requires each named constraint to contribute exactly once"
+                raise ValueError(msg)
+
+    def _check_aux_distributions_use_no_data(self, likelihood: Likelihood) -> None:
+        """Require the auxiliary distributions to refer to no axis of the data.
+
+        HS3 v0.3
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md):
+        "Every name it refers to, including the name in its variate
+        component [...], takes its value from a fixed axis of the domains in
+        use or from the parameter point in use."
+
+        Raises:
+            ValueError: For an auxiliary distribution that refers, directly or
+                through other components, to an axis of the likelihood's data.
+        """
+        axes = {
+            axis.name
+            for datum in likelihood.data or []
+            if not isinstance(datum, str | float)
+            for axis in datum.axes or []
+        }
+        for aux in likelihood.aux_distributions or []:
+            aux_name = aux if isinstance(aux, str) else aux.name
+            used = [name for name in self._referenced_names([aux_name]) if name in axes]
+            if used:
+                msg = (
+                    f"Likelihood '{likelihood.name}': aux distribution '{aux_name}' "
+                    f"refers to {', '.join(repr(name) for name in used)}, an axis "
+                    "of the likelihood's data; the names of an aux distribution "
+                    "take their values from the domains or the parameter point, "
+                    "not from data"
+                )
                 raise ValueError(msg)
 
     @staticmethod
@@ -269,45 +311,45 @@ class Workspace(BaseModel):
         self, likelihood: Likelihood, errors: list[str]
     ) -> None:
         """Resolve foreign key fields on a Likelihood."""
-        # Resolve distributions
+        # Resolve distributions into plain lists: a term listed twice enters
+        # the likelihood twice (HS3 v0.3, section 2.4).
         if self.distributions is not None:
-            resolved = self._resolve_fk_list(
+            likelihood.distributions = self._resolve_fk_list(
                 likelihood.distributions,
                 self.distributions,
                 f"Likelihood '{likelihood.name}'",
                 "distribution",
                 errors,
             )
-            likelihood.distributions = Distributions(
-                cast(list[DistributionType], resolved)
-            )
 
             if likelihood.aux_distributions is not None:
-                resolved_aux = self._resolve_fk_list(
+                likelihood.aux_distributions = self._resolve_fk_list(
                     likelihood.aux_distributions,
                     self.distributions,
                     f"Likelihood '{likelihood.name}'",
                     "aux_distribution",
                     errors,
                 )
-                likelihood.aux_distributions = Distributions(
-                    cast(list[DistributionType], resolved_aux)
-                )
         else:
             errors.append(
                 f"Likelihood '{likelihood.name}' references unknown distributions"
             )
 
-        # Resolve data
+        # Resolve data; a pure model (data null) has none, and numbers given
+        # in-line stay numbers.
+        if likelihood.data is None:
+            return
         if self.data is not None:
-            resolved = self._resolve_fk_list(
-                likelihood.data,
-                self.data,
-                f"Likelihood '{likelihood.name}'",
-                "data",
-                errors,
+            likelihood.data = cast(
+                list[DataType | float],
+                self._resolve_fk_list(
+                    likelihood.data,
+                    self.data,
+                    f"Likelihood '{likelihood.name}'",
+                    "data",
+                    errors,
+                ),
             )
-            likelihood.data = Data(cast(list[DataType], resolved))
         else:
             errors.append(f"Likelihood '{likelihood.name}' references unknown data")
 
@@ -507,8 +549,9 @@ class Workspace(BaseModel):
                 categorical axis, which a model cannot use yet.
         """
         observables: dict[str, tuple[float, float]] = {}
-        for datum in likelihood.data:
-            if isinstance(datum, str):
+        for datum in likelihood.data or []:
+            # Unresolved references and numbers given in-line have no axes.
+            if isinstance(datum, str | float):
                 continue
             for axis in datum.axes or []:
                 if isinstance(axis, CategoricalAxis):

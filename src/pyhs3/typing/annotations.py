@@ -9,6 +9,7 @@ Provides Pydantic v2 validators and serializers for FK fields that:
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import BaseModel, PlainSerializer, WithJsonSchema, WrapValidator
@@ -39,33 +40,35 @@ def _serialize_fk(v: Any) -> str | None:
     return str(v.name)
 
 
-def _serialize_fk_list(v: Any) -> list[str]:
-    """Serialize FK list to list of string names."""
-    result: list[str] = []
-    for item in v or []:
-        if isinstance(item, str):
-            result.append(item)
-        else:
-            # Assume it's a BaseModel with a name attribute
-            result.append(str(item.name))
-    return result
+def _serialize_fk_list(v: Any) -> list[str | float]:
+    """Serialize FK list to list of string names, keeping in-line numbers."""
+    # Assume a resolved reference is a BaseModel with a name attribute
+    return [
+        item if isinstance(item, str | float) else str(item.name) for item in v or []
+    ]
 
 
-def make_fk_list_validator(model_type: type[BaseModel]) -> WrapValidator:
+def make_fk_list_validator(
+    model_type: type[BaseModel], *, numbers: bool = False
+) -> WrapValidator:
     """Create a type-specific WrapValidator for list FK fields.
 
     Unlike the single FK validator which delegates to handler for type checking,
     list validators handle items individually and need an explicit type parameter
     since handler validates list[T], not individual T items.
+
+    With ``numbers=True`` an item may also be a finite number given in-line,
+    as an entry of a likelihood's ``data`` may (HS3 v0.3, section 2.4).
     """
+    expected = "string reference, number or" if numbers else "string reference or"
 
     def _validate(
         v: Any, _handler: core_schema.ValidatorFunctionWrapHandler
-    ) -> list[str | BaseModel]:
+    ) -> list[str | float | BaseModel]:
         if not isinstance(v, list):
             msg = "Expected a list"
             raise TypeError(msg)
-        result: list[str | BaseModel] = []
+        result: list[str | float | BaseModel] = []
         for item in v:
             if isinstance(item, str):
                 result.append(item)
@@ -74,8 +77,16 @@ def make_fk_list_validator(model_type: type[BaseModel]) -> WrapValidator:
                 raise TypeError(msg)
             elif isinstance(item, model_type):
                 result.append(item)
+            elif (
+                numbers
+                # bool is an int, but JSON true/false is not a number.
+                and isinstance(item, int | float)
+                and not isinstance(item, bool)
+                and math.isfinite(item)
+            ):
+                result.append(float(item))
             else:
-                msg = f"Expected string reference or {model_type.__name__}, got {type(item)}"
+                msg = f"Expected {expected} {model_type.__name__}, got {type(item)}"
                 raise TypeError(msg)
         return result
 

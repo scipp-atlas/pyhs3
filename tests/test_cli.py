@@ -286,6 +286,38 @@ def test_inspect_table_when_forced(good_workspace):
         json.loads(result.output)
 
 
+@pytest.fixture
+def unpaired_workspace(tmp_path):
+    """Likelihoods with an in-line number and with data null (a pure model)."""
+    spec = {
+        **_WS_DICT,
+        "likelihoods": [
+            {"name": "inline", "distributions": ["gauss1"], "data": [1.5]},
+            {"name": "pure", "distributions": ["gauss1", "gauss2"], "data": None},
+        ],
+        "analyses": [],
+    }
+    path = tmp_path / "unpaired.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    return path
+
+
+def test_inspect_json_inline_number_and_pure_model(unpaired_workspace):
+    result = runner.invoke(app, ["inspect", "--json", str(unpaired_workspace)])
+    assert result.exit_code == 0, result.output
+    data = {lk["name"]: lk["data"] for lk in json.loads(result.output)["likelihoods"]}
+    assert data == {"inline": [1.5], "pure": None}
+
+
+def test_inspect_table_inline_number_and_pure_model(unpaired_workspace):
+    result = runner.invoke(
+        app, ["inspect", "--no-json", "--verbose", str(unpaired_workspace)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "1.5" in result.output
+    assert "null" in result.output
+
+
 def test_inspect_from_stdin(good_workspace):
     result = runner.invoke(app, ["inspect", "-"], input=good_workspace.read_text())
     assert result.exit_code == 0, result.output

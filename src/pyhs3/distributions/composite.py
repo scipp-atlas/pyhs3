@@ -477,9 +477,9 @@ class MixtureDist(Distribution):
         The Poisson yield term enters the likelihood once per channel and
         involves the observed event count, so it is assembled by
         :meth:`pyhs3.Model.log_prob` (which owns the channel-dataset
-        pairing) rather than via :meth:`extended_likelihood` (whose result is
-        multiplied into the per-event density and would be overcounted when
-        summing over events).
+        pairing) through :meth:`log_prob_terms`, rather than multiplied into
+        the per-event density, where it would be overcounted when summing
+        over events.
         """
         if self._cached_unnorm_expr is not None:
             return self._cached_unnorm_expr
@@ -650,45 +650,26 @@ class ProductDist(Distribution):
         distributions: Distributions,
     ) -> LogProbTerms:
         """
-        Split factors into per-event shape terms and per-channel constraints.
+        The factors' contributions, each on every entry of the paired data.
 
-        Factors that depend on an observable delegate to their own
-        log_prob_terms, so e.g. an extended mixture inside a product
-        contributes its yield term correctly.  Such a factor carries the
-        event axis: observables enter as ``(N, 1)`` views, so its expression
-        has a leading axis that is not length-1.  Batched parameters enter as
-        ``(1, M)`` views, so a factor of parameters alone is a scalar or has
-        a length-1 leading axis.
-
-        Factors that depend only on nuisance parameters (scalar or batched)
-        are constraint PDFs and are returned as named constraints for the
-        model to add once globally.  This prevents the N-fold overcounting that occurs when
-        naively summing log(shape x Π_j constr_j) over N events, which
-        multiplies each constr_j term by N rather than counting it once.
-
-        The shape-vs-constraint classification is structural inference
-        (matching RooProdPdf), not HS3 spec semantics — nothing in an HS3
-        file marks a factor as a constraint.  If the spec adopts explicit
-        constraint encoding, this inference can be removed; see
-        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/90
-        and https://github.com/scipp-atlas/pyhs3/issues/240.
+        A product paired with data is a plain product on every entry (HS3
+        v0.3, section 2.4,
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md):
+        every factor enters the density of each entry, including a factor of
+        parameters alone, which then broadcasts against the event axis.  A
+        constraint term enters the likelihood only where the likelihood lists
+        it, e.g. in ``aux_distributions``.  Each factor delegates to its own
+        :meth:`~pyhs3.distributions.Distribution.log_prob_terms`, so e.g. an
+        extended mixture inside a product contributes its yield term once per
+        channel.
         """
         terms = LogProbTerms()
         for factor_name in self.factors:
-            factor_expr = expressions[factor_name]
-            # Observable-dependent factors carry the event axis (axis 0); a
-            # batched parameter's (1, M) view only adds a length-1 axis 0.
-            is_shape = factor_expr.ndim >= 1 and not factor_expr.type.broadcastable[0]
-
-            if is_shape:
-                factor_terms = distributions[factor_name].log_prob_terms(
-                    expressions, log_expressions, distributions
-                )
-                terms.per_event.extend(factor_terms.per_event)
-                terms.channel.extend(factor_terms.channel)
-                terms.constraints.update(factor_terms.constraints)
-            else:
-                terms.constraints[factor_name] = log_expressions[factor_name]
+            factor_terms = distributions[factor_name].log_prob_terms(
+                expressions, log_expressions, distributions
+            )
+            terms.per_event.extend(factor_terms.per_event)
+            terms.channel.extend(factor_terms.channel)
         return terms
 
 

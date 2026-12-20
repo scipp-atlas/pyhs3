@@ -94,8 +94,9 @@ Why the joint likelihood is exposed in log space
 
 Building a model from an :class:`~pyhs3.analyses.Analysis` or a
 :class:`~pyhs3.likelihoods.Likelihood` exposes ``model.log_prob``: the joint
-log-probability across every channel and constraint term, summed once in
-log space rather than multiplied in probability space and logged
+log-probability of exactly the terms the likelihood lists (one for each
+distribution paired with data, one for each auxiliary distribution), summed
+once in log space rather than multiplied in probability space and logged
 afterward. Per-distribution evaluation follows the same logic:
 :doc:`/howto/evaluate_model`'s ``logpdf``/``logpdf_unsafe`` evaluate
 directly in log space rather than computing ``log(pdf(...))`` afterward.

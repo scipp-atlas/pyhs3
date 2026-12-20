@@ -1058,6 +1058,62 @@ def test_log_prob_point_data_without_axes_raises():
         _ = model.log_prob
 
 
+def test_log_prob_inline_number_raises():
+    """An in-line number supplies the single variate, which pyhs3 cannot
+    determine; HS3 v0.3 section 2.4 then requires rejecting the document."""
+    ws = Workspace(
+        **{**_WS_POINT, "likelihoods": [{**_WS_POINT["likelihoods"][0], "data": [1.5]}]}
+    )
+    assert ws.likelihoods["L"].data == [1.5]
+    model = ws.model(ws.analyses["A"], progress=False)
+    with pytest.raises(ValueError, match=r"'g'.*in-line value 1\.5.*single variate"):
+        _ = model.log_prob
+
+
+class TestPureModel:
+    """A likelihood with ``data: null`` groups distributions without data."""
+
+    @pytest.fixture
+    def ws(self):
+        return Workspace(
+            **{
+                **_WS_POINT,
+                "data": [],
+                "likelihoods": [{"name": "L", "distributions": ["g"], "data": None}],
+            }
+        )
+
+    def test_builds_and_evaluates_its_distributions(self, ws):
+        model = ws.model(ws.analyses["A"], progress=False)
+        # Without data, x is a parameter like mu and s.
+        np.testing.assert_allclose(
+            model.logpdf("g", x=np.array(1.5), mu=np.array(0.0), s=np.array(1.0)),
+            norm.logpdf(1.5),
+        )
+
+    def test_log_prob_raises(self, ws):
+        """It has no terms until data is paired with its distributions."""
+        model = ws.model(ws.analyses["A"], progress=False)
+        with pytest.raises(RuntimeError, match=r"'L' is a pure model.*data"):
+            _ = model.log_prob
+
+
+def test_aux_distribution_on_an_observable_raises():
+    """Names of an aux distribution take values from domains or the parameter
+    point, never from the likelihood's data (HS3 v0.3, section 2.4)."""
+    constraint = {**_WS_AUX["distributions"][1], "x": "x_obs"}
+    with pytest.raises(
+        WorkspaceValidationError,
+        match=r"'L'.*aux distribution 'constraint'.*'x_obs'.*data",
+    ):
+        Workspace(
+            **{
+                **_WS_AUX,
+                "distributions": [_WS_AUX["distributions"][0], constraint],
+            }
+        )
+
+
 def test_log_prob_point_data_as_auxiliary_measurement():
     """A point datum constrains a nuisance alongside an unbinned channel."""
     ws = Workspace(
@@ -1226,7 +1282,7 @@ def test_log_prob_weighted_data_sums_weighted_logpdf():
 
 
 # ---------------------------------------------------------------------------
-# ProductDist channels: constraint factors counted once, not once per event
+# The likelihood is exactly its listed terms (HS3 v0.3, section 2.4)
 # ---------------------------------------------------------------------------
 
 _WS_PRODUCT_CONSTRAINT: dict = {
@@ -1286,75 +1342,58 @@ _WS_PRODUCT_CONSTRAINT: dict = {
 }
 
 
-def test_log_prob_product_dist_counts_constraint_once():
-    """A scalar constraint factor in a ProductDist contributes once, not N_events times."""
-    ws = Workspace(**_WS_PRODUCT_CONSTRAINT)
-    model = ws.model(ws.analyses["A"], progress=False)
+def _evaluate_log_prob(model) -> float:
     lp_expr = model.log_prob
-
     inputs_map = {
         v.name: v for v in explicit_graph_inputs([lp_expr]) if v.name is not None
     }
     fn = pytensor.function(list(inputs_map.values()), lp_expr)
-    val = float(fn(**model.data, **model.nominal_params).item())
+    values = {**model.data, **model.nominal_params}
+    return float(fn(**{name: values[name] for name in inputs_map}).item())
+
+
+def test_log_prob_product_dist_is_a_plain_product_on_every_entry():
+    """A factor of parameters alone enters the density of every entry.
+
+    HS3 v0.3 has no constraint concept inside a product: paired with N
+    entries, the product contributes prod_k PDF(x_k), so the factor on alpha
+    enters N times.
+    """
+    ws = Workspace(**_WS_PRODUCT_CONSTRAINT)
+    model = ws.model(ws.analyses["A"], progress=False)
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
     shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
     constraint_lp = float(norm.logpdf(0.5, loc=0.0, scale=1.0))
 
-    assert val == pytest.approx(shape_lp + constraint_lp, abs=1e-6)
+    assert _evaluate_log_prob(model) == pytest.approx(
+        shape_lp + len(events1) * constraint_lp, abs=1e-6
+    )
 
 
-def test_log_prob_product_dist_constraint_only_channel():
-    """A ProductDist with only constraint factors (no shape factor) contributes
-    just the constraint term — the per-event sum is skipped entirely."""
+def test_log_prob_rejects_a_distribution_on_none_of_its_data_axes():
+    """A distribution that depends on no axis of its unbinned data has no
+    per-entry density to evaluate; pyhs3 rejects it rather than guess how
+    often it enters."""
     ws_dict = {
         **_WS_PRODUCT_CONSTRAINT,
-        "distributions": [
-            d
-            for d in _WS_PRODUCT_CONSTRAINT["distributions"]
-            if d["name"] != "channel1"
-        ]
-        + [
-            {
-                "name": "channel1",
-                "type": "product_dist",
-                "factors": ["constr_alpha"],
-            }
+        "likelihoods": [
+            {"name": "L", "distributions": ["constr_alpha"], "data": ["data1"]}
         ],
     }
     ws = Workspace(**ws_dict)
     model = ws.model(ws.analyses["A"], progress=False)
-    lp_expr = model.log_prob
-
-    inputs_map = {
-        v.name: v for v in explicit_graph_inputs([lp_expr]) if v.name is not None
-    }
-    fn = pytensor.function(list(inputs_map.values()), lp_expr)
-    params = {k: v for k, v in model.nominal_params.items() if k in inputs_map}
-    val = float(fn(**params).item())
-
-    assert val == pytest.approx(float(norm.logpdf(0.5, loc=0.0, scale=1.0)), abs=1e-6)
+    with pytest.raises(ValueError, match=r"'constr_alpha'.*no axis of.*'data1'"):
+        _ = model.log_prob
 
 
-def test_log_prob_shared_constraint_across_channels_counted_once():
-    """A constraint factor shared by two ProductDist channels is counted once globally."""
+def test_log_prob_empty_product_contributes_nothing():
+    """A product of no factors has density 1 on every entry."""
     ws_dict = {
         **_WS_PRODUCT_CONSTRAINT,
         "distributions": [
             *_WS_PRODUCT_CONSTRAINT["distributions"],
-            {
-                "name": "shape2",
-                "type": "gaussian_dist",
-                "x": "y_obs",
-                "mean": "mean",
-                "sigma": 2.0,
-            },
-            {
-                "name": "channel2",
-                "type": "product_dist",
-                "factors": ["shape2", "constr_alpha"],
-            },
+            {"name": "empty", "type": "product_dist", "factors": []},
         ],
         "data": [
             *_WS_PRODUCT_CONSTRAINT["data"],
@@ -1362,35 +1401,49 @@ def test_log_prob_shared_constraint_across_channels_counted_once():
                 "name": "data2",
                 "type": "unbinned",
                 "axes": [{"name": "y_obs", "min": -10.0, "max": 10.0}],
-                "entries": [[0.5], [1.5], [2.5]],
+                "entries": [[0.5], [1.5]],
             },
         ],
         "likelihoods": [
             {
                 "name": "L",
-                "distributions": ["channel1", "channel2"],
+                "distributions": ["shape1", "empty"],
                 "data": ["data1", "data2"],
             }
         ],
     }
     ws = Workspace(**ws_dict)
     model = ws.model(ws.analyses["A"], progress=False)
-    lp_expr = model.log_prob
-
-    inputs_map = {
-        v.name: v for v in explicit_graph_inputs([lp_expr]) if v.name is not None
-    }
-    fn = pytensor.function(list(inputs_map.values()), lp_expr)
-    val = float(fn(**model.data, **model.nominal_params).item())
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
-    events2 = [0.5, 1.5, 2.5]
-    shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1) + sum(
-        _truncnorm_logpdf(y, 2.0, 2.0, -10.0, 10.0) for y in events2
-    )
+    shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
+
+    assert _evaluate_log_prob(model) == pytest.approx(shape_lp, abs=1e-6)
+
+
+def test_log_prob_term_listed_twice_enters_twice():
+    """No deduplication across the terms of a likelihood (HS3 v0.3, 2.4)."""
+    ws_dict = {
+        **_WS_PRODUCT_CONSTRAINT,
+        "likelihoods": [
+            {
+                "name": "L",
+                "distributions": ["shape1"],
+                "data": ["data1"],
+                "aux_distributions": ["constr_alpha", "constr_alpha"],
+            }
+        ],
+    }
+    ws = Workspace(**ws_dict)
+    model = ws.model(ws.analyses["A"], progress=False)
+
+    events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
+    shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
     constraint_lp = float(norm.logpdf(0.5, loc=0.0, scale=1.0))
 
-    assert val == pytest.approx(shape_lp + constraint_lp, abs=1e-6)
+    assert _evaluate_log_prob(model) == pytest.approx(
+        shape_lp + 2 * constraint_lp, abs=1e-6
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1521,7 +1574,8 @@ def test_log_prob_extended_mixture_depends_on_yield():
 
 
 def test_log_prob_product_extended_mixture_with_constraint():
-    """ProductDist(extended mixture, scalar constraint): both new paths combine."""
+    """ProductDist(extended mixture, factor on alpha): the mixture adds its
+    yield term once, and the factor on alpha enters on every entry."""
     ws_dict = {
         **_WS_EXTENDED_MIXTURE,
         "distributions": [
@@ -1571,9 +1625,10 @@ def test_log_prob_product_extended_mixture_with_constraint():
     fn = pytensor.function(list(inputs_map.values()), lp_expr)
     val = float(fn(**model.data, **model.nominal_params).item())
 
+    events = [1.0, 2.0, 3.0, 4.0, 5.0]
     expected = _extended_mixture_logprob(
-        [1.0, 2.0, 3.0, 4.0, 5.0], mean=2.0, c_sig=30.0, c_bkg=20.0
-    ) + float(norm.logpdf(0.5, loc=0.0, scale=1.0))
+        events, mean=2.0, c_sig=30.0, c_bkg=20.0
+    ) + len(events) * float(norm.logpdf(0.5, loc=0.0, scale=1.0))
     assert val == pytest.approx(expected, abs=1e-6)
 
 

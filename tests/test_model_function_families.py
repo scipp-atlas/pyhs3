@@ -13,6 +13,17 @@ import pyhs3
 from pyhs3 import model as model_module
 from pyhs3.functions import InterpolationFunction
 
+#: HS3 v0.3 interpolation descriptors keyed by the ROOT interpolation code each
+#: reproduces.
+ROOT_CODE_DESCRIPTORS = {
+    0: {"type": "add", "in": "poly1", "out": None},
+    1: {"type": "mult", "in": "exp", "out": None},
+    2: {"type": "add", "in": "poly2", "out": "poly1"},
+    4: {"type": "add", "in": "poly6", "out": "poly1"},
+    5: {"type": "mult", "in": "poly6", "out": "exp"},
+    6: {"type": "mult", "in": "poly6", "out": "poly1"},
+}
+
 
 def _workspace() -> pyhs3.Workspace:
     """Two Gaussian channels whose means are products of interpolation functions.
@@ -67,7 +78,7 @@ def _workspace() -> pyhs3.Workspace:
                     "high": [f"{name}_hi{i}" for i in range(len(codes))],
                     "low": [f"{name}_lo{i}" for i in range(len(codes))],
                     "nom": f"{name}_nom",
-                    "interpolationCodes": codes,
+                    "interpolations": [ROOT_CODE_DESCRIPTORS[c] for c in codes],
                     "positiveDefinite": False,
                     "vars": entries,
                 }

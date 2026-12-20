@@ -32,11 +32,6 @@ from pyhs3.typing.aliases import TensorVar
 #: the constraint's global observable (auxiliary data).
 ConstraintPair = tuple[SampleableDistribution, Context]
 
-# Interpolation codes each modifier type accepts, named so other modules (such
-# as the pyhf converter) validate against the same set.
-NormSysInterpolation = Literal["code1", "code4"]
-HistoSysInterpolation = Literal["code0", "code2", "code4p"]
-
 
 class ModifierData(BaseModel):
     """Base class for modifier data."""
@@ -45,9 +40,12 @@ class ModifierData(BaseModel):
 class NormSysData(ModifierData):
     """Data for normsys modifier."""
 
+    # An interpolation given in ``data`` instead of on the modifier would
+    # otherwise be dropped silently, leaving the channel default in place.
+    model_config = ConfigDict(extra="forbid")
+
     hi: float
     lo: float
-    interpolation: NormSysInterpolation = Field(default="code4")
 
 
 class HistoSysDataContents(BaseModel):
@@ -59,9 +57,11 @@ class HistoSysDataContents(BaseModel):
 class HistoSysData(ModifierData):
     """Data for histosys modifier."""
 
+    # As for NormSysData: an interpolation in ``data`` is an error.
+    model_config = ConfigDict(extra="forbid")
+
     hi: HistoSysDataContents
     lo: HistoSysDataContents
-    interpolation: HistoSysInterpolation = Field(default="code4p")
 
     @model_validator(mode="after")
     def validate_lengths(self) -> HistoSysData:
@@ -325,6 +325,60 @@ class ParameterModifier(Modifier, ABC):
         """Apply this modifier to the given rates tensor."""
 
 
+class InterpolatedModifier(ParameterModifier, ABC):
+    """Base for the modifiers whose response is set by an interpolation descriptor.
+
+    ``histosys`` and ``normsys`` take an optional ``interpolation``; one that
+    omits it uses the ``default_interpolation`` of its channel, which the
+    channel hands over with :meth:`resolve_interpolation`. The HS3 v0.3
+    HistFactory chapter
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md)
+    gives no default of its own: "Implementations must not assume a default
+    interpolation of their own".
+    """
+
+    interpolation: interpolations.Interpolation | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    _default_interpolation: interpolations.Interpolation | None = PrivateAttr(
+        default=None
+    )
+
+    def resolve_interpolation(
+        self, default: interpolations.Interpolation | None
+    ) -> None:
+        """Take the channel's ``default_interpolation`` for a modifier without its own.
+
+        Raises:
+            ValueError: If neither this modifier nor its channel gives an
+                interpolation.
+        """
+        if self.interpolation is None and default is None:
+            msg = (
+                f"{self.type} modifier '{self.name}' has no 'interpolation' and "
+                "its channel has no 'default_interpolation'; HS3 v0.3 requires one"
+            )
+            raise ValueError(msg)
+        self._default_interpolation = default
+
+    @property
+    def effective_interpolation(self) -> interpolations.Interpolation:
+        """The modifier's own interpolation, else its channel's default.
+
+        Raises:
+            ValueError: If neither is given.
+        """
+        if self.interpolation is not None:
+            return self.interpolation
+        if self._default_interpolation is None:
+            msg = (
+                f"{self.type} modifier '{self.name}' has no 'interpolation' and "
+                "no channel 'default_interpolation' was resolved for it"
+            )
+            raise ValueError(msg)
+        return self._default_interpolation
+
+
 # Multi-parameter modifier base (per-bin parameters)
 class ParametersModifier(Modifier, ABC):
     """Base for modifiers that use multiple parameter names (one per bin)."""
@@ -374,7 +428,7 @@ class NormFactorModifier(ParameterModifier):
         return cast("TensorVar", rates * self.expression(context))
 
 
-class NormSysModifier(SingleParamConstraint, ParameterModifier):
+class NormSysModifier(SingleParamConstraint, InterpolatedModifier):
     """Normalization systematic modifier (with hi/lo interpolation)."""
 
     type: Literal["normsys"] = "normsys"
@@ -406,23 +460,36 @@ class NormSysModifier(SingleParamConstraint, ParameterModifier):
         return 0.0
 
     def expression(self, context: Context) -> TensorVar:
-        """Return multiplicative factor for normsys."""
+        """Return multiplicative factor for normsys.
+
+        The response :math:`I` has the triplet ``(lo, 1, hi)``; the factor is
+        :math:`I` for an interpolation of type ``mult`` and :math:`1 + I` for
+        type ``add``.
+        """
         alpha = context[self.parameter]
-        return interpolations.apply_interpolation(
-            self.data.interpolation,
+        interpolation = self.effective_interpolation
+        response = interpolation.response(
             alpha,
             self._nominal_factor,
             self._hi_factor_tensor,
             self._lo_factor_tensor,
         )
+        if interpolation.is_additive:
+            return cast("TensorVar", self._nominal_factor + response)
+        return response
 
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:
         """Apply normsys modifier (systematic with hi/lo interpolation)."""
         return cast("TensorVar", rates * self.expression(context))
 
 
-class HistoSysModifier(SingleParamConstraint, ParameterModifier):
-    """Additive correlated shape systematic modifier."""
+class HistoSysModifier(SingleParamConstraint, InterpolatedModifier):
+    """Additive correlated shape systematic modifier.
+
+    Its interpolation must have type ``add``: HS3 v0.3 also defines a
+    ``histosys`` of type ``mult``, a multiplicative modifier, which pyhs3 does
+    not implement.
+    """
 
     type: Literal["histosys"] = "histosys"
     application: Literal["additive"] = Field("additive", exclude=True)
@@ -444,28 +511,56 @@ class HistoSysModifier(SingleParamConstraint, ParameterModifier):
         """
         return context[self.parameter]
 
+    @model_validator(mode="after")
+    def _check_additive(self) -> HistoSysModifier:
+        """Refuse an own interpolation of type ``mult``."""
+        if self.interpolation is not None:
+            _require_additive_histosys(self.name, self.interpolation)
+        return self
+
+    def resolve_interpolation(
+        self, default: interpolations.Interpolation | None
+    ) -> None:
+        """Take the channel's default, refusing one of type ``mult`` if it applies.
+
+        Raises:
+            ValueError: If neither this modifier nor its channel gives an
+                interpolation.
+            NotImplementedError: If the interpolation that applies has type
+                ``mult``.
+        """
+        super().resolve_interpolation(default)
+        _require_additive_histosys(self.name, self.effective_interpolation)
+
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:
-        """Apply histosys (additive systematic) modifier."""
+        """Apply histosys (additive systematic) modifier.
+
+        ``rates`` is the sample's nominal, shape (B,); the variation in each
+        bin is the response :math:`I` for ``(lo_i, rates_i, hi_i)``.
+        """
         alpha = context[self.parameter]
 
-        # Get hi/lo absolute values
-        hi_contents = self.data.hi.contents
-        lo_contents = self.data.lo.contents
+        # Get hi/lo absolute values, shape (B,)
+        hi_absolute = pt.as_tensor_variable(self.data.hi.contents)
+        lo_absolute = pt.as_tensor_variable(self.data.lo.contents)
 
-        # Convert absolute values to differences from nominal (current rates)
-        hi_absolute = pt.as_tensor_variable(hi_contents)
-        lo_absolute = pt.as_tensor_variable(lo_contents)
-        hi_variation = hi_absolute - rates  # difference from nominal
-        lo_variation = lo_absolute - rates  # difference from nominal
-        zero_variation = pt.zeros_like(hi_variation)  # type: ignore[no-untyped-call]
-
-        # Apply interpolation method to the differences
-        interpolation = self.data.interpolation
-        variation = interpolations.apply_interpolation(
-            interpolation, alpha, zero_variation, hi_variation, lo_variation
+        variation = self.effective_interpolation.response(
+            alpha, rates, hi_absolute, lo_absolute
         )
 
         return cast("TensorVar", rates + variation)
+
+
+def _require_additive_histosys(
+    name: str, interpolation: interpolations.Interpolation
+) -> None:
+    """Raise for a ``histosys`` interpolation of type ``mult``, which pyhs3 does not implement."""
+    if not interpolation.is_additive:
+        msg = (
+            f"histosys modifier '{name}' has an interpolation of type 'mult', a "
+            "multiplicative histosys, which pyhs3 does not implement"
+        )
+        raise NotImplementedError(msg)
 
 
 class ShapeFactorModifier(ParametersModifier):

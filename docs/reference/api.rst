@@ -147,6 +147,7 @@ HistFactory
    modifiers.ModifierData
    modifiers.HasConstraint
    modifiers.ParameterModifier
+   modifiers.InterpolatedModifier
    modifiers.ParametersModifier
    modifiers.NormFactorModifier
    modifiers.NormSysModifier
@@ -161,6 +162,7 @@ HistFactory
    modifiers.StatErrorData
    modifiers.Modifiers
    modifiers.gamma_constraint
+   interpolations.Interpolation
 
 Axes
 ----

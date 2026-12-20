@@ -12,6 +12,18 @@ from typing import Literal
 # The HS3 distribution of pyhf channel ``c`` is ``model_c``.
 _CHANNEL_PREFIX = "model_"
 
+# The HS3 v0.3 interpolation descriptor of each pyhf interpolation code
+# (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md).
+# pyhf applies a normsys code as a factor and a histosys code as an added
+# variation, which are the HS3 types ``mult`` and ``add`` here.
+_PYHF_INTERPOLATIONS: dict[str, dict[str, str | None]] = {
+    "code0": {"type": "add", "in": "poly1", "out": None},
+    "code1": {"type": "mult", "in": "exp", "out": None},
+    "code2": {"type": "add", "in": "poly2", "out": "poly1"},
+    "code4": {"type": "mult", "in": "poly6", "out": "exp"},
+    "code4p": {"type": "add", "in": "poly6", "out": "poly1"},
+}
+
 
 @dataclass(frozen=True)
 class _ParameterDefaults:

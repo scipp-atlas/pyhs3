@@ -124,9 +124,6 @@ nitpick_ignore = [
     ("py:class", "pydantic.root_model.RootModelRootType"),
     # The type variable of NamedCollection, whose root type is list[T].
     ("py:obj", "pyhs3.collections.T"),
-    # An IntEnum in the type of InterpolationFunction.code that no API page
-    # documents.
-    ("py:class", "pyhs3.functions.standard.InterpolationCode"),
 ]
 
 nitpick_ignore_regex = [

@@ -11,14 +11,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from enum import IntEnum
-from typing import Annotated, Literal, cast
+from typing import Literal, cast
 
 import numpy as np
 import numpy.typing as npt
 import pytensor.tensor as pt
 from pydantic import (
-    ConfigDict,
     Field,
 )
 from pytensor.tensor.shape import specify_shape
@@ -26,15 +24,8 @@ from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.base import balanced_sum
 from pyhs3.context import Context
-from pyhs3.distributions.histfactory.interpolations import (
-    interpolate_code0,
-    interpolate_code1,
-    interpolate_code4,
-    interpolate_parabolic,
-    interpolate_poly6,
-)
+from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histogram import HistogramData
-from pyhs3.exceptions import custom_error_msg
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.generic_parse import GenericExpressionMixin
 from pyhs3.tensorutils import is_scalar_multiplicative_identity
@@ -222,78 +213,54 @@ class GenericFunction(GenericExpressionMixin, Function):
         return self._eval_expression(context)
 
 
-class InterpolationCode(IntEnum):
-    """
-    Enumeration of interpolation codes for systematic variations.
-
-    Defines the different interpolation methods used by InterpolationFunction
-    for systematic uncertainty variations. Each code represents a different
-    mathematical approach to interpolating between nominal, low, and high values.
-    """
-
-    LIN_LIN_ADD = 0
-    EXP_EXP_MUL = 1
-    EXP_LIN_ADD = 2
-    EXP_MIX_ADD = 3
-    POL_LIN_ADD = 4
-    POL_EXP_MUL = 5
-    POL_LIN_MUL = 6
-
-
 class InterpolationFunction(BatchableFunction):
     r"""
     Piecewise interpolation function implementation.
 
     Implements ROOT's PiecewiseInterpolation logic to morph between nominal
-    and variation distributions based on nuisance parameter values.
-    Supports multiple interpolation codes (0-6) for different mathematical approaches.
+    and variation distributions based on nuisance parameter values. Each
+    entry carries an HS3 v0.3 interpolation descriptor
+    (:class:`~pyhs3.distributions.histfactory.interpolations.Interpolation`)
+    that sets its response function.
 
     HS3 Reference:
         Note: Interpolation functions are not explicitly defined in the current HS3 specification.
+        Their descriptors are those of the HistFactory ``histosys`` and ``normsys`` modifiers.
 
     Mathematical Formulations:
-        For **additive** interpolation modes (codes 0, 2, 3, 4):
+        For entries of type ``add``:
 
         .. math::
 
             \text{result} = \text{nominal} + \sum_i I_i(\theta_i; \text{low}_i, \text{nominal}, \text{high}_i)
 
-        For **multiplicative** interpolation modes (codes 1, 5, 6):
+        For entries of type ``mult``:
 
         .. math::
 
-            \text{result} = \text{nominal} \times \prod_i [1 + I_i(\theta_i; \text{low}_i/\text{nominal}, 1, \text{high}_i/\text{nominal})]
+            \text{result} = \text{nominal} \times \prod_i I_i(\theta_i; \text{low}_i, \text{nominal}, \text{high}_i)
 
     Parameters:
         name: Name of the function
         high: High variation parameter names
         low: Low variation parameter names
         nom: Nominal parameter name
-        interpolationCodes: Interpolation method codes (0-6)
+        interpolations: Interpolation descriptor of each entry
         positiveDefinite: Whether function should be positive definite
         vars: Variable names this function depends on (nuisance parameters)
     """
-
-    model_config = ConfigDict(use_enum_values=True)
 
     type: Literal["interpolation"] = Field(default="interpolation", repr=False)
     high: list[str] = Field(..., repr=False)
     low: list[str] = Field(..., repr=False)
     nom: str = Field(..., repr=False)
-    interpolationCodes: Annotated[
-        list[InterpolationCode],
-        custom_error_msg(
-            {
-                "enum": "Unknown interpolation code {input} in function '{name}'. Valid codes are {expected}."
-            }
-        ),
-    ] = Field(..., repr=False)
+    interpolations: list[Interpolation] = Field(..., repr=False)
     positiveDefinite: bool = Field(..., repr=False)
     vars: list[str] = Field(..., repr=False)
 
     @staticmethod
     def _flexible_interp_single(
-        interp_code: int,
+        interpolation: Interpolation,
         low_val: TensorVar,
         high_val: TensorVar,
         boundary: float,
@@ -303,31 +270,16 @@ class InterpolationFunction(BatchableFunction):
         r"""
         Implement flexible interpolation for a single parameter.
 
-        Based on ROOT's ``FlexibleInterpVar`` /
-        ``RooFit::Detail::MathFuncs::flexibleInterpSingle`` with support for
-        interpolation codes 0-6. This method computes the interpolation
-        contribution :math:`I_i(\theta_i)` for a single nuisance parameter.
-
-        The verified-correct building blocks from
-        :mod:`pyhs3.distributions.histfactory.interpolations` are reused
-        directly (those return the full ``nominal + delta`` value, so the
-        nominal/baseline is subtracted off here to recover the additive delta
-        or multiplicative factor that ROOT's ``flexibleInterpSingle`` returns):
-
-        - **Code 0** (additive): piecewise-linear, ``interpolate_code0``.
-        - **Code 1** (multiplicative): piecewise-exponential, ``interpolate_code1``.
-        - **Codes 2, 3** (additive): parabolic interpolation with linear
-          extrapolation, ``interpolate_parabolic``. ROOT maps code 3 onto code 2.
-        - **Code 4** (additive): 6th-degree polynomial interpolation with
-          linear extrapolation, ``interpolate_poly6``.
-        - **Code 5** (multiplicative): 6th-degree polynomial interpolation in
-          log space with exponential extrapolation, ``interpolate_code4``.
-        - **Code 6** (multiplicative): 6th-degree polynomial interpolation with
-          linear extrapolation in ratio space, ``interpolate_poly6`` applied to
-          ``high/nominal`` and ``low/nominal``.
+        Computes the contribution of one nuisance parameter, as ROOT's
+        ``FlexibleInterpVar`` /
+        ``RooFit::Detail::MathFuncs::flexibleInterpSingle`` does: the response
+        :math:`I_i(\theta_i)` of
+        :meth:`~pyhs3.distributions.histfactory.interpolations.Interpolation.response`
+        for an ``add`` entry, and :math:`I_i(\theta_i) - 1` for a ``mult``
+        entry.
 
         Args:
-            interp_code: Interpolation code (0-6) determining the mathematical approach
+            interpolation: Interpolation descriptor of the entry
             low_val: Low variation value (used when :math:`\theta < 0`)
             high_val: High variation value (used when :math:`\theta \geq 0`)
             boundary: Boundary value for switching between interpolation and extrapolation (typically 1.0)
@@ -335,67 +287,22 @@ class InterpolationFunction(BatchableFunction):
             param_val: Parameter value :math:`\theta` (nuisance parameter)
 
         Returns:
-            Interpolated contribution :math:`I_i(\theta_i)` to be added (additive modes)
-            or multiplied (multiplicative modes) with the result
+            Interpolated contribution :math:`I_i(\theta_i)` to be added (``add``)
+            or multiplied (``mult``) with the result
 
         Note:
-            The returned value interpretation depends on the interpolation code:
-            - Codes 0,2,3,4: Direct additive contribution
-            - Codes 1,5,6: Multiplicative factor (already with 1 subtracted)
+            The returned value interpretation depends on the descriptor's type:
+            - ``add``: Direct additive contribution
+            - ``mult``: Multiplicative factor (already with 1 subtracted)
         """
-        # The interpolations helpers assume a boundary of 1.0; ProcessNormalization
+        # The response assumes a boundary of 1.0; ProcessNormalization
         # / PiecewiseInterpolation always use this boundary.
         del boundary
 
-        if interp_code == 0:
-            # Piecewise-linear interpolation/extrapolation (additive)
-            return cast(
-                TensorVar,
-                interpolate_code0(param_val, nominal, high_val, low_val) - nominal,
-            )
-
-        if interp_code == 1:
-            # Piecewise-exponential interpolation/extrapolation (multiplicative)
-            return cast(
-                TensorVar,
-                interpolate_code1(param_val, nominal, high_val, low_val) / nominal
-                - 1.0,
-            )
-
-        if interp_code in (2, 3):
-            # Parabolic interpolation with linear extrapolation (additive).
-            # ROOT converts code 3 to code 2. interpolate_parabolic matches ROOT's
-            # a*alpha^2 + b*alpha central region with continuous linear extensions.
-            return cast(
-                TensorVar,
-                interpolate_parabolic(param_val, nominal, high_val, low_val) - nominal,
-            )
-
-        if interp_code == 4:
-            # 6th-degree polynomial interpolation + linear extrapolation (additive)
-            return cast(
-                TensorVar,
-                interpolate_poly6(param_val, nominal, high_val, low_val) - nominal,
-            )
-
-        if interp_code == 5:
-            # 6th-degree polynomial in log space + exponential extrapolation
-            # (multiplicative)
-            return cast(
-                TensorVar,
-                interpolate_code4(param_val, nominal, high_val, low_val) / nominal
-                - 1.0,
-            )
-
-        # Code 6: 6th-degree polynomial + linear extrapolation in ratio space
-        # (multiplicative). Work in nominal=1 ratio space, as ROOT does.
-        one = pt.constant(1.0)
-        ratio_high = high_val / nominal
-        ratio_low = low_val / nominal
-        return cast(
-            TensorVar,
-            interpolate_poly6(param_val, one, ratio_high, ratio_low) - 1.0,
-        )
+        response = interpolation.response(param_val, nominal, high_val, low_val)
+        if interpolation.is_additive:
+            return response
+        return cast(TensorVar, response - 1.0)
 
     def _expression(self, context: Context) -> TensorVar:
         r"""
@@ -407,8 +314,8 @@ class InterpolationFunction(BatchableFunction):
         1. Start with nominal value: :math:`\text{result} = \text{nominal}`
         2. For each nuisance parameter :math:`\theta_i`, compute interpolation contribution :math:`I_i(\theta_i)`
         3. Combine contributions based on interpolation mode:
-           - **Additive modes** (codes 0,2,3,4): :math:`\text{result} += I_i(\theta_i)`
-           - **Multiplicative modes** (codes 1,5,6): :math:`\text{result} \times= (1 + I_i(\theta_i))`
+           - **Additive entries** (type ``add``): :math:`\text{result} += I_i(\theta_i)`
+           - **Multiplicative entries** (type ``mult``): :math:`\text{result} \times= I_i(\theta_i)`
         4. Apply positive definite constraint: :math:`\text{result} = \max(\text{result}, 0)` if requested
 
         Args:
@@ -429,18 +336,20 @@ class InterpolationFunction(BatchableFunction):
         result = nominal
 
         for additive, run in self._entry_runs():
-            by_code: dict[int, list[int]] = {}
+            by_interpolation: dict[Interpolation, list[int]] = {}
             for i in run:
-                by_code.setdefault(self.interpolationCodes[i], []).append(i)
+                by_interpolation.setdefault(self.interpolations[i], []).append(i)
             terms = [
                 (
                     len(indices),
-                    self._stacked_contribution(code, indices, nominal, context),
+                    self._stacked_contribution(
+                        interpolation, indices, nominal, context
+                    ),
                 )
-                for code, indices in by_code.items()
+                for interpolation, indices in by_interpolation.items()
             ]
             if additive:
-                # Each term has shape (K_code, *batch); summing over the entry
+                # Each term has shape (K_interp, *batch); summing over the entry
                 # axis gives shape (*batch).
                 result = balanced_sum(
                     [result, *(pt.sum(term, axis=0) for _, term in terms)],  # type: ignore[no-untyped-call]
@@ -448,7 +357,7 @@ class InterpolationFunction(BatchableFunction):
                 )
             else:
                 one = pt.constant(1.0, dtype=terms[0][1].dtype)
-                # Product over the entry axis of each (K_code, *batch) factor
+                # Product over the entry axis of each (K_interp, *batch) factor
                 # tensor, giving shape (*batch).  no_zeros_in_input=True makes
                 # the gradient the elementwise prod / factor instead of going
                 # through ProdWithoutZeros (no JAX dispatch, no second
@@ -459,8 +368,8 @@ class InterpolationFunction(BatchableFunction):
                 # factor of exactly zero (a multiplicative yield of zero) gives
                 # a non-finite gradient.
                 # One n-ary Mul per run: the nominal (or running total) times
-                # every code group's product.  The Python loop only builds a
-                # fixed graph over the few code groups; each pt.prod reduces
+                # every descriptor group's product.  The Python loop only builds
+                # a fixed graph over the few descriptor groups; each pt.prod reduces
                 # all of its group's entries in one vectorised op.
                 result = pt.mul(
                     result,
@@ -479,14 +388,14 @@ class InterpolationFunction(BatchableFunction):
     def _entry_runs(self) -> list[tuple[bool, list[int]]]:
         """Group entry indices into consecutive runs of the same kind.
 
-        Entries are applied in order (additive codes add to the running total,
-        multiplicative codes scale it), so interleaved additive and
+        Entries are applied in order (``add`` entries add to the running total,
+        ``mult`` entries scale it), so interleaved additive and
         multiplicative entries do not commute.  Within a consecutive run of the
         same kind they do, so each run is evaluated with one vectorised
-        expression per interpolation code instead of one expression per entry.
+        expression per interpolation descriptor instead of one expression per entry.
         This keeps the graph size independent of the number of entries.
 
-        Entries whose index exceeds the ``high``/``low``/``interpolationCodes``
+        Entries whose index exceeds the ``high``/``low``/``interpolations``
         lists are skipped with a warning.
 
         Returns:
@@ -497,7 +406,7 @@ class InterpolationFunction(BatchableFunction):
             if (
                 i >= len(self.high)
                 or i >= len(self.low)
-                or i >= len(self.interpolationCodes)
+                or i >= len(self.interpolations)
             ):
                 log.warning(
                     "Parameter index %d exceeds variation lists for function %s",
@@ -505,7 +414,7 @@ class InterpolationFunction(BatchableFunction):
                     self.name,
                 )
                 continue
-            additive = self.interpolationCodes[i] in (0, 2, 3, 4)
+            additive = self.interpolations[i].is_additive
             if runs and runs[-1][0] == additive:
                 runs[-1][1].append(i)
             else:
@@ -514,18 +423,18 @@ class InterpolationFunction(BatchableFunction):
 
     def _stacked_contribution(
         self,
-        code: int,
+        interpolation: Interpolation,
         indices: list[int],
         nominal: TensorVar,
         context: Context,
     ) -> TensorVar:
-        """Evaluate the contributions of several same-code entries at once.
+        """Evaluate the contributions of several same-descriptor entries at once.
 
         Stacks the entries' parameters and variations along a new leading axis
         and evaluates the elementwise interpolation formula once.
 
         Args:
-            code: Interpolation code shared by all ``indices``.
+            interpolation: Interpolation descriptor shared by all ``indices``.
             indices: Entry positions in ``vars``/``high``/``low``.
             nominal: Nominal value, shape ``(*batch)`` or scalar.
             context: Mapping of names to PyTensor variables.
@@ -548,7 +457,7 @@ class InterpolationFunction(BatchableFunction):
         k = len(indices)
         params, lows, highs = (pt.stack(flat[j * k : (j + 1) * k]) for j in range(3))
         return self._flexible_interp_single(
-            interp_code=code,
+            interpolation=interpolation,
             low_val=lows,
             high_val=highs,
             boundary=1.0,
@@ -573,7 +482,7 @@ class InterpolationFunction(BatchableFunction):
           parameter times a constant (a ``ProductFunction`` of one free
           parameter and constants, or a parameter itself), or else the entry's
           own expression with factor 1.
-        - Entries are sorted by interpolation code, so each code's
+        - Entries are sorted by interpolation descriptor, so each descriptor's
           contributions are one contiguous slice, evaluated once with
           ``_flexible_interp_single``, and the slices are concatenated.
         - Contributions are padded into ``(F, E_max)`` with a sentinel (factor
@@ -584,7 +493,7 @@ class InterpolationFunction(BatchableFunction):
           of ``F`` scattered ``IncSubtensor`` updates.
 
         Members whose inputs are not all scalars, or whose entries mix
-        additive (0, 2, 3, 4) and multiplicative (1, 5, 6) codes, are built
+        ``add`` and ``mult`` descriptors, are built
         with their own :meth:`expression` and logged at debug level.
 
         Args:
@@ -619,7 +528,7 @@ class InterpolationFunction(BatchableFunction):
         """This member's inputs for a batched evaluation, or why it cannot batch."""
         runs = self._entry_runs()
         if len(runs) > 1:
-            return "its entries mix additive and multiplicative codes"
+            return "its entries mix additive and multiplicative descriptors"
         nominal = context[self.nom]
         if nominal.ndim != 0:
             return f"its nominal '{self.nom}' is not a scalar"
@@ -632,7 +541,7 @@ class InterpolationFunction(BatchableFunction):
             if source is None:
                 return f"entry '{self.vars[i]}' is not a scalar"
             entries.append(
-                _InterpolationEntry(self.interpolationCodes[i], low, high, *source)
+                _InterpolationEntry(self.interpolations[i], low, high, *source)
             )
         return _InterpolationRow(
             name=self.name,
@@ -645,9 +554,9 @@ class InterpolationFunction(BatchableFunction):
 
 @dataclass(frozen=True)
 class _InterpolationEntry:
-    """One entry: its code, variations, and parameter ``tensor * factor``."""
+    """One entry: its descriptor, variations, and parameter ``tensor * factor``."""
 
-    code: int
+    interpolation: Interpolation
     low: TensorVar
     high: TensorVar
     tensor: TensorVar
@@ -723,13 +632,17 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
     """The vectorised evaluation described in :meth:`InterpolationFunction.batch_expressions`."""
     n_rows = len(rows)
     nominal = _as_vector([row.nominal for row in rows])  # (F,)
-    flat = sorted(
-        ((r, entry) for r, row in enumerate(rows) for entry in row.entries),
-        key=lambda item: item[1].code,
-    )
+    entries = [(r, entry) for r, row in enumerate(rows) for entry in row.entries]
+    # Number the distinct descriptors in order of first appearance and sort the
+    # entries by that number, so each descriptor's entries are contiguous.
+    group_of: dict[Interpolation, int] = {}
+    for _, entry in entries:
+        group_of.setdefault(entry.interpolation, len(group_of))
+    flat = sorted(entries, key=lambda item: group_of[item[1].interpolation])
     if flat:
         row_of = np.array([r for r, _ in flat])  # (E,) member of each entry
-        codes = np.array([entry.code for _, entry in flat])
+        # (E,) descriptor number of each entry
+        groups = np.array([group_of[entry.interpolation] for _, entry in flat])
         # One gather: unique entry tensors stacked once, indexed per entry.
         slots: dict[int, int] = {}
         stacked: list[TensorVar] = []
@@ -746,11 +659,11 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
         highs = _as_vector([entry.high for _, entry in flat])  # (E,)
         entry_nominal = nominal[row_of]  # (E,)
         blocks = []
-        for code in dict.fromkeys(codes.tolist()):
-            sl = slice(*np.flatnonzero(codes == code)[[0, -1]] + [0, 1])
+        for interpolation, group in group_of.items():
+            sl = slice(*np.flatnonzero(groups == group)[[0, -1]] + [0, 1])
             blocks.append(
                 InterpolationFunction._flexible_interp_single(  # pylint: disable=protected-access
-                    interp_code=code,
+                    interpolation=interpolation,
                     low_val=pt.as_tensor_variable(lows[sl]),
                     high_val=pt.as_tensor_variable(highs[sl]),
                     boundary=1.0,

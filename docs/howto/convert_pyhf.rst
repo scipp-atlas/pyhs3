@@ -119,16 +119,17 @@ Choose the interpolation codes
 pyhf's JSON holds no interpolation codes: you choose them when you build a
 pyhf model, with ``pyhf.Workspace.model(modifier_settings=...)``. Pass the
 same dictionary to ``from_hifa``, which records each ``normsys`` and
-``histosys`` code in the HS3 modifier's ``data.interpolation``. A modifier
-type you leave out keeps pyhs3's default (see :func:`pyhs3.from_hifa` for the
-defaults and accepted codes):
+``histosys`` code as the HS3 modifier's ``interpolation`` descriptor that
+gives the same response. A modifier type you leave out keeps pyhs3's default
+(see :func:`pyhs3.from_hifa` for the defaults, the accepted codes and their
+descriptors):
 
 .. doctest::
 
     >>> ws_code1 = pyhs3.from_hifa(spec, modifier_settings={"normsys": {"interpcode": "code1"}})
     >>> background = ws_code1.distributions["model_SR"].samples["background"]
-    >>> background.modifiers[0].data.interpolation
-    'code1'
+    >>> background.modifiers[0].interpolation.model_dump()
+    {'type': 'mult', 'in': 'exp', 'out': None}
 
 ``hifa_modifier_settings`` reads the codes back, in the form pyhf takes:
 

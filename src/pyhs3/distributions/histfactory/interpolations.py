@@ -9,11 +9,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import lru_cache
-from typing import cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
 import pytensor.tensor as pt
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 from pytensor.configdefaults import config
 
 # Import existing distributions for constraint terms
@@ -485,6 +493,154 @@ _INTERPOLATION_METHODS: dict[
     "parabolic": interpolate_parabolic,
     "poly6": interpolate_poly6,
 }
+
+
+InterpolationShape = Literal["poly1", "poly2", "poly6", "exp"]
+
+#: The combinations of ``(type, in, out)`` pyhs3 evaluates, each with the
+#: helper that gives ``nom + I`` (``add``) or ``nom * I`` (``mult``).  They are
+#: the six worked examples of the HS3 v0.3 HistFactory chapter.  For ``mult``
+#: the helper is evaluated in ratio space (nominal 1), where ``nom * I = I``.
+_RESPONSES: dict[
+    tuple[str, str, str | None],
+    Callable[[TensorVar, TensorVar, TensorVar, TensorVar], TensorVar],
+] = {
+    ("add", "poly1", None): interpolate_lin,
+    ("mult", "exp", None): interpolate_exp,
+    ("add", "poly2", "poly1"): interpolate_parabolic,
+    ("add", "poly6", "poly1"): interpolate_poly6,
+    ("mult", "poly6", "exp"): interpolate_code4,
+    ("mult", "poly6", "poly1"): interpolate_poly6,
+}
+
+
+def _undefined_reason(type_: str, in_: str, out: str | None) -> str | None:
+    """Why the spec's rule leaves ``(type, in, out)`` undefined, or ``None`` if it defines it.
+
+    Follows the five-step rule of the HS3 v0.3 HistFactory chapter: a
+    combination is undefined when parameters are left free after the
+    continuity conditions, or when the conditions have no solution.
+    """
+    if out == "poly6":
+        return (
+            "poly6 as out function has parameters left free after the "
+            "continuity conditions"
+        )
+    if type_ == "add" and (in_ == "exp" or (in_ == "poly6" and out == "exp")):
+        # An exponential in function, or the exponential out function that a
+        # poly6 in function requires to reach I(0) at theta=0, would have to
+        # take the value 0.
+        return "an exponential cannot pass through I(0)=0 of type add"
+    if in_ == "poly6" and out in (None, "poly2"):
+        return (
+            f"poly6 as in function with out {out!r} has parameters left free "
+            "after the continuity conditions"
+        )
+    return None
+
+
+class Interpolation(BaseModel):
+    r"""
+    The response of a ``histosys`` or ``normsys`` modifier to its parameter.
+
+    The HS3 v0.3 interpolation descriptor ``{type, in, out}``: ``type`` says
+    how the response combines with the nominal (``add`` or ``mult``), ``in``
+    is the interpolating function for :math:`|\theta| < 1`, and ``out`` the
+    extrapolating function for :math:`|\theta| \geq 1`, or ``None`` to
+    continue the ``in`` function.
+
+    A combination the spec's rule leaves undefined fails validation. pyhs3
+    evaluates the six combinations the spec works out, which are the
+    combinations ROOT and pyhf use; any other valid combination raises
+    :class:`NotImplementedError` rather than being replaced by another.
+
+    The six, with the ROOT interpolation code each corresponds to:
+
+    - ``{"type": "add", "in": "poly1", "out": null}``: code 0
+    - ``{"type": "mult", "in": "exp", "out": null}``: code 1
+    - ``{"type": "add", "in": "poly2", "out": "poly1"}``: code 2
+    - ``{"type": "add", "in": "poly6", "out": "poly1"}``: code 4
+    - ``{"type": "mult", "in": "poly6", "out": "exp"}``: code 5
+    - ``{"type": "mult", "in": "poly6", "out": "poly1"}``: code 6
+
+    HS3 Reference:
+        `HistFactory, HS3 v0.3
+        <https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md>`_
+    """
+
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, populate_by_name=True, serialize_by_alias=True
+    )
+
+    type: Literal["add", "mult"]
+    in_: InterpolationShape = Field(alias="in")
+    out: InterpolationShape | None
+
+    @model_validator(mode="after")
+    def _check_combination(self) -> Interpolation:
+        """Reject undefined combinations, and refuse the ones pyhs3 cannot evaluate."""
+        descriptor = f"{{type: {self.type}, in: {self.in_}, out: {self.out}}}"
+        reason = _undefined_reason(self.type, self.in_, self.out)
+        if reason is not None:
+            msg = f"Interpolation {descriptor} is not defined by HS3 v0.3: {reason}"
+            raise ValueError(msg)
+        if (self.type, self.in_, self.out) not in _RESPONSES:
+            implemented = ", ".join(
+                f"{{type: {t}, in: {i}, out: {o}}}" for t, i, o in _RESPONSES
+            )
+            msg = (
+                f"Interpolation {descriptor} is valid HS3 v0.3, but pyhs3 does "
+                f"not implement it. Implemented: {implemented}"
+            )
+            raise NotImplementedError(msg)
+        return self
+
+    @model_serializer(mode="wrap")
+    def _write_out(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Write ``out`` even when it is null and the dump excludes ``None``.
+
+        ``out`` is one of the three components of the descriptor, null
+        meaning "continue the ``in`` function", so dropping it would write an
+        incomplete descriptor.
+        """
+        data: dict[str, Any] = handler(self)
+        data.setdefault("out", self.out)
+        return data
+
+    @property
+    def is_additive(self) -> bool:
+        """Whether the response adds to the nominal (``type`` ``add``)."""
+        return self.type == "add"
+
+    def response(
+        self, alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
+    ) -> TensorVar:
+        r"""
+        The response function :math:`I(\alpha; y_-, y_0, y_+)` of the spec.
+
+        It is anchored by ``type``: for ``add``, :math:`I(0) = 0` and
+        :math:`I(\pm 1) = y_\pm - y_0`; for ``mult``, :math:`I(0) = 1` and
+        :math:`I(\pm 1) = y_\pm / y_0`. ``nom``, ``hi`` and ``lo`` broadcast
+        elementwise against ``alpha``. For ``mult``, a zero ``nom`` gives a
+        non-finite response.
+
+        Args:
+            alpha: The parameter :math:`\alpha`.
+            nom: The nominal :math:`y_0`.
+            hi: The value :math:`y_+` at :math:`\alpha = +1`.
+            lo: The value :math:`y_-` at :math:`\alpha = -1`.
+
+        Returns:
+            :math:`I`, of the broadcast shape of the inputs.
+        """
+        shape = _RESPONSES[(self.type, self.in_, self.out)]
+        if self.is_additive:
+            hi_delta, lo_delta = hi - nom, lo - nom
+            zero = pt.constant(0.0, dtype=hi_delta.dtype)
+            return shape(alpha, zero, hi_delta, lo_delta)
+        hi_ratio, lo_ratio = hi / nom, lo / nom
+        one = pt.constant(1.0, dtype=hi_ratio.dtype)
+        return shape(alpha, one, hi_ratio, lo_ratio)
 
 
 def apply_interpolation(

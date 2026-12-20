@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 import numpy as np
 
@@ -34,9 +34,14 @@ from pyhs3.distributions.histfactory.modifiers import (
 from pyhs3.distributions.histfactory.samples import Sample
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import AnalysisParameterError, UnlistedParameterError
-from pyhs3.hifa._defaults import _CHANNEL_PREFIX, _DEFAULTS
+from pyhs3.hifa._defaults import _CHANNEL_PREFIX, _DEFAULTS, _PYHF_INTERPOLATIONS
 from pyhs3.hifa._parameters import _PerBinType, _PyhfParameter, _Registry
-from pyhs3.hifa._schema import _HiFaWorkspace, _ModifierSettings
+from pyhs3.hifa._schema import (
+    HistoSysInterpolation,
+    NormSysInterpolation,
+    _HiFaWorkspace,
+    _ModifierSettings,
+)
 from pyhs3.likelihoods import Likelihood
 from pyhs3.parameter_points import ParameterPoint, ParameterSet
 from pyhs3.workspace import Workspace
@@ -162,15 +167,19 @@ def _channels(likelihood: Likelihood) -> list[_Channel]:
 def _modifier_settings(channels: list[_Channel]) -> dict[str, dict[str, str]]:
     """pyhf's ``modifier_settings`` for the interpolation codes of ``channels``.
 
+    Each modifier's interpolation descriptor maps to the pyhf code giving the
+    same response.
+
     Raises:
-        ValueError: For one modifier type using more than one code.
+        ValueError: For a descriptor no pyhf code gives, and for one modifier
+            type using more than one code.
     """
     codes: dict[str, set[str]] = {"normsys": set(), "histosys": set()}
     for channel in channels:
         for sample in channel.dist.samples:
             for modifier in sample.modifiers:
                 if isinstance(modifier, NormSysModifier | HistoSysModifier):
-                    codes[modifier.type].add(modifier.data.interpolation)
+                    codes[modifier.type].add(_pyhf_interpcode(modifier))
     for modifier_type, found in codes.items():
         if len(found) > 1:
             msg = (
@@ -187,6 +196,29 @@ def _modifier_settings(channels: list[_Channel]) -> dict[str, dict[str, str]]:
             "|alpha| > 1 (pyhf#2729), so the two likelihoods disagree there"
         )
     return settings.model_dump()
+
+
+def _pyhf_interpcode(modifier: NormSysModifier | HistoSysModifier) -> str:
+    """The pyhf interpolation code of ``modifier``'s interpolation descriptor.
+
+    Raises:
+        ValueError: If no pyhf code of the modifier's type gives the descriptor.
+    """
+    descriptor = modifier.effective_interpolation.model_dump()
+    allowed = get_args(
+        NormSysInterpolation
+        if isinstance(modifier, NormSysModifier)
+        else HistoSysInterpolation
+    )
+    for code in allowed:
+        if _PYHF_INTERPOLATIONS[code] == descriptor:
+            return str(code)
+    msg = (
+        f"{modifier.type} modifier '{modifier.name}' has interpolation "
+        f"{descriptor}, which no pyhf {modifier.type} interpolation code "
+        f"({', '.join(allowed)}) gives"
+    )
+    raise ValueError(msg)
 
 
 def _lumi_constraint(likelihoods: list[Likelihood]) -> _LumiConstraint | None:
@@ -640,7 +672,8 @@ def hifa_modifier_settings(
 
     pyhf's JSON holds no interpolation codes; pass these to
     ``pyhf.Workspace.model(modifier_settings=...)`` so pyhf interpolates as
-    pyhs3 does. Both modifier types are always given, with pyhs3's (and
+    pyhs3 does. Each modifier's HS3 v0.3 interpolation descriptor (its own or
+    its channel's default) maps to the pyhf code giving the same response. Both modifier types are always given, with pyhs3's (and
     ROOT's) defaults ``code4`` for ``normsys`` and ``code4p`` for
     ``histosys`` when no modifier of that type is converted: pyhf falls back
     to other codes for a type ``modifier_settings`` leaves out.
@@ -660,7 +693,8 @@ def hifa_modifier_settings(
         ``{"normsys": {"interpcode": ...}, "histosys": {"interpcode": ...}}``.
 
     Raises:
-        ValueError: For one modifier type using more than one code, and
+        ValueError: For one modifier type using more than one code, or an
+            interpolation descriptor no pyhf code gives, and
             whatever :func:`to_hifa` raises while selecting the likelihood and
             its channels.
 
@@ -824,7 +858,8 @@ def to_hifa(
             a ``shapesys`` whose parameters sit on more than one sample or
             channel; one HS3 parameter that would be two pyhf parameters; one
             pyhf name used by modifier types with different pyhf defaults; one
-            modifier type with mixed interpolation codes; a per-bin parameter
+            modifier type with mixed interpolation codes, or an interpolation
+            descriptor no pyhf code gives; a per-bin parameter
             only partly ``const``; or a parameter with an open bound in the
             analysis's domains, or ``lumi`` with none. Also for ambiguous
             input: likelihoods pairing the channels with different data (or

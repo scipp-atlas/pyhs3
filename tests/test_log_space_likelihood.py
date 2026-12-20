@@ -788,6 +788,7 @@ def _normsys_workspace(alpha_value: float) -> Workspace:
                     {
                         "name": "lumi",
                         "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
                         "parameter": "alpha_lumi",
                         "constraint": "Gauss",
                         "data": {"hi": 1.1, "lo": 0.9},

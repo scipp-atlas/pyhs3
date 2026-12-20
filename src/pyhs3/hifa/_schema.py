@@ -11,10 +11,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pyhs3.distributions.histfactory.modifiers import (
-    HistoSysInterpolation,
-    NormSysInterpolation,
-)
+# pyhf's interpolation codes each modifier type accepts.
+NormSysInterpolation = Literal["code1", "code4"]
+HistoSysInterpolation = Literal["code0", "code2", "code4p"]
 
 NonEmptyFloats = Annotated[list[float], Field(min_length=1)]
 

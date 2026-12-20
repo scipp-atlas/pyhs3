@@ -1258,7 +1258,11 @@ def test_convert_to_hs3_interpcode(pyhf_workspace):
     assert result.exit_code == 0, result.output
     ws = Workspace(**json.loads(result.stdout))
     normsys = ws.distributions["model_SR"].samples["background"].modifiers[0]
-    assert normsys.data.interpolation == "code1"
+    assert normsys.interpolation.model_dump() == {
+        "type": "mult",
+        "in": "exp",
+        "out": None,
+    }
 
 
 @pytest.mark.parametrize(

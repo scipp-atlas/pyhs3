@@ -83,15 +83,16 @@ of a flat entry axis:
   as a :class:`~pyhs3.functions.ProductFunction` of one free parameter and
   constants shares that parameter's element, scaled by the product of the
   constants; any other scalar entry is its own element.
-- Entries are sorted by interpolation code, so each code's contributions are
-  one contiguous slice evaluated once, and the slices are concatenated. Every
-  code from 0 to 6 is batched, using the same per-code formula as the
-  per-function path.
+- Entries are sorted by interpolation descriptor, so each descriptor's
+  contributions are one contiguous slice evaluated once, and the slices are
+  concatenated. Every descriptor pyhs3 evaluates is batched, using the same
+  formula as the per-function path.
 - Contributions are padded into a table of shape ``(F, E_max)``, with ``F``
   members and ``E_max`` the largest number of entries in one member, and
-  reduced over the entry axis: a product for multiplicative members (codes 1,
-  5, 6) and a sum for additive ones (codes 0, 2, 3, 4), each reading only its
-  own members' entries. ``positiveDefinite`` is applied per member.
+  reduced over the entry axis: a product for multiplicative members
+  (descriptors of type ``mult``) and a sum for additive ones (type ``add``),
+  each reading only its own members' entries. ``positiveDefinite`` is applied
+  per member.
 - The ``(F,)`` result is split into one scalar per member with a single
   ``Split``.
 

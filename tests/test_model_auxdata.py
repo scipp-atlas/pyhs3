@@ -202,6 +202,7 @@ def normsys(constraint: str, name: str = "alpha") -> dict[str, Any]:
     return {
         "name": name,
         "type": "normsys",
+        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
         "parameter": name,
         "constraint": constraint,
         "data": {"hi": 1.1, "lo": 0.9},

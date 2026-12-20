@@ -20,6 +20,7 @@ import numpy as np
 from pyhs3.hifa._defaults import (
     _CHANNEL_PREFIX,
     _DEFAULTS,
+    _PYHF_INTERPOLATIONS,
     _bin_names,
     _ParameterDefaults,
 )
@@ -365,11 +366,8 @@ def _emit_modifier(modifier: _Modifier, settings: _ModifierSettings) -> dict[str
         return {
             **common,
             "constraint": "Gauss",
-            "data": {
-                "hi": modifier.data.hi,
-                "lo": modifier.data.lo,
-                "interpolation": settings.normsys.interpcode,
-            },
+            "data": {"hi": modifier.data.hi, "lo": modifier.data.lo},
+            "interpolation": _PYHF_INTERPOLATIONS[settings.normsys.interpcode],
         }
     if isinstance(modifier, _HistoSys):
         return {
@@ -378,8 +376,8 @@ def _emit_modifier(modifier: _Modifier, settings: _ModifierSettings) -> dict[str
             "data": {
                 "hi": {"contents": list(modifier.data.hi_data)},
                 "lo": {"contents": list(modifier.data.lo_data)},
-                "interpolation": settings.histosys.interpcode,
             },
+            "interpolation": _PYHF_INTERPOLATIONS[settings.histosys.interpcode],
         }
     return common
 
@@ -715,8 +713,14 @@ def from_hifa(
     pyhf still evaluates at the fixed value.
 
     **Interpolation.** Each ``normsys`` and ``histosys`` modifier records its
-    code in ``data.interpolation``. The defaults are pyhs3's (and ROOT's):
-    ``code4`` for ``normsys`` and ``code4p`` for ``histosys``.
+    code as the HS3 v0.3 ``interpolation`` descriptor that gives the same
+    response: ``code0`` is ``{"type": "add", "in": "poly1", "out": null}``,
+    ``code1`` ``{"type": "mult", "in": "exp", "out": null}``, ``code2``
+    ``{"type": "add", "in": "poly2", "out": "poly1"}``, ``code4``
+    ``{"type": "mult", "in": "poly6", "out": "exp"}`` and ``code4p``
+    ``{"type": "add", "in": "poly6", "out": "poly1"}``. The defaults are
+    pyhs3's (and ROOT's): ``code4`` for ``normsys`` and ``code4p`` for
+    ``histosys``.
     ``modifier_settings`` overrides them per modifier type, in pyhf's shape,
     e.g. ``{"normsys": {"interpcode": "code1"}}``; a type it leaves out keeps
     pyhs3's default. Accepted codes are ``code1`` and ``code4`` for ``normsys``,

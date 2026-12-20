@@ -24,8 +24,6 @@ from pydantic import (
 )
 from pytensor.configdefaults import config
 
-# Import existing distributions for constraint terms
-from pyhs3.exceptions import HS3Exception
 from pyhs3.typing.aliases import TensorVar
 
 _CODE4_A_INV = np.asarray(
@@ -41,7 +39,7 @@ _CODE4_A_INV = np.asarray(
 
 
 def _code4_coefficient_matrix(alpha0: float) -> npt.NDArray[np.float64]:
-    """Inverse boundary-condition matrix for the code4/code4p polynomials.
+    """Inverse boundary-condition matrix for the code4 polynomial.
 
     Maps the RHS vector [f(+a0), f(-a0), f'(+a0), f'(-a0), f''(+a0), f''(-a0)]
     (values relative to the nominal) to the polynomial coefficients a_1..a_6 of
@@ -101,10 +99,6 @@ def _code4_exponent_tensor(
         )
 
 
-class InterpolationError(HS3Exception):
-    """Raised when an unknown interpolation method name is requested."""
-
-
 def interpolate_lin(
     alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
 ) -> TensorVar:
@@ -124,29 +118,6 @@ def interpolate_lin(
     )
 
 
-def interpolate_log(
-    alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
-) -> TensorVar:
-    r"""
-    Logarithmic interpolation between hi/lo values.
-
-    .. math::
-
-        f(\alpha) = \begin{cases}
-        \text{nom} \cdot \left(\frac{\text{hi}}{\text{nom}}\right)^{\alpha} & \text{if } \alpha \geq 0 \\
-        \text{nom} \cdot \left(\frac{\text{lo}}{\text{nom}}\right)^{-\alpha} & \text{if } \alpha < 0
-        \end{cases}
-    """
-    return cast(
-        TensorVar,
-        pt.where(  # type: ignore[no-untyped-call]
-            alpha >= 0,
-            nom * pt.power(hi / nom, alpha),  # type: ignore[no-untyped-call]
-            nom * pt.power(lo / nom, -alpha),  # type: ignore[no-untyped-call]
-        ),
-    )
-
-
 def interpolate_parabolic(
     alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
 ) -> TensorVar:
@@ -162,6 +133,17 @@ def interpolate_parabolic(
         \end{cases}
 
     where :math:`s = \frac{1}{2}(\text{hi} + \text{lo}) - \text{nom}` and :math:`d = \frac{1}{2}(\text{hi} - \text{lo})`.
+
+    .. note::
+
+        The extrapolation branches include the :math:`\text{hi} - \text{nom}`
+        and :math:`\text{lo} - \text{nom}` offsets, making the function
+        continuous at :math:`\alpha = \pm 1`. This matches ROOT's
+        ``FlexibleInterpVar``/``PiecewiseInterpolation`` code 2
+        (``RooFit::Detail::MathFuncs::flexibleInterpSingle``, case 2). pyhf's
+        ``code2`` interpolator omits these offsets and is discontinuous at the
+        boundary; pyhs3 deliberately diverges from pyhf here in favor of
+        continuity -- see https://github.com/scikit-hep/pyhf/issues/2729.
     """
     s = 0.5 * (hi + lo) - nom
     d = 0.5 * (hi - lo)
@@ -335,166 +317,6 @@ def interpolate_code4(
     return cast(TensorVar, result)
 
 
-def interpolate_code0(
-    alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
-) -> TensorVar:
-    r"""
-    pyhf code0 piecewise-linear interpolation (additive deltas).
-
-    Alias for :func:`interpolate_lin`.
-
-    .. math::
-
-        f(\alpha) = I^0 + I_{\text{lin}}(\alpha; I^0, I^+, I^-)
-
-    where
-
-    .. math::
-
-        I_{\text{lin}}(\alpha; I^0, I^+, I^-) = \begin{cases}
-        \alpha(I^+ - I^0) & \text{if } \alpha \geq 0 \\
-        \alpha(I^0 - I^-) & \text{if } \alpha < 0
-        \end{cases}
-    """
-    return interpolate_lin(alpha, nom, hi, lo)
-
-
-def interpolate_code1(
-    alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
-) -> TensorVar:
-    r"""
-    pyhf code1 piecewise-exponential interpolation (multiplicative factors).
-
-    Alias for :func:`interpolate_exp`.
-
-    .. math::
-
-        f(\alpha) = I^0 \cdot I_{\text{exp}}(\alpha; I^0, I^+, I^-)
-
-    where
-
-    .. math::
-
-        I_{\text{exp}}(\alpha; I^0, I^+, I^-) = \begin{cases}
-        \left(\frac{I^+}{I^0}\right)^{\alpha} & \text{if } \alpha \geq 0 \\
-        \left(\frac{I^-}{I^0}\right)^{-\alpha} & \text{if } \alpha < 0
-        \end{cases}
-    """
-    return interpolate_exp(alpha, nom, hi, lo)
-
-
-def interpolate_code2(
-    alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
-) -> TensorVar:
-    r"""
-    Code2 quadratic interpolation with continuous linear extrapolation (additive deltas).
-
-    Alias for :func:`interpolate_parabolic`.
-
-    .. math::
-
-        f(\alpha) = I^0 + I_{\text{quad|lin}}(\alpha; I^0, I^+, I^-)
-
-    where
-
-    .. math::
-
-        I_{\text{quad|lin}}(\alpha; I^0, I^+, I^-) = \begin{cases}
-        (b + 2a)(\alpha - 1) + (a + b) & \text{if } \alpha > 1 \\
-        a\alpha^2 + b\alpha & \text{if } |\alpha| \leq 1 \\
-        (b - 2a)(\alpha + 1) + (a - b) & \text{if } \alpha < -1
-        \end{cases}
-
-    with :math:`a = \frac{1}{2}((I^+ - I^0) + (I^- - I^0))` and :math:`b = \frac{1}{2}((I^+ - I^0) - (I^- - I^0))`.
-
-    .. note::
-
-        The extrapolation branches include the :math:`(a + b) = I^+ - I^0` and
-        :math:`(a - b) = I^- - I^0` offsets, making the function continuous at
-        :math:`\alpha = \pm 1`. This matches ROOT's
-        ``FlexibleInterpVar``/``PiecewiseInterpolation`` code 2
-        (``RooFit::Detail::MathFuncs::flexibleInterpSingle``, case 2). pyhf's
-        ``code2`` interpolator omits these offsets and is discontinuous at the
-        boundary; pyhs3 deliberately diverges from pyhf here in favor of
-        continuity -- see https://github.com/scikit-hep/pyhf/issues/2729.
-    """
-    return interpolate_parabolic(alpha, nom, hi, lo)
-
-
-def interpolate_code4p(
-    alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar, alpha0: float = 1.0
-) -> TensorVar:
-    r"""
-    pyhf code4p piecewise-linear with polynomial interpolation for |alpha| < 1 (additive deltas).
-
-    .. math::
-
-        f(\alpha) = I^0 + I_{\text{lin|poly}}(\alpha; I^0, I^+, I^-)
-
-    Linear extrapolation for :math:`|\alpha| \geq \alpha_0`, polynomial interpolation for :math:`|\alpha| < \alpha_0`.
-    """
-    hi_delta = hi - nom
-    lo_delta = lo - nom
-
-    # For |alpha| >= alpha0, use linear extrapolation
-    linear_hi = nom + alpha * hi_delta
-    linear_lo = nom - alpha * lo_delta
-
-    # For |alpha| < alpha0, use polynomial (similar to code4 but additive)
-    # Calculate polynomial coefficients for boundary matching
-    A_inv = _code4_coefficient_matrix(alpha0)
-
-    # Boundary values at alpha0 (additive form)
-    hi_at_alpha0 = alpha0 * hi_delta
-    lo_at_alpha0 = alpha0 * lo_delta
-
-    # RHS vector b (for additive deltas)
-    b = [
-        hi_at_alpha0,
-        lo_at_alpha0,
-        hi_delta,
-        -lo_delta,
-        0.0,  # Second derivatives
-        0.0,
-    ]
-
-    # Calculate polynomial coefficients
-    coeffs = []
-    for i in range(6):
-        coeff = sum(A_inv[i][j] * b[j] for j in range(6))
-        coeffs.append(coeff)
-
-    # Polynomial evaluation: sum(a_i * alpha^i for i=1..6)
-    alpha_powers = [alpha, alpha**2, alpha**3, alpha**4, alpha**5, alpha**6]
-    poly_result = nom + sum(coeffs[i] * alpha_powers[i] for i in range(6))
-
-    # Combine based on alpha value
-    result = pt.where(  # type: ignore[no-untyped-call]
-        alpha >= alpha0,
-        linear_hi,
-        pt.where(alpha <= -alpha0, linear_lo, poly_result),  # type: ignore[no-untyped-call]
-    )
-
-    return cast(TensorVar, result)
-
-
-_INTERPOLATION_METHODS: dict[
-    str,
-    Callable[[TensorVar, TensorVar, TensorVar, TensorVar], TensorVar],
-] = {
-    "lin": interpolate_lin,
-    "log": interpolate_log,
-    "exp": interpolate_exp,
-    "code0": interpolate_code0,
-    "code1": interpolate_code1,
-    "code2": interpolate_code2,
-    "code4": interpolate_code4,
-    "code4p": interpolate_code4p,
-    "parabolic": interpolate_parabolic,
-    "poly6": interpolate_poly6,
-}
-
-
 InterpolationShape = Literal["poly1", "poly2", "poly6", "exp"]
 
 #: The combinations of ``(type, in, out)`` pyhs3 evaluates, each with the
@@ -641,26 +463,3 @@ class Interpolation(BaseModel):
         hi_ratio, lo_ratio = hi / nom, lo / nom
         one = pt.constant(1.0, dtype=hi_ratio.dtype)
         return shape(alpha, one, hi_ratio, lo_ratio)
-
-
-def apply_interpolation(
-    method: str, alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
-) -> TensorVar:
-    """Apply the specified interpolation method.
-
-    Args:
-        method: Interpolation method name (e.g. ``"lin"``, ``"code0"``, ``"code4p"``).
-        alpha: The nuisance parameter value.
-        nom: Nominal value.
-        hi: High variation value.
-        lo: Low variation value.
-
-    Raises:
-        InterpolationError: If *method* is not a recognised interpolation name.
-    """
-    fn = _INTERPOLATION_METHODS.get(method)
-    if fn is None:
-        known = ", ".join(sorted(_INTERPOLATION_METHODS))
-        msg = f"Unknown interpolation method '{method}'. Known methods: {known}"
-        raise InterpolationError(msg)
-    return fn(alpha, nom, hi, lo)

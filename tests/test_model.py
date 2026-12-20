@@ -2304,6 +2304,53 @@ class TestGraphCreationTracebacks:
         ]
         assert traced == []
 
+    def test_aux_distribution_constants_have_no_tracebacks(self):
+        """The numbers of an auxiliary distribution (the lumi Gaussian here)."""
+        spec = {
+            "channels": [
+                {
+                    "name": "SR",
+                    "samples": [
+                        {
+                            "name": "signal",
+                            "data": [5.0, 10.0],
+                            "modifiers": [
+                                {"name": "mu", "type": "normfactor", "data": None},
+                                {"name": "lumi", "type": "lumi", "data": None},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "observations": [{"name": "SR", "data": [55.0, 70.0]}],
+            "measurements": [
+                {
+                    "name": "meas",
+                    "config": {
+                        "poi": "mu",
+                        "parameters": [
+                            {
+                                "name": "lumi",
+                                "auxdata": [1.0],
+                                "sigmas": [0.02],
+                                "bounds": [[0.5, 1.5]],
+                                "inits": [1.0],
+                            }
+                        ],
+                    },
+                }
+            ],
+            "version": "1.0.0",
+        }
+        ws = hs3.from_hifa(spec)
+        lumi_model = ws.model(ws.analyses["meas"], progress=False)
+        traced = [
+            var
+            for var in ancestors([lumi_model.log_prob])
+            if getattr(var.tag, "trace", [])
+        ]
+        assert traced == []
+
     def test_shared_code4_constants_have_no_tracebacks(self):
         # Cached for the whole process, so they must be traceback-free even
         # when first built outside a Model.

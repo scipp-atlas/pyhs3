@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal, cast
@@ -335,10 +336,25 @@ class ShapeFactorModifier(ParametersModifier):
     """Shape factor: scales each bin by its own parameter.
 
     HS3 v0.3: the parameters "are constrained by the distributions named in
-    ``constraints``, if given, and free otherwise".
+    ``constraints``, if given, and free otherwise". The type ``shapesys`` "is
+    a deprecated alias of ``shapefactor``"; parsing it warns, and the type a
+    document uses is kept when the modifier is dumped.
     """
 
-    type: Literal["shapefactor"] = "shapefactor"
+    type: Literal["shapefactor", "shapesys"] = "shapefactor"
+
+    @model_validator(mode="after")
+    def _warn_deprecated_shapesys(self) -> ShapeFactorModifier:
+        if self.type == "shapesys":
+            # FutureWarning, not DeprecationWarning: the document's author,
+            # not a library developer, is the one who must change it.
+            warnings.warn(
+                f"Modifier '{self.name}' uses the type 'shapesys', which HS3 "
+                "deprecates; use 'shapefactor' instead",
+                FutureWarning,
+                stacklevel=2,
+            )
+        return self
 
 
 class StatErrorModifier(ParametersModifier):

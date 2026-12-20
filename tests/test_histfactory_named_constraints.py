@@ -11,6 +11,7 @@ constraint distributions it contains.
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pytensor
@@ -430,3 +431,42 @@ class TestWorkspaceValidation:
                 [],
                 {"alpha": 0.0},
             )
+
+
+SHAPESYS = {
+    "name": "s",
+    "type": "shapesys",
+    "parameters": ["g0", "g1"],
+    "constraints": [None, None],
+}
+
+
+class TestShapeSysAlias:
+    """HS3: "``shapesys`` is a deprecated alias of ``shapefactor``"."""
+
+    def test_parses_as_shapefactor_and_warns(self):
+        with pytest.warns(FutureWarning, match="'shapesys'.*deprecates.*'shapefactor'"):
+            channel = HistFactoryDistChannel(**_channel([SHAPESYS]))
+        modifier = channel.samples[0].modifiers[0]
+        assert isinstance(modifier, ShapeFactorModifier)
+        assert modifier.type == "shapesys"
+
+    def test_type_round_trips(self):
+        with pytest.warns(FutureWarning):
+            modifier = ShapeFactorModifier(**SHAPESYS)
+        assert modifier.model_dump()["type"] == "shapesys"
+
+    def test_shapefactor_does_not_warn(self):
+        # pytest turns any warning into an error here.
+        ShapeFactorModifier(**{**SHAPESYS, "type": "shapefactor"})
+
+    def test_evaluates_like_shapefactor(self):
+        values = {"g0": 1.2, "g1": 0.8}
+        logs = []
+        for modifier_type in ("shapefactor", "shapesys"):
+            modifier = {**SHAPESYS, "type": modifier_type}
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FutureWarning)
+                ws = _workspace([_channel([modifier])], [], [], values)
+            logs.append(_log_prob(ws))
+        assert logs[0] == pytest.approx(logs[1], rel=1e-12)

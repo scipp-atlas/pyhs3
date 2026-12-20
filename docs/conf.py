@@ -263,6 +263,25 @@ def setup(app: Sphinx) -> None:
     # Connected after sphinxcontrib-pydantic's own handler, so it runs after
     # that handler has written the root type line.
     app.connect("autodoc-process-docstring", _readable_root_type)
+    # Runs before doxylink's own builder-inited handler (default priority 500).
+    app.connect("builder-inited", _drop_stale_doxylink_cache, priority=400)
+
+
+def _drop_stale_doxylink_cache(app: Sphinx) -> None:
+    """Drop doxylink's cached ROOT mapping when the ROOT version changes.
+
+    doxylink caches the parsed tag file in the build environment under the
+    role name and rebuilds it only when the tag file is newer than the cache.
+    A tag file of another version can be older (switching back to a version
+    already on disk, or a file restored from a CI cache), which would keep the
+    previous version's mapping behind the new version's URLs.
+    """
+    env = app.env
+    if getattr(env, "pyhs3_root_doxygen_version", None) != _root_doxygen_version:
+        cache = getattr(env, "doxylink_cache", None)
+        if cache is not None:
+            cache.pop("root", None)
+        env.pyhs3_root_doxygen_version = _root_doxygen_version
 
 
 # Napoleon configuration for custom sections

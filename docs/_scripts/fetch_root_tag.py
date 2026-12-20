@@ -37,6 +37,10 @@ def main():
         return 1
 
     print(f"Downloading {TAG_URL}...")
+    # Extract to a temporary file and rename it only once the copy completes,
+    # so a failed download never leaves a partial tag file that the existence
+    # check above would then treat as complete.
+    partial_file = TAG_FILE.with_name(f"{TAG_FILE.name}.part")
     try:
         with urlopen(TAG_URL) as response:
             if response.status != 200:
@@ -46,14 +50,16 @@ def main():
             # Decompress gzip directly to file
             with (
                 gzip.open(response, "rb") as gz_file,
-                TAG_FILE.open("wb") as out_file,
+                partial_file.open("wb") as out_file,
             ):
                 shutil.copyfileobj(gz_file, out_file)
 
+        partial_file.replace(TAG_FILE)
         print(f"✓ Downloaded and extracted to {TAG_FILE}")
         return 0
 
     except Exception as e:  # noqa: BLE001
+        partial_file.unlink(missing_ok=True)
         print(f"✗ Error: {e}", file=sys.stderr)
         return 1
 

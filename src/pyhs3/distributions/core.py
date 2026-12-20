@@ -44,26 +44,23 @@ class LogProbTerms:
     Distributions describe *what* they contribute via
     :meth:`Distribution.log_prob_terms`; the model owns the channel-dataset
     pairing and decides *how* the pieces enter the joint log-likelihood
-    (event weighting, summing over events, global constraint deduplication).
+    (event weighting, summing over events).
 
     Attributes:
-        per_event: Log-density terms with the observable as a free pt.vector
-            input, broadcasting to shape (N, M) for N events and parameter
-            batch size M.  The model sums these over the event axis (applying
+        per_event: Log-density terms evaluated on every entry: with the
+            observable as a free pt.vector input, broadcasting to shape (N, M)
+            for N events and parameter batch size M; a term of parameters
+            alone (a scalar, or (1, M) when batched) broadcasts against them.
+            The model adds these, then sums over the event axis (applying
             per-event weights when present).
         channel: Terms added once per channel (e.g. the -nu yield term of an
             extended mixture): scalars, or (1, M) when built from batched
             parameters; the model combines them onto the (M,) parameter batch
             axis.
-        constraints: Log-terms keyed by factor name, depending only on
-            nuisance parameters (scalars, or (1, M) when batched).  The model
-            adds each name exactly once globally, so constraints shared
-            across channels are not double-counted.
     """
 
     per_event: list[TensorVar] = field(default_factory=list)
     channel: list[TensorVar] = field(default_factory=list)
-    constraints: dict[str, TensorVar] = field(default_factory=dict)
 
 
 class Distribution(Evaluable, ABC):
@@ -506,9 +503,8 @@ class Distribution(Evaluable, ABC):
         Called by :attr:`pyhs3.Model.log_prob` for each channel after the
         model graph is built.  Override when the distribution's terms do not
         all enter the likelihood as a per-event log-density — e.g. once-per-
-        channel yield terms (extended :class:`~pyhs3.distributions.MixtureDist`)
-        or globally-deduplicated constraint factors
-        (:class:`~pyhs3.distributions.ProductDist`).
+        channel yield terms (extended :class:`~pyhs3.distributions.MixtureDist`,
+        also as a factor of a :class:`~pyhs3.distributions.ProductDist`).
 
         Default: a single per-event ``log(PDF)`` term sourced from the
         pre-built log-space expression so it stays finite where the
@@ -524,7 +520,7 @@ class Distribution(Evaluable, ABC):
                 distributions can delegate to their components' hooks.
 
         Returns:
-            LogProbTerms: per-event, per-channel, and constraint contributions.
+            LogProbTerms: per-event and per-channel contributions.
         """
         return LogProbTerms(per_event=[log_expressions[self.name]])
 

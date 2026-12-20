@@ -411,10 +411,12 @@ def product_workspace() -> pyhs3.Workspace:
     )
 
 
-def test_product_constraint_factor():
+def test_product_factor_is_no_constraint_term():
+    """A factor of a product is part of the paired density, not a constraint
+    term of the likelihood (HS3 v0.3, section 2.4), so it has no auxdata."""
     ws = product_workspace()
     model = ws.model(ws.analyses["A"], progress=False)
-    assert model.auxdata == {"mu_constraint": pytest.approx(0.2)}
+    assert model.auxdata == {}
 
 
 # Swapped auxiliary data of SPEC: every global observable off its observed value.

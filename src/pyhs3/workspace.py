@@ -17,7 +17,7 @@ from pytensor.configdefaults import config
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.data import Data, DataType
-from pyhs3.distributions import Distributions, DistributionType, HistFactoryDistChannel
+from pyhs3.distributions import Distributions, HistFactoryDistChannel
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
@@ -269,29 +269,24 @@ class Workspace(BaseModel):
         self, likelihood: Likelihood, errors: list[str]
     ) -> None:
         """Resolve foreign key fields on a Likelihood."""
-        # Resolve distributions
+        # Resolve distributions into plain lists: a term listed twice enters
+        # the likelihood twice (HS3 v0.3, section 2.4).
         if self.distributions is not None:
-            resolved = self._resolve_fk_list(
+            likelihood.distributions = self._resolve_fk_list(
                 likelihood.distributions,
                 self.distributions,
                 f"Likelihood '{likelihood.name}'",
                 "distribution",
                 errors,
             )
-            likelihood.distributions = Distributions(
-                cast(list[DistributionType], resolved)
-            )
 
             if likelihood.aux_distributions is not None:
-                resolved_aux = self._resolve_fk_list(
+                likelihood.aux_distributions = self._resolve_fk_list(
                     likelihood.aux_distributions,
                     self.distributions,
                     f"Likelihood '{likelihood.name}'",
                     "aux_distribution",
                     errors,
-                )
-                likelihood.aux_distributions = Distributions(
-                    cast(list[DistributionType], resolved_aux)
                 )
         else:
             errors.append(

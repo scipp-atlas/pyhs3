@@ -18,7 +18,6 @@ from pyhs3.data import BinnedData, Data, Datum
 
 if TYPE_CHECKING:
     from pyhs3.workspace import Workspace
-from pyhs3.distributions import Distributions
 from pyhs3.distributions.core import Distribution
 from pyhs3.typing.annotations import (
     FKListSchema,
@@ -33,17 +32,21 @@ class Likelihood(NamedModel):
 
     Represents a likelihood function that combines parameterized distributions
     with observations to generate a likelihood function L(θ₁, θ₂, ...).
-    The likelihood is the product of PDFs evaluated at observed data points.
+    The likelihood consists of exactly the terms it lists: one per entry of
+    ``distributions``, evaluated on the entry of ``data`` at the same
+    position, and one per entry of ``aux_distributions``
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md).
 
     Attributes:
         name: Custom string identifier for the likelihood
         distributions: Array of strings referencing distributions
         data: Array of strings referencing data or inline values for constraints
-        aux_distributions: Optional array of auxiliary distributions for regularization
+        aux_distributions: Optional array of distributions that enter without
+            paired data, such as constraint terms
     """
 
     distributions: Annotated[
-        list[str] | Distributions,
+        list[str] | list[Distribution],
         make_fk_list_validator(Distribution),
         FKListSerializer,
         FKListSchema,
@@ -55,7 +58,7 @@ class Likelihood(NamedModel):
         FKListSchema,
     ] = Field(..., repr=False)
     aux_distributions: Annotated[
-        list[str] | Distributions | None,
+        list[str] | list[Distribution] | None,
         make_fk_list_validator(Distribution),
         FKListSerializer,
         FKListSchema,

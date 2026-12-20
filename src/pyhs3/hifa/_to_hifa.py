@@ -142,7 +142,9 @@ def _name(ref: Any) -> str:
 
 
 def _pairing(lk: Likelihood) -> tuple[tuple[str, str], ...]:
-    """The (distribution, data) names a likelihood pairs."""
+    """The (distribution, data) names a likelihood pairs; none for a pure model."""
+    if lk.data is None:
+        return ()
     return tuple(
         (_name(d), _name(x)) for d, x in zip(lk.distributions, lk.data, strict=True)
     )
@@ -152,10 +154,17 @@ def _channels(likelihood: Likelihood) -> list[_Channel]:
     """The channels of ``likelihood``, each paired with its observed data.
 
     Raises:
-        ValueError: For a distribution other than ``histfactory_dist``, data
-            other than ``binned``, a bin count that differs between a channel
-            and its data, or two distributions with one pyhf channel name.
+        ValueError: For a pure model (``data`` null), a distribution other
+            than ``histfactory_dist``, data other than ``binned``, a bin count
+            that differs between a channel and its data, or two distributions
+            with one pyhf channel name.
     """
+    if likelihood.data is None:
+        msg = (
+            f"Likelihood '{likelihood.name}' is a pure model, with data null; "
+            "pyhf holds an observation for every channel"
+        )
+        raise ValueError(msg)
     channels: list[_Channel] = []
     # The workspace's content, not an argument's type, is what pyhf cannot
     # express, so these raise ValueError like every other such check (TRY004).

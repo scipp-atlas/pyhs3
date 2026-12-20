@@ -343,7 +343,8 @@ class Model:
         copies, in the order the terms enter :attr:`log_prob`.
 
         Raises:
-            RuntimeError: If the model was built without a likelihood.
+            RuntimeError: If the model was built without a likelihood, or
+                from a pure model (``data: null``).
         """
         if self._likelihood is None:
             msg = "auxdata requires a likelihood context; build via ws.model(analysis)"
@@ -507,7 +508,8 @@ class Model:
             CompiledNLL: The compiled likelihood.
 
         Raises:
-            RuntimeError: If the model was built without a likelihood.
+            RuntimeError: If the model was built without a likelihood, or
+                from a pure model (``data: null``).
             ValueError: If a free parameter has no starting value in the
                 parameter set (the message lists every such name).  Also if a
                 free parameter is batched (``kind=pt.vector``);
@@ -934,11 +936,13 @@ class Model:
         and :attr:`free_params`.
 
         Only available when the model was built via ``ws.model(analysis)`` or
-        ``ws.model(likelihood)``.  Raises ``RuntimeError`` otherwise.
-        Raises ``ValueError`` for a distribution pyhs3 cannot evaluate on its
-        data, such as one paired with point data without ``axes`` (pyhs3
-        cannot determine a distribution's single variate) or with unbinned
-        data none of whose axes it depends on.
+        ``ws.model(likelihood)``.  Raises ``RuntimeError`` otherwise, and for
+        a pure model (``data: null``), which has no terms until data is
+        paired with its distributions.  Raises ``ValueError`` for a
+        distribution pyhs3 cannot evaluate on its data, such as one paired
+        with an in-line number or point data without ``axes`` (pyhs3 cannot
+        determine a distribution's single variate) or with unbinned data none
+        of whose axes it depends on.
 
         Example::
 
@@ -954,6 +958,14 @@ class Model:
         """Build :attr:`log_prob`."""
         if self._likelihood is None:
             msg = "log_prob requires a likelihood context; build via ws.model(analysis)"
+            raise RuntimeError(msg)
+
+        if self._likelihood.data is None:
+            msg = (
+                f"Likelihood '{self._likelihood.name}' is a pure model: its "
+                "data is null, so its distributions are paired with no data "
+                "and it has no terms to evaluate until data is supplied."
+            )
             raise RuntimeError(msg)
 
         # The likelihood is exactly its listed terms (HS3 v0.3, section 2.4,
@@ -976,6 +988,21 @@ class Model:
             dist_name = (
                 dist_obj.name if isinstance(dist_obj, Distribution) else str(dist_obj)
             )
+            if isinstance(datum, float):
+                # A number given in-line supplies the single variate of the
+                # distribution.  HS3 v0.3 section 2.4 leaves determining that
+                # variate to the implementation, which must reject the
+                # document where it cannot; pyhs3 never determines it.
+                msg = (
+                    f"Distribution '{dist_name}' is paired with the in-line "
+                    f"value {datum}, but pyhs3 cannot determine the "
+                    f"distribution's single variate. Pair it with point data "
+                    f"whose 'axes' name the variate."
+                )
+                # The document's content, not an argument's type, is what
+                # pyhs3 cannot evaluate, as for point data without axes.
+                raise ValueError(msg)  # noqa: TRY004
+
             if entries is None:
                 # HFDC: log_prob uses the Poisson-only term here; the
                 # constraint terms are listed terms of their own.  Non-HFDC distributions

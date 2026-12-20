@@ -269,8 +269,8 @@ class Workspace(BaseModel):
         """
         axes = {
             axis.name
-            for datum in likelihood.data
-            if not isinstance(datum, str)
+            for datum in likelihood.data or []
+            if not isinstance(datum, str | float)
             for axis in datum.axes or []
         }
         for aux in likelihood.aux_distributions or []:
@@ -335,16 +335,21 @@ class Workspace(BaseModel):
                 f"Likelihood '{likelihood.name}' references unknown distributions"
             )
 
-        # Resolve data
+        # Resolve data; a pure model (data null) has none, and numbers given
+        # in-line stay numbers.
+        if likelihood.data is None:
+            return
         if self.data is not None:
-            resolved = self._resolve_fk_list(
-                likelihood.data,
-                self.data,
-                f"Likelihood '{likelihood.name}'",
-                "data",
-                errors,
+            likelihood.data = cast(
+                list[DataType | float],
+                self._resolve_fk_list(
+                    likelihood.data,
+                    self.data,
+                    f"Likelihood '{likelihood.name}'",
+                    "data",
+                    errors,
+                ),
             )
-            likelihood.data = Data(cast(list[DataType], resolved))
         else:
             errors.append(f"Likelihood '{likelihood.name}' references unknown data")
 
@@ -544,8 +549,9 @@ class Workspace(BaseModel):
                 categorical axis, which a model cannot use yet.
         """
         observables: dict[str, tuple[float, float]] = {}
-        for datum in likelihood.data:
-            if isinstance(datum, str):
+        for datum in likelihood.data or []:
+            # Unresolved references and numbers given in-line have no axes.
+            if isinstance(datum, str | float):
                 continue
             for axis in datum.axes or []:
                 if isinstance(axis, CategoricalAxis):

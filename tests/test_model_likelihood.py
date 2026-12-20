@@ -1058,6 +1058,46 @@ def test_log_prob_point_data_without_axes_raises():
         _ = model.log_prob
 
 
+def test_log_prob_inline_number_raises():
+    """An in-line number supplies the single variate, which pyhs3 cannot
+    determine; HS3 v0.3 section 2.4 then requires rejecting the document."""
+    ws = Workspace(
+        **{**_WS_POINT, "likelihoods": [{**_WS_POINT["likelihoods"][0], "data": [1.5]}]}
+    )
+    assert ws.likelihoods["L"].data == [1.5]
+    model = ws.model(ws.analyses["A"], progress=False)
+    with pytest.raises(ValueError, match=r"'g'.*in-line value 1\.5.*single variate"):
+        _ = model.log_prob
+
+
+class TestPureModel:
+    """A likelihood with ``data: null`` groups distributions without data."""
+
+    @pytest.fixture
+    def ws(self):
+        return Workspace(
+            **{
+                **_WS_POINT,
+                "data": [],
+                "likelihoods": [{"name": "L", "distributions": ["g"], "data": None}],
+            }
+        )
+
+    def test_builds_and_evaluates_its_distributions(self, ws):
+        model = ws.model(ws.analyses["A"], progress=False)
+        # Without data, x is a parameter like mu and s.
+        np.testing.assert_allclose(
+            model.logpdf("g", x=np.array(1.5), mu=np.array(0.0), s=np.array(1.0)),
+            norm.logpdf(1.5),
+        )
+
+    def test_log_prob_raises(self, ws):
+        """It has no terms until data is paired with its distributions."""
+        model = ws.model(ws.analyses["A"], progress=False)
+        with pytest.raises(RuntimeError, match=r"'L' is a pure model.*data"):
+            _ = model.log_prob
+
+
 def test_aux_distribution_on_an_observable_raises():
     """Names of an aux distribution take values from domains or the parameter
     point, never from the likelihood's data (HS3 v0.3, section 2.4)."""

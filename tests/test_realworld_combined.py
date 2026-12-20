@@ -56,18 +56,20 @@ def flattened_json(ws_json):
     return spec
 
 
+@pytest.fixture(scope="module")
+def models(ws_json, flattened_json):
+    """The models of the workspace and of its flattened copy."""
+    native = hs3.Workspace(**ws_json).model(
+        ANALYSIS, parameter_set="default_values", progress=False
+    )
+    flattened = hs3.Workspace(**flattened_json).model(
+        ANALYSIS, parameter_set="default_values", progress=False
+    )
+    return native, flattened
+
+
 class TestDiHiggsIssue41CombinedPdf:
     """The bbyy likelihood through ``CombinedPdf`` and ``combData``."""
-
-    @pytest.fixture(scope="class")
-    def models(self, ws_json, flattened_json):
-        native = hs3.Workspace(**ws_json).model(
-            ANALYSIS, parameter_set="default_values", progress=False
-        )
-        flattened = hs3.Workspace(**flattened_json).model(
-            ANALYSIS, parameter_set="default_values", progress=False
-        )
-        return native, flattened
 
     def test_combined_likelihood_has_the_free_parameters_of_its_channels(self, models):
         native, flattened = models

@@ -263,6 +263,25 @@ def setup(app: Sphinx) -> None:
     # Connected after sphinxcontrib-pydantic's own handler, so it runs after
     # that handler has written the root type line.
     app.connect("autodoc-process-docstring", _readable_root_type)
+    # Runs before doxylink's own builder-inited handler (default priority 500).
+    app.connect("builder-inited", _drop_stale_doxylink_cache, priority=400)
+
+
+def _drop_stale_doxylink_cache(app: Sphinx) -> None:
+    """Drop doxylink's cached ROOT mapping when the ROOT version changes.
+
+    doxylink caches the parsed tag file in the build environment under the
+    role name and rebuilds it only when the tag file is newer than the cache.
+    A tag file of another version can be older (switching back to a version
+    already on disk, or a file restored from a CI cache), which would keep the
+    previous version's mapping behind the new version's URLs.
+    """
+    env = app.env
+    if getattr(env, "pyhs3_root_doxygen_version", None) != _root_doxygen_version:
+        cache = getattr(env, "doxylink_cache", None)
+        if cache is not None:
+            cache.pop("root", None)
+        env.pyhs3_root_doxygen_version = _root_doxygen_version
 
 
 # Napoleon configuration for custom sections
@@ -271,12 +290,18 @@ napoleon_custom_sections = [
     ("ROOT Reference", "references_style"),
 ]
 
-# ROOT Doxygen cross-references
-_root_doxygen_version = "v636"
+# ROOT Doxygen cross-references. The version is set in
+# _scripts/ROOT_DOXYGEN_VERSION; _scripts/fetch_root_tag.py downloads the
+# matching tag file.
+_root_doxygen_version = (
+    (pathlib.Path(__file__).parent / "_scripts" / "ROOT_DOXYGEN_VERSION")
+    .read_text(encoding="utf-8")
+    .strip()
+)
 
 doxylink = {
     "root": (
-        str(pathlib.Path(__file__).parent / "ROOT.tag"),
+        str(pathlib.Path(__file__).parent / f"ROOT-{_root_doxygen_version}.tag"),
         f"https://root.cern/doc/{_root_doxygen_version}/",
     ),
 }
@@ -334,4 +359,12 @@ doxylink_parse_error_ignore_regexes = [
     "^Skipping function THnSparse::",
     "^Skipping function THnSparseT::",
     "^Skipping function TThreadTimer::",
+    # members declared through ROOT's deprecation macros
+    "R__DEPRECATED",
+    # Python signatures of the ML dataloader pythonization
+    "^Skipping function Py_ML::",
+    "^Skipping function RooAbsDataHelper::CallPartialUpdate",
+    "^Skipping function THnT?::",
+    "^Skipping function TMVA::Experimental::if",
+    "^Skipping function df042_ThreadSafeRNG.hxx::",
 ]

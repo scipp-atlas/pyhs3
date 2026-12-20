@@ -93,7 +93,8 @@ class PolynomialDist(Distribution):
 
     Parameters:
         x (str): Input variable name.
-        coefficients (list[str]): Array of coefficient parameter names.
+        coefficients (list[str | float]): Coefficients :math:`a_0, a_1, \ldots`,
+            each a parameter name or a number.
 
     Note:
         The degree of the polynomial is determined by the length of the coefficients array.
@@ -116,7 +117,7 @@ class PolynomialDist(Distribution):
 
     type: Literal["polynomial_dist"] = "polynomial_dist"
     x: str | float | int
-    coefficients: list[str]
+    coefficients: list[str | float | int]
 
     def likelihood(self, context: Context) -> TensorVar:
         """
@@ -154,7 +155,8 @@ class BernsteinPolyDist(Distribution):
 
     Parameters:
         x (str): Input variable name (should be normalized to [0,1]).
-        coefficients (list[str]): Array of coefficient parameter names.
+        coefficients (list[str | float]): Coefficients :math:`a_0, a_1, \ldots`,
+            each a parameter name or a number.
 
     Note:
         The input variable is expected to be normalized to the [0,1] interval.

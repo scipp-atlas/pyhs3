@@ -370,10 +370,14 @@ class Evaluable(NamedModel, ABC):
         # Handle union types (e.g., str | float, int | str, etc.)
         if get_origin(annotation) is types.UnionType:
             union_args = get_args(annotation)
-            # Check if union contains str and only numeric types
+            # Check if union contains str and only numeric types. None is
+            # allowed too: an optional parameter left at None is skipped by
+            # _auto_process_parameters.
             has_str = str in union_args
             has_numeric = any(t in (int, float) for t in union_args)
-            non_processable = any(t not in (str, int, float) for t in union_args)
+            non_processable = any(
+                t not in (str, int, float, types.NoneType) for t in union_args
+            )
             return has_str and has_numeric and not non_processable
 
         return False

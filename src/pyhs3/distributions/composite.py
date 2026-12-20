@@ -18,6 +18,7 @@ from pydantic import (
     field_serializer,
     field_validator,
     model_serializer,
+    model_validator,
 )
 
 from pyhs3.base import balanced_sum
@@ -163,10 +164,17 @@ class MixtureDist(Distribution):
     Parameters:
         coefficients (list[str]): Names of coefficient parameters.
         summands (list[str]): Names of component distributions.
-        extended (bool): Whether the mixture is extended (affects normalization).
-            Must be True for N coefficients, False for N-1 coefficients.
+        extended (bool): Whether the mixture is extended, i.e. carries a
+            Poisson term for the number of events with the coefficient sum as
+            its rate. Required for N coefficients, where it alone decides; with
+            N coefficients and ``extended=False`` the coefficients sum to
+            (approximately) one. Must be False for N-1 coefficients, where it
+            may be omitted.
         ref_coef_norm (list[str] | None): Optional list of coefficient names for custom normalization.
             Only valid when using N coefficients (extended=True).
+
+    HS3 Reference:
+        :external+hs3:ref:`mixture_dist <hs3.sec:mixture-distribution>`
 
     ROOT Reference:
         :root:`RooAddPdf`
@@ -270,34 +278,33 @@ class MixtureDist(Distribution):
 
         return coefficients
 
-    @field_validator("extended", mode="after")
-    @classmethod
-    def validate_extended_matches_coefficients(
-        cls, extended: bool, info: ValidationInfo
-    ) -> bool:
-        """Validate that extended matches coefficient configuration."""
-        # Get summands and coefficients from the values being validated
-        summands = info.data.get("summands", [])
-        coefficients = info.data.get("coefficients", [])
-        n_coeffs = len(coefficients)
-        n_summands = len(summands)
+    @model_validator(mode="after")
+    def validate_extended_matches_coefficients(self) -> MixtureDist:
+        """Validate that extended matches coefficient configuration.
 
-        # Validate extended matches coefficient configuration
+        HS3 v0.3 requires ``extended`` when there are as many coefficients as
+        summands, and requires it to be false, if given, with one coefficient
+        fewer; see
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md
+        """
+        n_coeffs = len(self.coefficients)
+        n_summands = len(self.summands)
+
         if n_coeffs == n_summands:
-            if not extended:
+            if "extended" not in self.model_fields_set:
                 msg = (
-                    f"extended must be True when N coefficients = N summands "
+                    f"extended is required when N coefficients = N summands "
                     f"({n_coeffs} coefficients, {n_summands} summands)."
                 )
                 raise ValueError(msg)
-        elif extended:
+        elif self.extended:
             msg = (
                 f"extended must be False when N-1 coefficients with N summands "
                 f"({n_coeffs} coefficients, {n_summands} summands)."
             )
             raise ValueError(msg)
 
-        return extended
+        return self
 
     def likelihood(self, context: Context) -> TensorVar:
         """

@@ -39,6 +39,9 @@ class GaussianDist(SampleableDistribution):
 
         f(x; \mu, \sigma) = \frac{1}{\sigma\sqrt{2\pi}} \exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)
 
+    The HS3 type is ``gaussian_dist`` or, equivalently, ``normal_dist``; the
+    type a document uses is kept when the distribution is dumped.
+
     Parameters:
         mean (str): Parameter name for the mean (μ).
         sigma (str): Parameter name for the standard deviation (sigma).
@@ -48,7 +51,7 @@ class GaussianDist(SampleableDistribution):
         :ref:`hs3:hs3.gaussiannormal-distribution`
     """
 
-    type: Literal["gaussian_dist"] = "gaussian_dist"
+    type: Literal["gaussian_dist", "normal_dist"] = "gaussian_dist"
     mean: str | float | int
     sigma: str | float | int
     x: str | float | int
@@ -366,17 +369,30 @@ class PoissonDist(SampleableDistribution):
 
     .. math::
 
-        P(k; \lambda) = \frac{\lambda^k e^{-\lambda}}{k!}
+        P(x; \lambda) = \frac{1}{\mathcal{M}}
+        \exp\left(x \ln\lambda - \lambda - \ln\Gamma(x+1)\right)
+
+    where :math:`\mathcal{M}` is the sum of the mass function over the integers
+    in the domain of ``x`` (1 when the domain holds every non-negative
+    integer), not its integral; see ``_normalization_integral``.
+
+    The HS3 type is ``poisson_dist`` or ``poisson_continuous_dist``; the type a
+    document uses is kept when the distribution is dumped. HS3 defines
+    ``poisson_dist`` for non-negative integer ``x`` and
+    ``poisson_continuous_dist`` for non-negative real ``x``, such as the counts
+    of an Asimov data set or the auxiliary observations of constraint terms;
+    both evaluate the expression above.
 
     Parameters:
         mean (str): Parameter name for the rate parameter (λ).
-        x (str): Input variable name (discrete count).
+        x (str): Input variable name (count).
 
     HS3 Reference:
-        :ref:`hs3:hs3.dist:poisson`
+        :ref:`hs3:hs3.dist:poisson`,
+        :ref:`hs3:hs3.dist:poisson-continuous`
     """
 
-    type: Literal["poisson_dist"] = "poisson_dist"
+    type: Literal["poisson_dist", "poisson_continuous_dist"] = "poisson_dist"
     mean: str | float | int
     x: str | float | int
 
@@ -450,6 +466,91 @@ class PoissonDist(SampleableDistribution):
             Poisson.logpdf(
                 context[self._parameters["x"]],
                 context[self._parameters["mean"]],
+            ),
+        )
+
+    def _normalization_integral(
+        self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
+    ) -> TensorVar | None:
+        r"""
+        Sum of the probability mass function over the integers in the domain.
+
+        HS3 normalizes ``poisson_dist`` and ``poisson_continuous_dist`` by the
+        sum of the mass function over the integers :math:`k` with
+        :math:`\text{lower} \le k \le \text{upper}`, clipped to the
+        natural support :math:`k \ge 0`, not by its integral. With
+        :math:`k_\text{lo} = \max(\lceil\text{lower}\rceil, 0)` and
+        :math:`k_\text{hi} = \lfloor\text{upper}\rfloor`, the sum is a
+        difference of the Poisson CDF :math:`F` or of its survival function
+        :math:`S = 1 - F`, both from ``pytensor_distributions.poisson``:
+
+        .. math::
+
+            \mathcal{M} = F(k_\text{hi}; \lambda) - F(k_\text{lo} - 1; \lambda)
+                         = S(k_\text{lo} - 1; \lambda) - S(k_\text{hi}; \lambda).
+
+        A window holding no integer (:math:`k_\text{lo} > k_\text{hi}`) gives
+        0 in either form. The CDF form is used when the window's midpoint lies
+        below :math:`\lambda` and the survival form otherwise, so that the two
+        terms are never both close to one, where their difference would lose
+        its significant digits. A window far in either tail still gives a sum
+        that can underflow to 0, and the normalized density is then infinite.
+
+        The bounds are substituted into the observable's view, so the result
+        has the view's shape with every axis of length 1, as for the base-class
+        integral.
+
+        Returns None, deferring to the base class, when the observable is not
+        this distribution's ``x``.
+
+        See https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+
+        Args:
+            context: Mapping of names to pytensor variables.
+            obs_name: Name of the observable to sum over.
+            lower: Lower bound of the domain.
+            upper: Upper bound of the domain.
+
+        Returns:
+            Symbolic normalization sum, or None for the base-class fallback.
+
+        Raises:
+            NotImplementedError: If ``mean`` is built from ``x``, for which the
+                sum has no closed form here.
+        """
+        if obs_name != self._parameters["x"]:
+            return None
+        if self._depends_on_observable(context, obs_name, ("mean",)):
+            msg = (
+                f"{self.type} {self.name!r}: the mean depends on its variate "
+                f"{obs_name!r}, so its normalization sum over the integers of "
+                f"the domain is not supported."
+            )
+            raise NotImplementedError(msg)
+
+        leaf = context.parameters[obs_name]
+        view = context[self._parameters["x"]]
+        mean = context[self._parameters["mean"]]
+
+        # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
+        lower_t = pt.as_tensor_variable([lower], dtype=leaf.dtype)
+        upper_t = pt.as_tensor_variable([upper], dtype=leaf.dtype)
+        k_lo = pt.maximum(pt.ceil(substitute_variable(view, leaf, lower_t)), 0.0)
+        k_hi = pt.floor(substitute_variable(view, leaf, upper_t))
+        # P(K > k_hi); upstream sf has a NaN d/d(mean) at k_hi = inf, so a
+        # finite placeholder stands in for it in the unused branch.
+        unbounded = pt.isinf(k_hi)
+        sf_above = pt.switch(
+            unbounded, 0.0, Poisson.sf(pt.switch(unbounded, 0.0, k_hi), mean)
+        )
+
+        upper_tail = (k_lo + k_hi) > 2.0 * mean
+        return cast(
+            TensorVar,
+            pt.switch(
+                upper_tail,
+                Poisson.sf(k_lo - 1.0, mean) - sf_above,
+                Poisson.cdf(k_hi, mean) - Poisson.cdf(k_lo - 1.0, mean),
             ),
         )
 
@@ -802,18 +903,18 @@ class LandauDist(Distribution):
     different expressions on ``v < -5.5``, ``[-5.5, -1)``, ``[-1, 1)``,
     ``[1, 5)``, ``[5, 12)``, ``[12, 50)``, ``[50, 300)`` and ``v >= 300``.
 
-    Parameter mapping: ``mean`` is the location parameter of the distribution,
+    Parameter mapping: ``mu`` is the location parameter of the distribution,
     not its mean (the Landau distribution has no finite mean) and not its most
     probable value. The mode lies at :math:`\mu - 0.22278\,\sigma`. The pyhs3
     parameters map onto ROOT's ``RooLandau(x, mean, sigma)`` and
-    ``TMath::Landau(x, mean, sigma)`` unchanged. ``scipy.stats.landau`` uses a
-    different standardization (its variable is rescaled by :math:`2/\pi` and
-    shifted by :math:`\ln(\pi/2)`), so the mapping is
-    ``loc = mean + sigma * log(pi / 2)`` and ``scale = sigma * pi / 2``.
+    ``TMath::Landau(x, mean, sigma)`` with ``mean = mu``. ``scipy.stats.landau``
+    uses a different standardization (its variable is rescaled by :math:`2/\pi`
+    and shifted by :math:`\ln(\pi/2)`), so the mapping is
+    ``loc = mu + sigma * log(pi / 2)`` and ``scale = sigma * pi / 2``.
 
     Parameters:
         x (str): Input variable name.
-        mean (str): Location parameter.
+        mu (str): Location parameter.
         sigma (str): Scale parameter, must be positive.
 
     Note:
@@ -821,7 +922,7 @@ class LandauDist(Distribution):
         observable view broadcast against parameter batches in the usual way.
 
     HS3 Reference:
-        Note: Landau distribution is not explicitly defined in the current HS3 specification.
+        :external+hs3:ref:`landau_dist <hs3.landau-distribution>`
 
     ROOT Reference:
         :root:`RooLandau`
@@ -829,7 +930,7 @@ class LandauDist(Distribution):
 
     type: Literal["landau_dist"] = "landau_dist"
     x: str | float | int
-    mean: str | float | int
+    mu: str | float | int
     sigma: str | float | int
 
     def likelihood(self, context: Context) -> TensorVar:
@@ -869,10 +970,10 @@ class LandauDist(Distribution):
             Landau log-PDF.
         """
         x = context[self._parameters["x"]]
-        mean = context[self._parameters["mean"]]
+        mu = context[self._parameters["mu"]]
         sigma = context[self._parameters["sigma"]]
 
-        return cast(TensorVar, _landau_log_density((x - mean) / sigma) - pt.log(sigma))
+        return cast(TensorVar, _landau_log_density((x - mu) / sigma) - pt.log(sigma))
 
 
 class GenNormalDist(Distribution):
@@ -1037,8 +1138,10 @@ class GenNormalDist(Distribution):
 # Registry of basic distributions
 distributions: dict[str, type[Distribution]] = {
     "gaussian_dist": GaussianDist,
+    "normal_dist": GaussianDist,
     "uniform_dist": UniformDist,
     "poisson_dist": PoissonDist,
+    "poisson_continuous_dist": PoissonDist,
     "exponential_dist": ExponentialDist,
     "lognormal_dist": LogNormalDist,
     "generalized_normal_dist": GenNormalDist,

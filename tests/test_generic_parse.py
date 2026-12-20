@@ -710,13 +710,13 @@ class TestExpressionCodeInjection:
         assert calls == []
 
     def test_workspace_with_injection_fails_to_load(self):
-        """A generic_function carrying the payload fails validation instead of running it."""
+        """A generic function carrying the payload fails validation instead of running it."""
         spec = {
             "metadata": {"hs3_version": "0.2"},
             "functions": [
                 {
                     "name": "mu2",
-                    "type": "generic_function",
+                    "type": "generic",
                     "expression": "Symbol.__new__.__globals__['__builtins__']['__import__']('os').getpid()*0 + 2*mu",
                 }
             ],

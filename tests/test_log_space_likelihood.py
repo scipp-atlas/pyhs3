@@ -705,7 +705,7 @@ class TestLandauLogLikelihood:
     )
     def test_matches_log_of_likelihood(self, x, mean, sigma):
         """log_likelihood equals log(likelihood) at ordinary parameter points."""
-        dist = LandauDist(name="landau", x="x", mean="mean", sigma="sigma")
+        dist = LandauDist(name="landau", x="x", mu="mean", sigma="sigma")
         context = Context({"x": _c(x), "mean": _c(mean), "sigma": _c(sigma)})
         log_val = float(pytensor.function([], dist.log_likelihood(context))())
         prob_val = float(pytensor.function([], dist.likelihood(context))())
@@ -713,7 +713,7 @@ class TestLandauLogLikelihood:
 
     def test_finite_deep_in_tail_while_likelihood_underflows(self):
         """z = (x-mean)/sigma = -100 deep in the left tail: likelihood underflows, log_likelihood stays finite."""
-        dist = LandauDist(name="landau", x="x", mean="mean", sigma="sigma")
+        dist = LandauDist(name="landau", x="x", mu="mean", sigma="sigma")
         context = Context({"x": _c(-100.0), "mean": _c(0.0), "sigma": _c(1.0)})
         prob_val = float(pytensor.function([], dist.likelihood(context))())
         log_val = float(pytensor.function([], dist.log_likelihood(context))())

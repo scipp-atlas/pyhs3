@@ -116,6 +116,10 @@ Distributions
    LandauDist
    MixtureDist
    ProductDist
+   CombinedDist
+   composite.CombinedDistComponent
+   ArrayDist
+   composite.ArrayDistComponent
    HistogramDist
    histogram.HistogramData
    GenericDist
@@ -240,6 +244,9 @@ Data
    PointData
    UnbinnedData
    BinnedData
+   CombinedData
+   CombinedDataComponent
+   check_selection_keys
    GaussianUncertainty
 
 Parsing

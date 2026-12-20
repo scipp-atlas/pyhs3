@@ -13,7 +13,8 @@ grammar of HS3 v0.3 (spec section 3.1):
 - comparisons ``==`` and ``!=`` (to within four units in the last place),
   ``===`` and ``!==`` (exact), and ``< <= > >=``;
 - the logical operators ``!``, ``&&`` and ``||``, which take booleans;
-- ``ifelse(condition, result_if_true, result_if_false)``;
+- ``ifelse(condition, result_if_true, result_if_false)``, whose condition is
+  a boolean;
 - the functions ``exp``, ``log``, ``sqrt``, ``abs``, ``floor``, ``ceil``,
   ``pow``, ``min``, ``max``, ``sin``, ``cos``, ``tan``, ``asin``, ``acos``,
   ``atan`` and ``erf``, with no space between the name and ``(``.
@@ -245,6 +246,21 @@ def _isclose(a: Any, b: Any) -> Any:
     return pt.math.isclose(a, b, rtol=4 * np.finfo(np.float64).eps, atol=0.0)  # type: ignore[no-untyped-call]
 
 
+def _ifelse(condition: Any, if_true: Any, if_false: Any) -> Any:
+    """The grammar's ``ifelse``, elementwise and evaluating both branches.
+
+    The condition must be boolean, as the operands of ``!``, ``&&`` and ``||``
+    are; PyTensor's ``switch`` alone would take a nonzero number as true.
+
+    Raises:
+        TypeError: If the condition is not boolean.
+    """
+    if condition.dtype != "bool":
+        msg = f"the condition of ifelse must be boolean, not {condition.dtype}"
+        raise TypeError(msg)
+    return pt.switch(condition, if_true, if_false)
+
+
 def sympy_to_pytensor(
     sympy_expr: sp.Expr,
     variables: list[pt.variable.TensorVariable[TensorType, Any]],
@@ -281,7 +297,7 @@ def sympy_to_pytensor(
             "asin": pt.math.arcsin,
             "acos": pt.math.arccos,
             "atan": pt.math.arctan,
-            "ifelse": pt.switch,
+            "ifelse": _ifelse,
             "and_": pt.math.and_,
             "or_": pt.math.or_,
             "invert": pt.math.invert,

@@ -988,7 +988,6 @@ class TestHS3ExpressionGrammar:
             pytest.param("EULER*e", {"e": 2.0}, 2.0 * math.e, id="EULER-and-e"),
             pytest.param("true*x", {"true": 2.0, "x": 3.0}, 6.0, id="true"),
             pytest.param("x < lt", {"x": 1.0, "lt": 2.0}, 1.0, id="lt"),
-            pytest.param("ifelse(x, 1, 2)*x", {"x": 3.0}, 3.0, id="numeric-condition"),
         ],
     )
     def test_other_names_are_parameters(self, expr_str, values, expected):
@@ -1053,4 +1052,32 @@ class TestHS3ExpressionGrammar:
     def test_logical_operator_on_number_is_rejected(self, expr_str):
         """The logical operators take booleans, so a number operand fails to convert."""
         with pytest.raises(ExpressionEvaluationError, match="Failed to convert"):
+            _evaluate(expr_str, x=1.0)
+
+    @pytest.mark.parametrize(
+        ("expr_str", "expected"),
+        [
+            pytest.param("ifelse(x > 0, 1, 2)", 1.0, id="comparison"),
+            pytest.param("ifelse(TRUE, 1, 2)", 1.0, id="TRUE"),
+            pytest.param("ifelse(x > 0 && x < 2, 1, 2)", 1.0, id="logical"),
+            pytest.param("ifelse(!(x > 0), 1, 2)", 2.0, id="not"),
+        ],
+    )
+    def test_ifelse_takes_a_boolean_condition(self, expr_str, expected):
+        """The condition of ``ifelse`` is a boolean expression."""
+        assert _evaluate(expr_str, x=1.0) == expected
+
+    @pytest.mark.parametrize(
+        "expr_str",
+        [
+            pytest.param("ifelse(x, 1, 2)", id="parameter"),
+            pytest.param("ifelse(1, 1, 2)", id="literal"),
+            pytest.param("ifelse(x - 1, 1, 2)", id="arithmetic"),
+        ],
+    )
+    def test_ifelse_on_number_is_rejected(self, expr_str):
+        """Like ``!``, ``&&`` and ``||``, ``ifelse`` rejects a number condition."""
+        with pytest.raises(
+            ExpressionEvaluationError, match="condition of ifelse must be boolean"
+        ):
             _evaluate(expr_str, x=1.0)

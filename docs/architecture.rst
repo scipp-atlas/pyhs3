@@ -150,7 +150,12 @@ Expression Parsing
 
 ``src/pyhs3/generic_parse.py`` turns the expression strings of generic
 functions and distributions into PyTensor ops. This allows users to specify
-custom mathematical expressions in HS3 JSON.
+custom mathematical expressions in HS3 JSON. The HS3 grammar is a Lark grammar,
+``src/pyhs3/generic_expression.lark``, with one rule per precedence level. Lark's
+LALR parser reads each expression, and a transformer builds the SymPy expression
+as the parser matches each rule, so no expression is ever evaluated as Python.
+The comparison and logical operators become unevaluated SymPy functions named
+after their PyTensor ops, and ``sympy.lambdify`` maps every function to its op.
 
 HistFactory Support
 -------------------

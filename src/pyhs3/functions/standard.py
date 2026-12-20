@@ -180,9 +180,9 @@ class GenericFunction(GenericExpressionMixin, Function):
     """
     Generic function with custom mathematical expression.
 
-    Evaluates arbitrary mathematical expressions using SymPy parsing
-    and PyTensor computation. Supports common mathematical operations
-    including arithmetic, trigonometric, exponential, and logarithmic functions.
+    Evaluates a mathematical expression written in the HS3 generic expression
+    grammar (see :mod:`pyhs3.generic_parse`): arithmetic, comparisons, logical
+    operators, ``ifelse`` and the grammar's functions and constants.
 
     The expression is parsed once during initialization and converted to
     a PyTensor computation graph for efficient evaluation.
@@ -192,7 +192,7 @@ class GenericFunction(GenericExpressionMixin, Function):
         expression (str): Mathematical expression string to evaluate.
 
     Examples:
-        >>> func = GenericFunction(name="quadratic", expression="x**2 + 2*x + 1")
+        >>> func = GenericFunction(name="quadratic", expression="x^2 + 2*x + 1")
         >>> func = GenericFunction(name="sinusoid", expression="sin(x) * exp(-t)")
 
     HS3 Reference:

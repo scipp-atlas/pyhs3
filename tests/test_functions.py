@@ -409,7 +409,7 @@ class TestGenericFunction:
     @pytest.mark.parametrize(
         ("expression", "x_val", "expected"),
         [
-            pytest.param("x**2 + 1", 3.0, 10.0, id="polynomial"),
+            pytest.param("x^2 + 1", 3.0, 10.0, id="polynomial"),
             pytest.param("2*x", 5.0, 10.0, id="linear"),
             pytest.param("exp(x)", 0.0, 1.0, id="exponential_zero"),
             pytest.param("exp(x)", 1.0, np.e, id="exponential_one"),
@@ -441,9 +441,7 @@ class TestGenericFunction:
                 7.0,
                 id="linear_combination",
             ),
-            pytest.param(
-                "x**2 + y**2", {"x": 3.0, "y": 4.0}, 25.0, id="sum_of_squares"
-            ),
+            pytest.param("x^2 + y^2", {"x": 3.0, "y": 4.0}, 25.0, id="sum_of_squares"),
             pytest.param(
                 "sin(x) + cos(y)", {"x": 0.0, "y": 0.0}, 1.0, id="trig_combination"
             ),
@@ -479,7 +477,7 @@ class TestGenericFunction:
     @pytest.mark.parametrize(
         ("expression", "expected_params"),
         [
-            pytest.param("x**2", ["x"], id="single_variable"),
+            pytest.param("x^2", ["x"], id="single_variable"),
             pytest.param(
                 "a*x + b*y + c", ["a", "b", "c", "x", "y"], id="multiple_variables"
             ),
@@ -1391,7 +1389,7 @@ class TestFunctions:
         """Test Functions with mixed function types."""
         functions_config = [
             {"name": "prod", "type": "product", "factors": ["a", "b"]},
-            {"name": "gen", "type": "generic", "expression": "x**2"},
+            {"name": "gen", "type": "generic", "expression": "x^2"},
             {
                 "name": "interp",
                 "type": "interpolation",
@@ -1471,7 +1469,7 @@ class TestFunctionIntegration:
     def test_product_of_generic_functions(self):
         """Test ProductFunction that depends on GenericFunction results."""
         # Create a generic function that computes x^2
-        generic_func = GenericFunction(name="square", expression="x**2")
+        generic_func = GenericFunction(name="square", expression="x^2")
 
         # Create a product function that multiplies two results
         product_func = ProductFunction(name="product", factors=["val1", "val2"])

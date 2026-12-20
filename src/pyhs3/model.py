@@ -28,6 +28,7 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
+from pyhs3.base import HasInternalNodes
 from pyhs3.compiled import CompiledNLL, compile_nll
 from pyhs3.context import Context
 from pyhs3.data import BinnedData
@@ -181,8 +182,20 @@ class Model:
             )
             for name, (lower, upper) in (observables or {}).items()
         }
-        self._distribution_objects = (
-            distributions  # Store original distribution objects
+        # Store original distribution objects, with the distributions they
+        # hold as internal nodes of the dependency graph (the factors of an
+        # array_dist), so that every distribution node is found by name.
+        self._distribution_objects = Distributions(
+            [
+                *distributions,
+                *(
+                    node
+                    for dist in distributions
+                    if isinstance(dist, HasInternalNodes)
+                    for node in dist.get_internal_nodes()
+                    if isinstance(node, Distribution)
+                ),
+            ]
         )
         self._function_objects = functions  # Store original function objects
         self.parameters: dict[str, TensorVar] = {}
@@ -1492,7 +1505,7 @@ class Model:
                         self._build_function_family(family, context, functions_by_name)
                         if issubclass(family.kind, BatchableFunction)
                         else self._build_distribution_family(
-                            family, context, distributions
+                            family, context, self._distribution_objects
                         )
                     )
                     progress_bar.advance(task)
@@ -1513,7 +1526,9 @@ class Model:
                     # recorded by _build_distribution_family.
                     family_built = family_outputs.pop(node_name, None)
                     built = (
-                        self._build_distribution_node(node_name, distributions, context)
+                        self._build_distribution_node(
+                            node_name, self._distribution_objects, context
+                        )
                         if family_built is None
                         else family_built
                     )

@@ -9,7 +9,7 @@ from __future__ import annotations
 import inspect
 import types
 from abc import ABC, abstractmethod
-from typing import Any, cast, get_args, get_origin
+from typing import Any, Self, cast, get_args, get_origin
 
 import pytensor.tensor as pt
 from pydantic import ConfigDict, Field, PrivateAttr, model_validator
@@ -326,6 +326,31 @@ class Evaluable(NamedModel, ABC):
             i += 1
         return result
 
+    def renamed_internal(self, name: str) -> Self:
+        """A copy named ``name``, its parameters processed again under that name.
+
+        The name of an object the document defines is an identifier. An
+        internal node of another component, such as a factor of an
+        ``array_dist``, is no such object, and a name that is no identifier
+        keeps it apart from every name of the document. The copy is not
+        validated again, so ``name`` is not checked, and the names of its
+        constants derive from ``name``. Only parameters that the automatic
+        processing handles are processed again.
+
+        >>> from pyhs3.distributions import GaussianDist
+        >>> factor = GaussianDist(name="g", x="x", mean="mu", sigma=1.0)
+        >>> sorted(factor.renamed_internal("g[x]").constants)
+        ['constant_g[x]_sigma']
+        """
+        copy = self.model_copy(update={"name": name})
+        # The copy is an instance of this class, whose state it resets.
+        # pylint: disable=protected-access
+        copy._parameters = {}
+        copy._constants_values = {}
+        copy._constants_cache = None
+        copy._process_parameters()
+        return copy
+
     @model_validator(mode="after")
     def _auto_process_parameters(self) -> Evaluable:
         """
@@ -337,7 +362,11 @@ class Evaluable(NamedModel, ABC):
         # Skip if already processed (allow manual override)
         if self._parameters:
             return self
+        self._process_parameters()
+        return self
 
+    def _process_parameters(self) -> None:
+        """Process the parameters of every field the automatic processing handles."""
         # Build excluded fields from base Evaluable class
         excluded_fields = {
             name
@@ -357,8 +386,6 @@ class Evaluable(NamedModel, ABC):
                 continue
 
             self._process_field(field_name, field_info, field_value)
-
-        return self
 
     def _should_skip_field(
         self, field_name: str, field_info: Any, excluded_fields: set[str]

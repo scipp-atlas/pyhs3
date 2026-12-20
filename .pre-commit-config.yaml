@@ -63,6 +63,7 @@ repos:
           - "pytensor >= 2.33.0"
           - rustworkx
           - sympy
+          - lark
           - pydantic
           - hist
           - pytensor_distributions

@@ -28,6 +28,7 @@ ProcessNormalizationFunction = standard.ProcessNormalizationFunction
 CMSAsymPowFunction = standard.CMSAsymPowFunction
 HistogramFunction = standard.HistogramFunction
 RooRecursiveFractionFunction = standard.RooRecursiveFractionFunction
+HistFactoryFunction = standard.HistFactoryFunction
 
 
 # Combine all function registries

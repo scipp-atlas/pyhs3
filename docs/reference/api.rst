@@ -91,6 +91,7 @@ Functions
    GenericFunction
    InterpolationFunction
    ProcessNormalizationFunction
+   HistFactoryFunction
 
 Distributions
 -------------

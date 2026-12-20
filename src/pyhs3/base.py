@@ -56,7 +56,7 @@ def find_field_definition_line(cls: type, field_name: str) -> str | None:
 
 
 class HasInternalNodes(ABC):
-    """Base class for distributions that can provide internal nodes for dependency graphs."""
+    """Base class for functions and distributions that provide internal nodes for dependency graphs."""
 
     @abstractmethod
     def get_internal_nodes(self) -> list[Any]:

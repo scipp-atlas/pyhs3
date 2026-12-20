@@ -233,10 +233,10 @@ def _collect_all_entities(functions: Any, distributions: Any) -> list[Any]:
     Collect functions, distributions, and any internal nodes they expose.
 
     Calls ``get_internal_nodes()`` exactly once per ``HasInternalNodes``
-    distribution, so callers that need the internal nodes for more than one
-    purpose (e.g. both entity-type mapping and edge building) should collect
-    them once here and reuse the result, rather than looping over
-    ``distributions`` again.
+    function or distribution, so callers that need the internal nodes for
+    more than one purpose (e.g. both entity-type mapping and edge building)
+    should collect them once here and reuse the result, rather than looping
+    over the entities again.
 
     Args:
         functions: Collection of function definitions
@@ -246,9 +246,9 @@ def _collect_all_entities(functions: Any, distributions: Any) -> list[Any]:
         List of functions, distributions, and their internal nodes (e.g. modifiers).
     """
     all_entities = list(functions) + list(distributions)
-    for dist in distributions:
-        if isinstance(dist, HasInternalNodes):
-            all_entities.extend(dist.get_internal_nodes())
+    for entity in [*functions, *distributions]:
+        if isinstance(entity, HasInternalNodes):
+            all_entities.extend(entity.get_internal_nodes())
     return all_entities
 
 

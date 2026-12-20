@@ -8,7 +8,6 @@ between parameters, functions, and distributions in HS3 models.
 from __future__ import annotations
 
 import logging
-from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -16,33 +15,15 @@ from typing import Any, TypeVar, cast
 
 import rustworkx as rx
 
-from pyhs3.base import Evaluable
+from pyhs3.base import Evaluable, HasDependencies, HasInternalNodes
 from pyhs3.distributions.core import BatchableDistribution, Distribution
 from pyhs3.exceptions import DuplicateEntityError
 from pyhs3.functions.core import BatchableFunction
 from pyhs3.typing.aliases import EntityType, TensorVar
 
-# Import after defining the ABCs to avoid circular imports
 T = TypeVar("T")
 
 log = logging.getLogger(__name__)
-
-
-class HasInternalNodes(ABC):
-    """Base class for distributions that can provide internal nodes for dependency graphs."""
-
-    @abstractmethod
-    def get_internal_nodes(self) -> list[Any]:
-        """Return internal nodes that should be included in the dependency graph."""
-
-
-class HasDependencies(ABC):
-    """Base class for entities that declare parameter dependencies."""
-
-    @property
-    @abstractmethod
-    def dependencies(self) -> set[str]:
-        """Return the set of parameter names this entity depends on."""
 
 
 class NamedDiGraph:

@@ -55,6 +55,23 @@ def find_field_definition_line(cls: type, field_name: str) -> str | None:
     return None
 
 
+class HasInternalNodes(ABC):
+    """Base class for distributions that can provide internal nodes for dependency graphs."""
+
+    @abstractmethod
+    def get_internal_nodes(self) -> list[Any]:
+        """Return internal nodes that should be included in the dependency graph."""
+
+
+class HasDependencies(ABC):
+    """Base class for entities that declare parameter dependencies."""
+
+    @property
+    @abstractmethod
+    def dependencies(self) -> set[str]:
+        """Return the set of parameter names this entity depends on."""
+
+
 class Evaluable(NamedModel, ABC):
     """Base class for HS3 distributions and functions with automatic parameter preprocessing.
 

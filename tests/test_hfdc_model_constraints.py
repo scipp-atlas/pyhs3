@@ -88,7 +88,7 @@ def _simple_workspace(channels: list[dict], params: list[dict]) -> Workspace:
                 )
             ]
         ),
-        domains=Domains([ProductDomain(name="default")]),
+        domains=Domains([ProductDomain(name="default_domain")]),
         parameter_points=ParameterPoints(
             [
                 ParameterSet(

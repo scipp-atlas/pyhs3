@@ -431,11 +431,11 @@ def random_points(ws: Workspace, seed: int, n: int = 4) -> list[dict[str, float]
     likelihood as constants.
     """
     rng = np.random.default_rng(seed)
-    domain = ws.domains[measurement(ws)]
+    domain = ws.domains[f"{measurement(ws)}_domain"]
     points = []
     for _ in range(n):
         point = {}
-        for p in ws.parameter_points[measurement(ws)]:
+        for p in ws.parameter_points[f"{measurement(ws)}_init"]:
             lo, hi = domain[p.name]
             point[p.name] = (
                 p.value if p.const else lo + (hi - lo) * rng.uniform(0.3, 0.7)
@@ -484,14 +484,14 @@ def pyhs3_expected(ws: Workspace, channel: str, point: dict[str, float]):
 def test_suggested_init(models):
     pyhf_model, _, ws, _ = models
     expected = by_name(pyhf_model, pyhf_model.config.suggested_init())
-    point = ws.parameter_points[measurement(ws)]
+    point = ws.parameter_points[f"{measurement(ws)}_init"]
     assert {p.name: p.value for p in point} == pytest.approx(expected, rel=RTOL)
 
 
 def test_suggested_bounds(models):
     pyhf_model, _, ws, _ = models
     expected = by_name(pyhf_model, pyhf_model.config.suggested_bounds())
-    domain = ws.domains[measurement(ws)]
+    domain = ws.domains[f"{measurement(ws)}_domain"]
     assert set(domain.axis_names) == set(expected)
     for name, (lo, hi) in expected.items():
         assert domain[name] == pytest.approx((lo, hi), rel=RTOL)
@@ -500,7 +500,7 @@ def test_suggested_bounds(models):
 def test_suggested_fixed(models):
     pyhf_model, _, ws, _ = models
     expected = by_name(pyhf_model, pyhf_model.config.suggested_fixed())
-    point = ws.parameter_points[measurement(ws)]
+    point = ws.parameter_points[f"{measurement(ws)}_init"]
     assert {p.name: p.const for p in point} == expected
 
 
@@ -544,7 +544,7 @@ def assert_expected_data_matches(pyhf_model, model, point: dict[str, float]) -> 
 def test_model_expected_data_at_init(models):
     pyhf_model, _, ws, _ = models
     model = ws.model(ws.analyses[measurement(ws)], progress=False)
-    init = {p.name: p.value for p in ws.parameter_points[measurement(ws)]}
+    init = {p.name: p.value for p in ws.parameter_points[f"{measurement(ws)}_init"]}
     assert_expected_data_matches(pyhf_model, model, init)
 
 
@@ -558,7 +558,7 @@ def test_model_expected_data_random_points(models, seed):
 
 def test_logpdf_at_init(models):
     pyhf_model, data, ws, offset = models
-    init = {p.name: p.value for p in ws.parameter_points[measurement(ws)]}
+    init = {p.name: p.value for p in ws.parameter_points[f"{measurement(ws)}_init"]}
     assert compiled_logpdf(ws)(init) == pytest.approx(
         pyhf_logpdf(pyhf_model, data, init) - offset, rel=RTOL
     )

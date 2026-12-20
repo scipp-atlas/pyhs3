@@ -78,6 +78,17 @@ This is also why a minimal workspace with only a ``distributions`` list
 still builds a working model: the parameters it references did not need to
 be declared anywhere else, only used.
 
+Resolving a reference by name only works because a name means one thing.
+HS3 puts the names of distributions, functions, data, likelihoods, domains,
+parameter points and parameters in one `global namespace
+<https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/1_introduction.md>`_,
+so :class:`~pyhs3.Workspace` rejects a document that defines a name twice,
+including a domain axis that lists a parameter under the name of a function.
+Analyses are outside that namespace: an analysis can share its likelihood's
+name. The names an expression can refer to (parameters, variables,
+functions and distributions) must also be identifiers that the expression
+grammar does not reserve, see :func:`~pyhs3.identifiers.check_identifier`.
+
 Observables and vectorization
 --------------------------------
 

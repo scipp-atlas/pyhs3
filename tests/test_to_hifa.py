@@ -658,6 +658,10 @@ class TestUnsupportedContent:
         hs3["functions"] = [
             {"name": "mu", "type": "product", "factors": ["mu_a", "mu_b"]}
         ]
+        # A domain axis would list 'mu' as a parameter, a second definition of
+        # the function's name in the global namespace.
+        for domain in hs3["domains"]:
+            domain["axes"] = [a for a in domain["axes"] if a["name"] != "mu"]
         with pytest.raises(ValueError, match=r"'mu' is a function"):
             convert(hs3, poi="mu_a")
 

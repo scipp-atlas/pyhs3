@@ -14,6 +14,7 @@ from pydantic import Field, PrivateAttr, model_validator
 from pyhs3.axes import CategoricalAxis, DomainAxes, DomainAxis, FixedAxis
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.exceptions import custom_error_msg
+from pyhs3.identifiers import check_identifier
 
 
 class Domain(NamedModel):
@@ -96,6 +97,20 @@ class ProductDomain(Domain):
                 f"Domain '{self.name}' contains duplicate axis names: {set(duplicates)}"
             )
             raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_parameter_names(self) -> ProductDomain:
+        """Require the parameters and variables of the domain to be identifiers.
+
+        A continuous or fixed axis lists a parameter or variable, which
+        generic expressions can refer to (HS3 v0.3, "Identifiers"). A
+        categorical axis may only declare the labels of a selection column
+        (HS3 v0.3 section 2.5), so its name is not restricted.
+        """
+        for axis in self.axes:
+            if not isinstance(axis, CategoricalAxis):
+                check_identifier(axis.name)
         return self
 
     @property

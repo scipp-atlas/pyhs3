@@ -73,4 +73,8 @@ class Analyses(NamedCollection[Analysis]):
     Provides dict-like access to analyses by name.
     """
 
+    # Analyses are outside the global namespace, but unique among themselves
+    # (HS3 v0.3 section 1, "Global namespace").
+    _enforce_unique_names: bool = True
+
     root: list[Analysis] = Field(default_factory=list)

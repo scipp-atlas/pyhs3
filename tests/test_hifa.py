@@ -115,18 +115,20 @@ def constraint_of(ws: pyhs3.Workspace, name: str) -> dict[str, Any]:
 
 
 def points_of(ws: pyhs3.Workspace, name: str = "meas") -> dict[str, dict[str, Any]]:
-    """Parameter point ``name`` as {parameter: {value, const}}."""
+    """Parameter point of measurement ``name`` as {parameter: {value, const}}."""
     return {
         p.name: {"value": p.value, "const": p.const}
-        for p in ws.parameter_points[name].parameters
+        for p in ws.parameter_points[f"{name}_init"].parameters
     }
 
 
 def bounds_of(
     ws: pyhs3.Workspace, name: str = "meas"
 ) -> dict[str, tuple[float, float]]:
-    """Domain ``name`` as {parameter: (min, max)}."""
-    return {axis.name: (axis.min, axis.max) for axis in ws.domains[name].axes}
+    """Domain of measurement ``name`` as {parameter: (min, max)}."""
+    return {
+        axis.name: (axis.min, axis.max) for axis in ws.domains[f"{name}_domain"].axes
+    }
 
 
 class TestStructure:
@@ -163,10 +165,10 @@ class TestStructure:
         analysis = ws.analyses["meas"]
         assert analysis.likelihood.name == "meas"
         assert analysis.parameters_of_interest == ["mu"]
-        assert [d.name for d in analysis.domains] == ["meas"]
-        assert analysis.init == "meas"
-        assert "meas" in ws.domains
-        assert "meas" in ws.parameter_points
+        assert [d.name for d in analysis.domains] == ["meas_domain"]
+        assert analysis.init == "meas_init"
+        assert "meas_domain" in ws.domains
+        assert "meas_init" in ws.parameter_points
 
     def test_one_set_per_measurement(self):
         spec = make_spec()
@@ -177,8 +179,8 @@ class TestStructure:
         for name in ("meas", "other"):
             assert name in ws.likelihoods
             assert name in ws.analyses
-            assert name in ws.domains
-            assert name in ws.parameter_points
+            assert f"{name}_domain" in ws.domains
+            assert f"{name}_init" in ws.parameter_points
 
     def test_two_channels(self):
         spec = make_spec()
@@ -871,8 +873,8 @@ class TestMeasurementConfig:
     def test_every_parameter_listed_in_name_order(self):
         ws = from_hifa(make_spec([NORMSYS, HISTOSYS]))
         names = ["bkg_norm", "bkg_shape", "mu"]
-        assert [p.name for p in ws.parameter_points["meas"].parameters] == names
-        assert ws.domains["meas"].axis_names == names
+        assert [p.name for p in ws.parameter_points["meas_init"].parameters] == names
+        assert ws.domains["meas_domain"].axis_names == names
 
     def test_parameter_absent_from_model_ignored(self):
         ws = from_hifa(make_spec(parameters=[{"name": "not_in_model", "inits": [3.0]}]))
@@ -1004,7 +1006,7 @@ class TestLumi:
         add_signal_modifiers(spec, LUMI)
         add_channel(spec, "CR", 3, LUMI)
         ws = from_hifa(spec)
-        assert [p.name for p in ws.parameter_points["meas"].parameters] == [
+        assert [p.name for p in ws.parameter_points["meas_init"].parameters] == [
             "lumi",
             "mu",
         ]

@@ -327,20 +327,19 @@ def test_inspect_from_stdin(good_workspace):
 def test_inspect_table_does_not_interpret_workspace_supplied_rich_markup(tmp_path):
     """A workspace-supplied name is untrusted input, not table styling.
 
-    Distribution/domain/data/likelihood/analysis names are free-form strings
-    with no pattern constraint; passing one straight to Rich's Table.add_row
-    (which parses `[..]`-bracketed cell content as markup by default) lets a
-    crafted workspace inject formatting or spoof the rendered table instead
-    of just naming a distribution. The literal brackets must survive.
+    Domain/data/likelihood/analysis names are free-form strings with no
+    pattern constraint; passing one straight to Rich's Table.add_row (which
+    parses `[..]`-bracketed cell content as markup by default) lets a crafted
+    workspace inject formatting or spoof the rendered table instead of just
+    naming a data set. The literal brackets must survive.
     """
     spec = json.loads(json.dumps(_WS_DICT))
-    spec["distributions"].append(
+    spec["data"].append(
         {
             "name": "[bold red]evil[/bold red]",
-            "type": "gaussian_dist",
-            "x": "x_obs",
-            "mean": "mean",
-            "sigma": 1.0,
+            "type": "unbinned",
+            "axes": [{"name": "x_obs", "min": -10.0, "max": 10.0}],
+            "entries": [[1.0]],
         }
     )
     path = tmp_path / "markup.json"

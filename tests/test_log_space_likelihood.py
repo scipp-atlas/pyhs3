@@ -191,7 +191,7 @@ def _underflow_workspace() -> tuple[Workspace, np.ndarray]:
         likelihoods=Likelihoods(
             [Likelihood(name="L", distributions=[channel], data=[binned])]
         ),
-        domains=Domains([ProductDomain(name="default")]),
+        domains=Domains([ProductDomain(name="default_domain")]),
         parameter_points=ParameterPoints([ParameterSet(name="default", parameters=[])]),
     )
     return ws, np.asarray(contents, dtype=np.float64)
@@ -308,7 +308,7 @@ def test_zero_bin_logprob_is_not_nan():
         distributions=Distributions([channel]),
         data=Data([]),
         likelihoods=Likelihoods([]),
-        domains=Domains([ProductDomain(name="default")]),
+        domains=Domains([ProductDomain(name="default_domain")]),
         parameter_points=ParameterPoints(
             [
                 ParameterSet(
@@ -819,7 +819,7 @@ def _normsys_workspace(alpha_value: float) -> Workspace:
                 )
             ]
         ),
-        domains=Domains([ProductDomain(name="default")]),
+        domains=Domains([ProductDomain(name="default_domain")]),
         parameter_points=ParameterPoints(
             [
                 ParameterSet(

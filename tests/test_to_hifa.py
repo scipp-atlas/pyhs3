@@ -896,7 +896,12 @@ class TestModifierSettings:
             "out": None,
         }
         hs3["likelihoods"].append(
-            {"name": "SR_only", "distributions": ["model_SR"], "data": ["obsData_SR"]}
+            {
+                "name": "SR_only",
+                "distributions": ["model_SR"],
+                "data": ["obsData_SR"],
+                "aux_distributions": ["bkg_norm_constraint"],
+            }
         )
         ws = Workspace(**hs3)
         assert hifa_modifier_settings(ws, likelihood="SR_only")["normsys"] == {

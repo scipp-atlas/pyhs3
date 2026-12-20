@@ -259,17 +259,19 @@ class TestLikelihoodTerms:
                 )
             ],
             [GAUSS_ALPHA],
-            aux=[],
+            aux=["alpha_constraint"],
             values={"alpha": 0.5},
         )
         model = ws.model(ws.likelihoods["L"], parameter_set="pp", progress=False)
         # Shape (2,): the mean of each bin, scaled by the normsys at alpha = 0.5.
         rates = model.expected_data(alpha=0.5)["SR"]
         poisson = _poisson_log([50.0, 60.0], list(rates))
-        # The likelihood does not list the constraint, so it adds nothing.
-        np.testing.assert_allclose(_log_prob(ws), poisson, rtol=1e-12)
         np.testing.assert_allclose(
             model.logpdf("SR", alpha=np.array(0.5)), poisson, rtol=1e-12
+        )
+        # The constraint enters once, through the likelihood.
+        np.testing.assert_allclose(
+            _log_prob(ws), poisson + norm.logpdf(0.5), rtol=1e-12
         )
 
     def test_constraint_named_by_two_modifiers_counts_once(self):
@@ -430,6 +432,108 @@ class TestWorkspaceValidation:
                 [GAUSS_ALPHA],
                 [],
                 {"alpha": 0.0},
+            )
+
+
+NAMED_NORMSYS = {
+    "name": "n",
+    "type": "normsys",
+    "parameters": ["alpha"],
+    "constraints": ["alpha_constraint"],
+    "data": NORMSYS_DATA,
+}
+
+
+class TestEveryConstraintListedOnce:
+    """HS3: each named constraint contributes a factor exactly once."""
+
+    def test_missing_from_the_likelihood_raises(self):
+        """A HistFactory likelihood without aux_distributions fails loudly."""
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' does not list the constraint 'alpha_constraint' "
+            r"that modifier 'SR/bkg/n' names in its distributions or "
+            r"aux_distributions; HS3 requires each named constraint to "
+            r"contribute exactly once",
+        ):
+            _workspace([_channel([NAMED_NORMSYS])], [GAUSS_ALPHA], [], {"alpha": 0.0})
+
+    @staticmethod
+    def _paired(likelihood: dict) -> Workspace:
+        """The channel and its constraint, with point data for the constraint."""
+        return Workspace(
+            metadata={"hs3_version": "0.3"},
+            distributions=[
+                _channel([NAMED_NORMSYS]),
+                GAUSS_ALPHA,
+            ],
+            data=[
+                {
+                    "type": "binned",
+                    "name": "obs_SR",
+                    "axes": _channel([])["axes"],
+                    "contents": [50.0, 60.0],
+                },
+                {"type": "point", "name": "nominal", "value": 0.0},
+            ],
+            likelihoods=[{"name": "L", **likelihood}],
+        )
+
+    def test_listed_in_distributions_counts(self):
+        """A constraint may contribute through ``distributions`` instead."""
+        ws = self._paired(
+            {"distributions": ["SR", "alpha_constraint"], "data": ["obs_SR", "nominal"]}
+        )
+        assert ws.likelihoods["L"].distribution_names() == ["SR", "alpha_constraint"]
+
+    def test_listed_in_distributions_and_aux_raises(self):
+        """Listed in both, the constraint would contribute twice."""
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' lists the constraint 'alpha_constraint' that "
+            r"modifier 'SR/bkg/n' names 2 times in its distributions and "
+            r"aux_distributions",
+        ):
+            self._paired(
+                {
+                    "distributions": ["SR", "alpha_constraint"],
+                    "data": ["obs_SR", "nominal"],
+                    "aux_distributions": ["alpha_constraint"],
+                }
+            )
+
+    def test_likelihood_without_the_channel_is_not_checked(self):
+        """Only a likelihood containing the HistFactory model needs its constraints."""
+        ws = self._paired({"distributions": ["alpha_constraint"], "data": ["nominal"]})
+        assert ws.likelihoods["L"].distribution_names() == ["alpha_constraint"]
+
+    def test_distribution_depending_on_a_histfactory_function(self):
+        """A likelihood reaching a ``histfactory`` function through a distribution."""
+        function = {
+            **_channel([NAMED_NORMSYS]),
+            "type": "histfactory",
+            "name": "yields",
+        }
+        consumer = {
+            "type": "gaussian_dist",
+            "name": "uses_yields",
+            "x": 0.0,
+            "mean": "yields",
+            "sigma": 1.0,
+        }
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' does not list the constraint 'alpha_constraint' "
+            r"that modifier 'yields/bkg/n' names",
+        ):
+            Workspace(
+                metadata={"hs3_version": "0.3"},
+                distributions=[consumer, GAUSS_ALPHA],
+                functions=[function],
+                data=[{"type": "point", "name": "nominal", "value": 0.0}],
+                likelihoods=[
+                    {"name": "L", "distributions": ["uses_yields"], "data": ["nominal"]}
+                ],
             )
 
 

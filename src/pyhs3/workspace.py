@@ -151,19 +151,25 @@ class Workspace(BaseModel):
         ``constraints`` "names one or more distributions defined in the
         top-level component ``distributions``", and "Modifiers that share a
         parameter [...] must name the same constraint term". A modifier
-        without ``constraints`` names none for each of its parameters.
+        without ``constraints`` names none for each of its parameters. Every
+        likelihood containing the HistFactory model must have each named
+        constraint "contribute a factor exactly once".
 
         Raises:
             ValueError: For a constraint that is no distribution of the
-                workspace or is a ``histfactory_dist``, or modifiers naming
-                different constraints for one parameter.
+                workspace or is a ``histfactory_dist``, modifiers naming
+                different constraints for one parameter, or a likelihood
+                listing a named constraint other than exactly once.
         """
         distributions = self.distributions or Distributions()
         # parameter -> (constraint, "prediction/sample/modifier") of its first use
         first_use: dict[str, tuple[str | None, str]] = {}
+        # prediction name -> {constraint: "prediction/sample/modifier" naming it}
+        named: dict[str, dict[str, str]] = {}
         for prediction in [*(self.functions or []), *distributions]:
             if not isinstance(prediction, HistFactoryPrediction):
                 continue
+            named[prediction.name] = {}
             for sample in prediction.samples:
                 for modifier in sample.modifiers:
                     where = f"{prediction.name}/{sample.name}/{modifier.name}"
@@ -177,6 +183,7 @@ class Workspace(BaseModel):
                             self._check_constraint_target(
                                 distributions, constraint, where
                             )
+                            named[prediction.name].setdefault(constraint, where)
                         first, first_where = first_use.setdefault(
                             parameter, (constraint, where)
                         )
@@ -188,6 +195,53 @@ class Workspace(BaseModel):
                                 "parameter must name the same constraint"
                             )
                             raise ValueError(msg)
+        for likelihood in self.likelihoods or []:
+            self._check_constraints_listed_once(likelihood, named)
+
+    def _check_constraints_listed_once(
+        self, likelihood: Likelihood, named: dict[str, dict[str, str]]
+    ) -> None:
+        """Require each constraint the likelihood's HistFactory models name once.
+
+        The likelihood contains a HistFactory model when one of its
+        distributions is a ``histfactory_dist`` or depends, directly or
+        through other functions, on a ``histfactory`` function. A container
+        such as an ``array_dist`` counts by its own name.
+        """
+        listed = likelihood.distribution_names()
+        components = {
+            component.name: component
+            for component in [
+                *(self.functions or []),
+                *(self.distributions or Distributions()),
+            ]
+        }
+        seen: set[str] = set()
+        pending = list(listed)
+        while pending:
+            name = pending.pop()
+            if name in seen or name not in components:
+                continue
+            seen.add(name)
+            pending.extend(components[name].parameters)
+            for constraint, where in named.get(name, {}).items():
+                count = listed.count(constraint)
+                if count == 1:
+                    continue
+                if count == 0:
+                    msg = (
+                        f"Likelihood '{likelihood.name}' does not list the "
+                        f"constraint '{constraint}' that modifier '{where}' "
+                        "names in its distributions or aux_distributions"
+                    )
+                else:
+                    msg = (
+                        f"Likelihood '{likelihood.name}' lists the constraint "
+                        f"'{constraint}' that modifier '{where}' names {count} "
+                        "times in its distributions and aux_distributions"
+                    )
+                msg += "; HS3 requires each named constraint to contribute exactly once"
+                raise ValueError(msg)
 
     @staticmethod
     def _check_constraint_target(

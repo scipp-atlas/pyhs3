@@ -24,11 +24,6 @@ _GL_NODES_T = pt.constant(_GL_NODES)
 _GL_WEIGHTS_T = pt.constant(_GL_WEIGHTS)
 
 
-def _bound_str(bound: TensorVar) -> str:
-    """A bound for an error message: its value if constant, else its name."""
-    return str(bound.data) if isinstance(bound, TensorConstant) else str(bound)
-
-
 def require_finite_bounds(
     distribution_name: str, observable_name: str, lower: TensorVar, upper: TensorVar
 ) -> None:
@@ -53,13 +48,13 @@ def require_finite_bounds(
     Raises:
         NotImplementedError: If either bound is a constant infinity.
     """
-    for bound in (lower, upper):
+    for side, bound in (("below", lower), ("above", upper)):
         if isinstance(bound, TensorConstant) and not np.all(np.isfinite(bound.data)):
             msg = (
                 f"Cannot normalize distribution '{distribution_name}' over observable "
-                f"'{observable_name}': its domain [{_bound_str(lower)}, {_bound_str(upper)}] is "
-                f"unbounded, and HS3 then normalizes over the natural support of the "
-                f"distribution, which pyhs3 does not model. Give the axis of "
+                f"'{observable_name}': its domain is unbounded {side}, and HS3 then "
+                f"normalizes over the natural support of the distribution, which "
+                f"pyhs3 does not model. Give the axis of "
                 f"'{observable_name}' both min and max."
             )
             raise NotImplementedError(msg)

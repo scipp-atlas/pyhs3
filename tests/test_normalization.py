@@ -1133,8 +1133,8 @@ class TestUnboundedObservable:
     """
 
     @pytest.mark.parametrize(
-        ("lower", "upper"),
-        [(-np.inf, 5.0), (-5.0, np.inf), (-np.inf, np.inf)],
+        ("lower", "upper", "side"),
+        [(-np.inf, 5.0, "below"), (-5.0, np.inf, "above"), (-np.inf, np.inf, "below")],
         ids=["lower", "upper", "both"],
     )
     @pytest.mark.parametrize(
@@ -1146,7 +1146,7 @@ class TestUnboundedObservable:
         ids=["analytic", "quadrature"],
     )
     @pytest.mark.parametrize("space", ["_expression", "log_expression"])
-    def test_raises(self, dist, lower, upper, space):
+    def test_raises(self, dist, lower, upper, side, space):
         x = pt.dvector("x")
         view = x[:, None]
         view.name = "x"
@@ -1160,7 +1160,9 @@ class TestUnboundedObservable:
             },
             views={"x": view},
         )
-        with pytest.raises(NotImplementedError, match="natural support"):
+        with pytest.raises(
+            NotImplementedError, match=f"unbounded {side}, .* natural support"
+        ):
             getattr(dist, space)(context)
 
     def test_workspace_model_raises(self):
@@ -1195,5 +1197,7 @@ class TestUnboundedObservable:
             ],
             likelihoods=[{"name": "L", "distributions": ["g"], "data": ["obs"]}],
         )
-        with pytest.raises(NotImplementedError, match=r"'x'.*natural support"):
+        with pytest.raises(
+            NotImplementedError, match=r"'x': its domain is unbounded above"
+        ):
             ws.model(ws.likelihoods["L"], progress=False).log_prob  # noqa: B018

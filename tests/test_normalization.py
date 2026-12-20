@@ -389,7 +389,7 @@ class TestDistributionNormalization:
 
     def test_exponential_dist_integrates_to_one(self):
         """ExponentialDist normalized over finite domain integrates to 1.0."""
-        dist = ExponentialDist(name="exp", c="c", x="x")
+        dist = ExponentialDist(name="exponential", c="c", x="x")
 
         x_var = pt.vector("x")
         c_val = pt.constant(0.5, name="c")

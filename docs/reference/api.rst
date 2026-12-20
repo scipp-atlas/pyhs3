@@ -41,6 +41,7 @@ Modules
    likelihoods
    analyses
    generic_parse
+   identifiers
    exceptions
    normalization
    tensorutils
@@ -255,6 +256,18 @@ Parsing
    analyze_sympy_expr
    GenericExpressionMixin
    RESERVED_NAMES
+
+Identifiers
+-----------
+
+.. currentmodule:: pyhs3.identifiers
+
+.. autosummary::
+   :toctree: _generated/
+   :nosignatures:
+
+   check_identifier
+   Identifier
 
 Likelihoods
 -----------

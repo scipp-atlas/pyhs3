@@ -129,8 +129,8 @@ class TestParameterContext:
     def test_fixed(self, context):
         assert context.fixed == {"fixed": 2.0}
 
-    def test_categorical(self, context):
-        assert context.categorical == frozenset({"channel"})
+    def test_categories(self, context):
+        assert context.categories == {"channel": ["SR", "CR"]}
 
     def test_bounds_skip_fixed_and_categorical_axes(self, context):
         assert context.bounds == {"mu": (0.0, 5.0), "lumi": (0.9, np.inf)}
@@ -189,19 +189,19 @@ class TestParameterContextValidation:
     def test_category_value_accepted(self):
         context = self._context(ParameterPoint(name="channel", value="CR"))
         assert context.values == {"fixed": 2.0}
-        assert context.categorical == frozenset({"channel"})
+        assert context.categories == {"channel": ["SR", "CR"]}
 
-    def test_unknown_category_rejected(self):
-        with pytest.raises(ValueError, match="'VR' is not one of the categories"):
-            self._context(ParameterPoint(name="channel", value="VR"))
-
-    def test_string_value_without_categorical_axis_rejected(self):
-        with pytest.raises(ValueError, match="no categorical axis named 'mu'"):
-            self._context(ParameterPoint(name="mu", value="SR"))
-
-    def test_number_for_categorical_axis_rejected(self):
-        with pytest.raises(ValueError, match="'channel' is categorical"):
-            self._context(ParameterPoint(name="channel", value=1.0))
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [("channel", "VR"), ("mu", "SR"), ("channel", 1.0)],
+        ids=["unknown-category", "string-without-categorical-axis", "number"],
+    )
+    def test_value_not_a_category_rejected(self, name, value):
+        """Only a categorical parameter takes a string, and only one of its categories."""
+        with pytest.raises(
+            ValueError, match=f"{value!r} for '{name}' is not one of the categories"
+        ):
+            self._context(ParameterPoint(name=name, value=value))
 
 
 class TestWorkspaceParameterContextAnalysis:
@@ -450,7 +450,9 @@ class TestWorkspaceFixedAxis:
             ],
         }
         ws = Workspace(**ws_dict)
-        assert ws.parameter_context(ws.analyses["A"]).categorical == {"sigma"}
+        assert ws.parameter_context(ws.analyses["A"]).categories == {
+            "sigma": ["narrow", "wide"]
+        }
         with pytest.raises(NotImplementedError, match="categorical parameter 'sigma'"):
             ws.model(ws.analyses["A"], progress=False)
 

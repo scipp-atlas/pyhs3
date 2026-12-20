@@ -1183,7 +1183,7 @@ class Model:
         if baked is not None:
             return baked
 
-        if node_name in self.context.categorical:
+        if node_name in self.context.categories:
             msg = (
                 f"Cannot build a model with the categorical parameter '{node_name}': "
                 f"categorical parameters are parsed and validated, but not supported "

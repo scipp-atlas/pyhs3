@@ -10,14 +10,15 @@ Build one with :meth:`pyhs3.Workspace.parameter_context`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
-from types import MappingProxyType
+from typing import TypeVar
 
-from pyhs3.axes import CategoricalAxis, DomainCoordinateAxis, FixedAxis
+from pyhs3.axes import Axis, CategoricalAxis, FixedAxis
 from pyhs3.domains import Domain, ProductDomain
 from pyhs3.parameter_points import ParameterSet
+
+AxisT = TypeVar("AxisT", bound=Axis)
 
 
 @dataclass(frozen=True)
@@ -77,31 +78,21 @@ class ParameterContext:
 
     def __post_init__(self) -> None:
         fixed = self.fixed
-        categories = self._categories
+        categories = self.categories
         for point in self.parameter_set:
-            if point.name in categories:
-                if not isinstance(point.value, str):
-                    msg = (
-                        f"Parameter point '{self.name}': '{point.name}' is categorical "
-                        f"in domain '{self.domain.name}', so its value must be one of "
-                        f"{categories[point.name]}, got {point.value!r}"
-                    )
-                    raise ValueError(msg)
-                if point.value not in categories[point.name]:
-                    msg = (
-                        f"Parameter point '{self.name}': {point.value!r} is not one of "
-                        f"the categories {categories[point.name]} of '{point.name}' in "
-                        f"domain '{self.domain.name}'"
-                    )
-                    raise ValueError(msg)
-            elif isinstance(point.value, str):
+            # A categorical parameter takes one of its category names, and only
+            # a categorical parameter takes a string.
+            if (point.name in categories or isinstance(point.value, str)) and (
+                point.value not in categories.get(point.name, [])
+            ):
                 msg = (
-                    f"Parameter point '{self.name}' gives '{point.name}' the string "
-                    f"value {point.value!r}, but domain '{self.domain.name}' has no "
-                    f"categorical axis named '{point.name}'"
+                    f"Parameter point '{self.name}': {point.value!r} for "
+                    f"'{point.name}' is not one of the categories "
+                    f"{categories.get(point.name, [])} of a categorical axis "
+                    f"'{point.name}' in domain '{self.domain.name}'"
                 )
                 raise ValueError(msg)
-            elif point.name in fixed and float(point.value) != fixed[point.name]:
+            if point.name in fixed and float(point.value) != fixed[point.name]:
                 msg = (
                     f"Parameter point '{self.name}' sets '{point.name}' to "
                     f"{point.value}, but '{point.name}' is fixed at "
@@ -135,36 +126,23 @@ class ParameterContext:
             point.name for point in self.parameter_set if point.const
         ) | frozenset(self.fixed)
 
-    @cached_property
-    def fixed(self) -> Mapping[str, float]:
-        """``value`` of every fixed axis of the domain, keyed by parameter name (read-only)."""
+    def _domain_axes(self, cls: type[AxisT]) -> list[AxisT]:
+        """Axes of type ``cls`` of the domain; none if it is not a product domain."""
         if not isinstance(self.domain, ProductDomain):
-            return MappingProxyType({})
-        return MappingProxyType(
-            {
-                axis.name: axis.value
-                for axis in self.domain.axes
-                if isinstance(axis, FixedAxis)
-            }
-        )
+            return []
+        return [axis for axis in self.domain.axes if isinstance(axis, cls)]
 
     @cached_property
-    def categorical(self) -> frozenset[str]:
-        """Names of the categorical axes of the domain."""
-        return frozenset(self._categories)
+    def fixed(self) -> dict[str, float]:
+        """``value`` of every fixed axis of the domain, keyed by parameter name."""
+        return {axis.name: axis.value for axis in self._domain_axes(FixedAxis)}
 
     @cached_property
-    def _categories(self) -> Mapping[str, list[str]]:
-        """``categories`` of every categorical axis of the domain, keyed by name."""
-        if not isinstance(self.domain, ProductDomain):
-            return MappingProxyType({})
-        return MappingProxyType(
-            {
-                axis.name: axis.categories
-                for axis in self.domain.axes
-                if isinstance(axis, CategoricalAxis)
-            }
-        )
+    def categories(self) -> dict[str, list[str]]:
+        """``categories`` of every categorical axis of the domain, keyed by parameter name."""
+        return {
+            axis.name: axis.categories for axis in self._domain_axes(CategoricalAxis)
+        }
 
     @property
     def bounds(self) -> dict[str, tuple[float, float]]:
@@ -177,5 +155,5 @@ class ParameterContext:
         return {
             axis.name: (axis.min, axis.max)
             for axis in self.domain.axes
-            if isinstance(axis, DomainCoordinateAxis)
+            if not isinstance(axis, (FixedAxis, CategoricalAxis))
         }

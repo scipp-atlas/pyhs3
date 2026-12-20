@@ -36,7 +36,6 @@ from pyhs3.exceptions import custom_error_msg
 GaussianDist = basic.GaussianDist
 UniformDist = basic.UniformDist
 PoissonDist = basic.PoissonDist
-PoissonContinuousDist = basic.PoissonContinuousDist
 ExponentialDist = basic.ExponentialDist
 LogNormalDist = basic.LogNormalDist
 GenNormalDist = basic.GenNormalDist
@@ -93,7 +92,6 @@ __all__ = [
     "LogNormalDist",
     "LogProbTerms",
     "MixtureDist",
-    "PoissonContinuousDist",
     "PoissonDist",
     "PolynomialDist",
     "ProductDist",

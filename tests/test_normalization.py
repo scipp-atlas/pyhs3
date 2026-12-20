@@ -26,7 +26,6 @@ from pyhs3.distributions.basic import (
     ExponentialDist,
     GaussianDist,
     GenNormalDist,
-    PoissonContinuousDist,
     PoissonDist,
     UniformDist,
 )
@@ -918,7 +917,7 @@ class TestPoissonSumNormalization:
     """
 
     @staticmethod
-    def _functions(dist_cls):
+    def _functions(dist_type):
         """Compile (lower, upper, mean) -> normalization sum and its d/d(mean)."""
         lower, upper = pt.dscalar("lower"), pt.dscalar("upper")
         mean = pt.dscalar("mean")
@@ -928,7 +927,7 @@ class TestPoissonSumNormalization:
             observables={"x": (lower, upper)},
             views={"x": x[:, None]},
         )
-        dist = dist_cls(name="p", x="x", mean="mean")
+        dist = PoissonDist(name="p", type=dist_type, x="x", mean="mean")
         total = dist._normalization_integral(context, "x", lower, upper)
         assert total is not None
         # shape (1, 1) for a scalar mean: one bound pair, one parameter point
@@ -936,7 +935,7 @@ class TestPoissonSumNormalization:
         inputs = [lower, upper, mean]
         return function(inputs, scalar), function(inputs, pt.grad(scalar, mean))
 
-    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
+    @pytest.mark.parametrize("dist_type", ["poisson_dist", "poisson_continuous_dist"])
     @pytest.mark.parametrize(
         ("lower", "upper", "mean"),
         [
@@ -951,9 +950,9 @@ class TestPoissonSumNormalization:
             pytest.param(2.2, 2.8, 2.0, id="no-integer"),
         ],
     )
-    def test_sum_matches_scipy(self, cls, lower, upper, mean):
+    def test_sum_matches_scipy(self, dist_type, lower, upper, mean):
         """The sum over the integers in [lower, upper] matches scipy to 1e-10."""
-        value, _ = self._functions(cls)
+        value, _ = self._functions(dist_type)
         k_lo = max(np.ceil(lower), 0.0)
         k_hi = np.floor(upper)
         expected = (
@@ -966,18 +965,18 @@ class TestPoissonSumNormalization:
             value(lower, upper, mean), max(expected, 0.0), rtol=1e-10, atol=0
         )
 
-    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
+    @pytest.mark.parametrize("dist_type", ["poisson_dist", "poisson_continuous_dist"])
     @pytest.mark.parametrize(
         ("lower", "upper", "mean"),
         [(0.0, 5.0, 3.0), (0.5, 3.7, 2.0), (4.0, 9.0, 1.0), (0.0, 20.0, 0.3)],
     )
-    def test_gradient_matches_finite_differences(self, cls, lower, upper, mean):
+    def test_gradient_matches_finite_differences(self, dist_type, lower, upper, mean):
         """d(sum)/d(mean) agrees with central differences.
 
         Where the window holds nearly all the mass the derivative is tiny and
         the central difference is round-off, hence the absolute tolerance.
         """
-        value, grad = self._functions(cls)
+        value, grad = self._functions(dist_type)
         h = 1e-6
         expected = (value(lower, upper, mean + h) - value(lower, upper, mean - h)) / (
             2 * h
@@ -987,8 +986,8 @@ class TestPoissonSumNormalization:
         assert np.isfinite(got)
         np.testing.assert_allclose(got, expected, rtol=1e-6, atol=1e-9)
 
-    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
-    def test_normalized_mass_sums_to_one_over_domain(self, cls):
+    @pytest.mark.parametrize("dist_type", ["poisson_dist", "poisson_continuous_dist"])
+    def test_normalized_mass_sums_to_one_over_domain(self, dist_type):
         """The normalized pmf sums to one over the integers of the domain [0, 5]."""
         mean = pt.dscalar("mean")
         x = pt.dvector("x")
@@ -997,7 +996,7 @@ class TestPoissonSumNormalization:
             observables={"x": (pt.constant(0.0), pt.constant(5.0))},
             views={"x": x[:, None]},
         )
-        dist = cls(name="p", x="x", mean="mean")
+        dist = PoissonDist(name="p", type=dist_type, x="x", mean="mean")
         counts = np.arange(6.0)
 
         pmf = function([x, mean], dist._expression(context))(counts, 3.0)
@@ -1018,7 +1017,7 @@ class TestPoissonSumNormalization:
             observables={"x": (pt.constant(0.0), pt.constant(20.0))},
             views={"x": x[:, None]},
         )
-        dist = PoissonContinuousDist(name="p", x="x", mean="mean")
+        dist = PoissonDist(name="p", type="poisson_continuous_dist", x="x", mean="mean")
         counts = np.array([0.5, 1.0, 7.25])
 
         log_pmf = function([x, mean], dist.log_expression(context))(counts, 4.0)
@@ -1028,8 +1027,8 @@ class TestPoissonSumNormalization:
         expected = raw - np.log(stats.poisson.cdf(20, 4.0))
         np.testing.assert_allclose(log_pmf[:, 0], expected, rtol=1e-10)
 
-    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
-    def test_other_observable_defers_to_quadrature(self, cls):
+    @pytest.mark.parametrize("dist_type", ["poisson_dist", "poisson_continuous_dist"])
+    def test_other_observable_defers_to_quadrature(self, dist_type):
         """Over an observable other than x, the sum is not this distribution's integral.
 
         The mean is built from a second observable y; normalizing over y is the
@@ -1045,7 +1044,7 @@ class TestPoissonSumNormalization:
             },
             views={"x": x[:, None], "y": y[None, :]},
         )
-        dist = cls(name="p", x="x", mean="mean")
+        dist = PoissonDist(name="p", type=dist_type, x="x", mean="mean")
         lower, upper = context.observables["y"]
 
         assert dist._normalization_integral(context, "y", lower, upper) is None

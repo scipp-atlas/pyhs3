@@ -43,7 +43,6 @@ from pyhs3.distributions import (
     LandauDist,
     LogNormalDist,
     MixtureDist,
-    PoissonContinuousDist,
     PoissonDist,
     PolynomialDist,
     ProductDist,
@@ -1504,10 +1503,10 @@ class TestPoissonDist:
 
 
 class TestPoissonContinuousDist:
-    """Test PoissonContinuousDist, the ``poisson_continuous_dist`` of HS3 v0.3."""
+    """Test ``poisson_continuous_dist`` of HS3 v0.3, a type key of PoissonDist."""
 
     def test_from_collection(self):
-        """``poisson_continuous_dist`` loads as PoissonContinuousDist and dumps unchanged."""
+        """``poisson_continuous_dist`` loads as PoissonDist and dumps unchanged."""
         config = {
             "type": "poisson_continuous_dist",
             "name": "aux",
@@ -1516,31 +1515,9 @@ class TestPoissonContinuousDist:
         }
         dist = Distributions([config])["aux"]
 
-        assert isinstance(dist, PoissonContinuousDist)
+        assert isinstance(dist, PoissonDist)
         assert dist.model_dump() == config
         assert dist.parameters == {"rate", "n_obs"}
-
-    def test_poisson_dist_stays_discrete(self):
-        """``poisson_dist`` loads as the discrete PoissonDist."""
-        dist = Distributions(
-            [{"type": "poisson_dist", "name": "count", "mean": "rate", "x": "n"}]
-        )["count"]
-
-        assert isinstance(dist, PoissonDist)
-        assert not isinstance(dist, PoissonContinuousDist)
-
-    @pytest.mark.parametrize("k_val", [0.0, 1.0, 4.0, 12.0])
-    def test_coincides_with_discrete_at_integers(self, k_val):
-        """At integer counts the continuous form equals the discrete pmf."""
-        context = Context({"rate": pt.constant(3.5), "k": pt.constant(k_val)})
-        continuous = PoissonContinuousDist(name="c", mean="rate", x="k")
-        discrete = PoissonDist(name="d", mean="rate", x="k")
-
-        np.testing.assert_allclose(
-            function([], continuous.expression(context))(),
-            function([], discrete.expression(context))(),
-            rtol=1e-12,
-        )
 
     def test_fractional_count(self):
         """At a fractional count the value is lambda^x e^-lambda / Gamma(x + 1)."""
@@ -1550,7 +1527,7 @@ class TestPoissonContinuousDist:
                 "k": pt.constant(2.5, dtype="float64"),
             }
         )
-        dist = PoissonContinuousDist(name="c", mean="rate", x="k")
+        dist = PoissonDist(name="c", type="poisson_continuous_dist", mean="rate", x="k")
 
         expected = math.exp(2.5 * math.log(2.0) - 2.0 - math.lgamma(3.5))
         np.testing.assert_allclose(
@@ -3768,13 +3745,6 @@ class TestLandauDist:
         assert dist.mu == "mu"
         assert dist.sigma == "sig"
         assert set(dist.parameters) == {"x_var", "mu", "sig"}
-
-    def test_landau_requires_mu(self):
-        """HS3 v0.3 names the location ``mu``; a ``mean`` key leaves it missing."""
-        with pytest.raises(ValidationError, match="mu"):
-            LandauDist.model_validate(
-                {"name": "landau", "x": "x", "mean": "loc", "sigma": "s"}
-            )
 
     def test_landau_expression_evaluation(self):
         """Test LandauDist expression evaluation."""

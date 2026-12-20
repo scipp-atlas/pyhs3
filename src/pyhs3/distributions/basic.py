@@ -361,23 +361,38 @@ class UniformDist(Distribution):
         )
 
 
-class _PoissonBase(SampleableDistribution):
+class PoissonDist(SampleableDistribution):
     r"""
-    Poisson probability mass function, shared by :class:`PoissonDist` and
-    :class:`PoissonContinuousDist`.
+    Poisson probability distribution.
 
-    Both evaluate
+    Implements the Poisson probability mass function:
 
     .. math::
 
         P(x; \lambda) = \frac{1}{\mathcal{M}}
         \exp\left(x \ln\lambda - \lambda - \ln\Gamma(x+1)\right)
 
-    and both normalize by the sum over the integers in the domain of ``x``
-    (see :meth:`_normalization_integral`), not by the integral. They differ in
-    the values of ``x`` HS3 defines them for.
+    where :math:`\mathcal{M}` is the sum of the mass function over the integers
+    in the domain of ``x`` (1 when the domain holds every non-negative
+    integer), not its integral; see ``_normalization_integral``.
+
+    The HS3 type is ``poisson_dist`` or ``poisson_continuous_dist``; the type a
+    document uses is kept when the distribution is dumped. HS3 defines
+    ``poisson_dist`` for non-negative integer ``x`` and
+    ``poisson_continuous_dist`` for non-negative real ``x``, such as the counts
+    of an Asimov data set or the auxiliary observations of constraint terms;
+    both evaluate the expression above.
+
+    Parameters:
+        mean (str): Parameter name for the rate parameter (λ).
+        x (str): Input variable name (count).
+
+    HS3 Reference:
+        :ref:`hs3:hs3.dist:poisson`,
+        :ref:`hs3:hs3.dist:poisson-continuous`
     """
 
+    type: Literal["poisson_dist", "poisson_continuous_dist"] = "poisson_dist"
     mean: str | float | int
     x: str | float | int
 
@@ -540,60 +555,6 @@ class _PoissonBase(SampleableDistribution):
         total = pt.switch(upper_tail, sf_from - sf_above, cdf_upto - cdf_below)
         # A window holding no integer (k_lo > k_hi) has an empty sum.
         return cast(TensorVar, pt.switch(k_lo > k_hi, 0.0, total))
-
-
-class PoissonDist(_PoissonBase):
-    r"""
-    Poisson probability distribution of an integer count.
-
-    Implements the Poisson probability mass function:
-
-    .. math::
-
-        P(k; \lambda) = \frac{1}{\mathcal{M}} \frac{\lambda^k e^{-\lambda}}{k!}
-
-    where :math:`\mathcal{M}` is the sum of the mass function over the integers
-    in the domain of ``x`` (1 when the domain holds every non-negative
-    integer). HS3 defines ``poisson_dist`` for non-negative integer ``x`` only;
-    use :class:`PoissonContinuousDist` for counts that can be fractional, such
-    as those of an Asimov data set.
-
-    Parameters:
-        mean (str): Parameter name for the rate parameter (λ).
-        x (str): Input variable name (discrete count).
-
-    HS3 Reference:
-        :ref:`hs3:hs3.dist:poisson`
-    """
-
-    type: Literal["poisson_dist"] = "poisson_dist"
-
-
-class PoissonContinuousDist(_PoissonBase):
-    r"""
-    Poisson distribution continued to non-negative real counts.
-
-    Implements
-
-    .. math::
-
-        P(x; \lambda) = \frac{1}{\mathcal{M}} \frac{\lambda^x e^{-\lambda}}{\Gamma(x+1)}
-
-    for real :math:`x \ge 0`, with :math:`\mathcal{M}` the sum over the
-    integers in the domain of ``x``, as for :class:`PoissonDist`, not the
-    integral over real ``x``. At integer ``x`` it equals :class:`PoissonDist`.
-    It describes counts that need not be integers, such as those of an Asimov
-    data set or the auxiliary observations of constraint terms.
-
-    Parameters:
-        mean (str): Parameter name for the rate parameter (λ).
-        x (str): Input variable name (non-negative real count).
-
-    HS3 Reference:
-        :ref:`hs3:hs3.dist:poisson-continuous`
-    """
-
-    type: Literal["poisson_continuous_dist"] = "poisson_continuous_dist"
 
 
 class ExponentialDist(Distribution):
@@ -1182,7 +1143,7 @@ distributions: dict[str, type[Distribution]] = {
     "normal_dist": GaussianDist,
     "uniform_dist": UniformDist,
     "poisson_dist": PoissonDist,
-    "poisson_continuous_dist": PoissonContinuousDist,
+    "poisson_continuous_dist": PoissonDist,
     "exponential_dist": ExponentialDist,
     "lognormal_dist": LogNormalDist,
     "generalized_normal_dist": GenNormalDist,
@@ -1196,7 +1157,6 @@ __all__ = [
     "GenNormalDist",
     "LandauDist",
     "LogNormalDist",
-    "PoissonContinuousDist",
     "PoissonDist",
     "UniformDist",
     "distributions",

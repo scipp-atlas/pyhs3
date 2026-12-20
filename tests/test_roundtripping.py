@@ -255,7 +255,7 @@ class TestDistributionRoundtripping:
         config = {
             "type": "generic_dist",
             "name": "test_generic",
-            "expression": "x**2 + y*sin(z)",
+            "expression": "x^2 + y*sin(z)",
         }
 
         # Create from dict

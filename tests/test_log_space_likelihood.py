@@ -907,9 +907,9 @@ class TestGenericDistLogLikelihood:
     @pytest.mark.parametrize(
         ("expression", "params"),
         [
-            pytest.param("x**2 + 1", {"x": 2.0}, id="polynomial_positive"),
+            pytest.param("x^2 + 1", {"x": 2.0}, id="polynomial_positive"),
             pytest.param(
-                "exp(-x**2/2)", {"x": 1.5}, id="gaussian_kernel_always_positive"
+                "exp(-x^2/2)", {"x": 1.5}, id="gaussian_kernel_always_positive"
             ),
             pytest.param("sin(x) + 2", {"x": 0.7}, id="shifted_sine_always_positive"),
         ],

@@ -28,27 +28,22 @@ class GenericDist(GenericExpressionMixin, Distribution):
     """
     Generic distribution implementation.
 
-    Evaluates custom mathematical expressions using SymPy parsing and
-    PyTensor computation graphs.
+    Evaluates a custom mathematical expression, written in the HS3 generic
+    expression grammar (see :mod:`pyhs3.generic_parse`), as a PyTensor
+    computation graph.
 
     Parameters:
         name: Name of the distribution
         expression: Mathematical expression string to be evaluated
 
-    Supported Functions:
-        - Basic arithmetic: +, -, *, /, **
-        - Trigonometric: sin, cos, tan
-        - Exponential/Logarithmic: exp, log
-        - Other: sqrt, abs
-
     Examples:
         Create a quadratic distribution:
 
-        >>> dist = GenericDist(name="quadratic", expression="x**2 + 2*x + 1")
+        >>> dist = GenericDist(name="quadratic", expression="x^2 + 2*x + 1")
 
         Create a custom exponential with oscillation:
 
-        >>> dist = GenericDist(name="exp_cos", expression="exp(-x**2/2) * cos(y)")
+        >>> dist = GenericDist(name="exp_cos", expression="exp(-x^2/2) * cos(y)")
 
         Create a complex mathematical function:
 

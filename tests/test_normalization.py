@@ -1141,7 +1141,7 @@ class TestUnboundedObservable:
         "dist",
         [
             GaussianDist(name="g", x="x", mean="mu", sigma="sigma"),
-            GenericDist(name="generic", expression="exp(-0.5*(x-mu)**2/sigma**2)"),
+            GenericDist(name="generic", expression="exp(-0.5*(x-mu)^2/sigma^2)"),
         ],
         ids=["analytic", "quadrature"],
     )

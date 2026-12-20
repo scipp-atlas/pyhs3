@@ -1259,9 +1259,9 @@ class TestGenericDist:
 
     def test_generic_dist_creation(self):
         """Test GenericDist can be created and configured."""
-        dist = GenericDist(name="test_generic", expression="x**2 + y**2")
+        dist = GenericDist(name="test_generic", expression="x^2 + y^2")
         assert dist.name == "test_generic"
-        assert dist.expression_str == "x**2 + y**2"
+        assert dist.expression_str == "x^2 + y^2"
 
     def test_generic_dist_from_dict(self):
         """Test GenericDist can be created from dictionary."""
@@ -1272,7 +1272,7 @@ class TestGenericDist:
 
     def test_generic_dist_expression_evaluation(self):
         """Test GenericDist evaluates mathematical expressions."""
-        dist = GenericDist(name="test_generic", expression="x**2")
+        dist = GenericDist(name="test_generic", expression="x^2")
 
         # Create a PyTensor scalar variable
         x = pt.scalar("x")

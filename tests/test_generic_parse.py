@@ -7,6 +7,7 @@ Tests for SymPy expression parsing and conversion to PyTensor operations.
 from __future__ import annotations
 
 import logging
+import math
 
 import numpy as np
 import pytensor.tensor as pt
@@ -19,6 +20,7 @@ from sympy.parsing import sympy_parser
 from pyhs3 import Workspace
 from pyhs3.exceptions import ExpressionEvaluationError, ExpressionParseError
 from pyhs3.generic_parse import (
+    _check_transformed_code,
     _global_dict,
     _transformations,
     analyze_sympy_expr,
@@ -97,7 +99,7 @@ class TestSymPyToPyTensor:
         x = pt.scalar("x")
         variables = [x]
 
-        expr = parse_expression("x**2 + 2*x + 1")
+        expr = parse_expression("x^2 + 2*x + 1")
         result = sympy_to_pytensor(expr, variables)
 
         # Test evaluation
@@ -114,7 +116,7 @@ class TestSymPyToPyTensor:
         y = pt.scalar("y")
         variables = [x, y]
 
-        expr = parse_expression("x*y + x**2")
+        expr = parse_expression("x*y + x^2")
         result = sympy_to_pytensor(expr, variables)
 
         # Test evaluation
@@ -183,7 +185,7 @@ class TestSymPyToPyTensor:
         variables = [x, y]
 
         # Complex expression combining multiple operations
-        expr_str = "exp(-x**2/2) * cos(y) + sin(x*y)"
+        expr_str = "exp(-x^2/2) * cos(y) + sin(x*y)"
         expr = parse_expression(expr_str)
         result = sympy_to_pytensor(expr, variables)
 
@@ -317,7 +319,7 @@ class TestExceptionHandling:
         "invalid_expr",
         [
             pytest.param("x +", id="incomplete_expression"),
-            pytest.param("2 ** ** 3", id="invalid_operator_usage"),
+            pytest.param("2 ^ ^ 3", id="invalid_operator_usage"),
             pytest.param("sin(", id="unmatched_parenthesis"),
             pytest.param("x y", id="missing_operator"),
             pytest.param("2..3", id="invalid_number_format"),
@@ -347,7 +349,7 @@ class TestExceptionHandling:
         """Test that wrong variable names raise ExpressionEvaluationError."""
 
         # Create expression with variable x
-        expr = parse_expression("x**2")
+        expr = parse_expression("x^2")
 
         # But provide variable with different name
         z = pt.scalar("z")  # Wrong name
@@ -361,7 +363,7 @@ class TestExceptionHandling:
     def test_sympy_to_pytensor_too_many_variables(self):
         """Test that providing more variables than needed works correctly."""
         # This should work - extra variables should be ignored
-        expr = parse_expression("x**2")
+        expr = parse_expression("x^2")
 
         x = pt.scalar("x")
         y = pt.scalar("y")  # Extra variable
@@ -452,11 +454,11 @@ class TestRealWorldExpressions:
     @pytest.mark.parametrize(
         "expr_str",
         [
-            pytest.param("exp(-(x-mu)**2/(2*sigma**2))", id="gaussian_like"),
-            pytest.param("a0 + a1*x + a2*x**2 + a3*x**3", id="polynomial_background"),
-            pytest.param("exp(-0.5*((x-mean)/sigma)**2)", id="crystal_ball_core"),
+            pytest.param("exp(-(x-mu)^2/(2*sigma^2))", id="gaussian_like"),
+            pytest.param("a0 + a1*x + a2*x^2 + a3*x^3", id="polynomial_background"),
+            pytest.param("exp(-0.5*((x-mean)/sigma)^2)", id="crystal_ball_core"),
             pytest.param("norm * exp(-x/tau)", id="exponential_decay"),
-            pytest.param("exp(p0 + p1*x + p2*x**2)", id="exponential_polynomial"),
+            pytest.param("exp(p0 + p1*x + p2*x^2)", id="exponential_polynomial"),
             pytest.param("1 + amp*cos(freq*x + phase)", id="trigonometric_modulation"),
         ],
     )
@@ -672,20 +674,55 @@ class TestExpressionCodeInjection:
         ],
     )
     def test_injection_is_rejected(self, payload):
-        """A payload using attribute access or subscripts is rejected by the check."""
-        with pytest.raises(ExpressionParseError, match="not allowed"):
+        """A payload using attribute access or subscripts fails to parse."""
+        with pytest.raises(ExpressionParseError, match="Failed to parse expression"):
             parse_expression(payload)
 
     @pytest.mark.parametrize(
-        ("payload", "name"),
+        ("code", "message"),
         [
-            ("f(_x=1)", "_x"),
-            ("sin(x, __class__=1)", "__class__"),
+            pytest.param(
+                "Function('f')(_x=1)", "name '_x' is not allowed", id="keyword"
+            ),
+            pytest.param(
+                "__builtins__", "name '__builtins__' is not allowed", id="name"
+            ),
+            pytest.param(
+                "Symbol.__class__", "'Attribute' is not allowed", id="attribute"
+            ),
+            pytest.param(
+                "(Integer(1), Integer(2))", "'Tuple' is not allowed", id="tuple"
+            ),
         ],
     )
-    def test_underscore_keyword_argument_is_rejected(self, payload, name):
-        """A keyword argument name survives auto_symbol, so the check rejects it."""
-        with pytest.raises(ExpressionParseError, match=f"name '{name}' is not allowed"):
+    def test_transformed_code_check(self, code, message):
+        """The check of the transformed code stands behind the token check.
+
+        The token check keeps each of these out of the transformed code, so the
+        check is exercised on the code directly.
+        """
+        with pytest.raises(ExpressionParseError, match=message):
+            _check_transformed_code(code, code)
+
+    def test_starred_argument_fails_the_transformed_code_check(self):
+        """``exp(*x)`` passes the token check, and the check of the code rejects it."""
+        with pytest.raises(ExpressionParseError, match="'Starred' is not allowed"):
+            parse_expression("exp(*x)")
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "x * * 2",
+            "x / / 2",
+            "x > > 2",
+            "x < < 2",
+            "x\n__import__('os')",
+            "\uff45\uff58\uff50(x)",
+        ],
+    )
+    def test_token_check_rejects(self, payload):
+        """Operators that Python would join, strings and non-ASCII names are rejected."""
+        with pytest.raises(ExpressionParseError, match="not"):
             parse_expression(payload)
 
     def test_comprehension_fails_to_parse(self):
@@ -693,11 +730,12 @@ class TestExpressionCodeInjection:
         with pytest.raises(ExpressionParseError):
             parse_expression("[x for x in (1, 2)]")
 
-    def test_builtin_name_is_an_inert_function(self):
-        """A builtin's name becomes an undefined SymPy function, not the builtin."""
-        expr = parse_expression("__import__('os')")
-        assert isinstance(expr, sp.Function)
-        assert expr.func.__name__ == "__import__"
+    def test_builtin_name_is_rejected(self):
+        """A builtin's name is not a function of the grammar."""
+        with pytest.raises(
+            ExpressionParseError, match="'__import__' is not a function"
+        ):
+            parse_expression("__import__('os')")
 
     def test_injection_is_not_executed(self, monkeypatch):
         """The payload of #449 is rejected before anything in it runs."""
@@ -728,18 +766,291 @@ class TestExpressionCodeInjection:
         "expr_str",
         [
             "2*mu",
-            "x**2 + exp(-x)/sqrt(y)",
+            "x^2 + exp(-x)/sqrt(y)",
             "min(a, b) + max(a, b)",
             "beta*gamma",
-            "0.[3]",
             "1.5e-3*x",
-            "-(a - b)/c % 2",
-            "(x > 0) & (y <= 1)",
+            "-(a - b)/c",
         ],
     )
     def test_valid_expressions_are_unchanged(self, expr_str):
-        """The check rejects nothing in the supported grammar and changes no result."""
+        """The checks change no arithmetic result of SymPy's own parser."""
         unchecked = sympy_parser.parse_expr(
-            expr_str, transformations=_transformations, global_dict=dict(_global_dict)
+            expr_str.replace("^", "**"),
+            transformations=_transformations,
+            global_dict=dict(_global_dict),
         )
         assert parse_expression(expr_str) == unchecked
+
+
+def _evaluate(expr_str, **values):
+    """Parse ``expr_str``, convert it and evaluate it at ``values`` (float64 scalars)."""
+    expr = parse_expression(expr_str)
+    variables = [pt.dscalar(name) for name in values]
+    result = sympy_to_pytensor(expr, variables)
+    return function(variables, result, on_unused_input="ignore")(*values.values())
+
+
+class TestHS3ExpressionGrammar:
+    """The HS3 v0.3 generic-expression grammar (spec section 3.1).
+
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.1_generic_expressions.md
+    """
+
+    @pytest.mark.parametrize(
+        ("expr_str", "expected"),
+        [
+            pytest.param("1234", 1234.0, id="integer"),
+            pytest.param("123.4", 123.4, id="float"),
+            pytest.param("1.234e2", 123.4, id="float-exponent"),
+            pytest.param("1.234E2", 123.4, id="float-Exponent"),
+            pytest.param("1.234e-2", 0.01234, id="float-negative-exponent"),
+            pytest.param("PI", math.pi, id="PI"),
+            pytest.param("EULER", math.e, id="EULER"),
+            pytest.param("ifelse(TRUE, 1, 2)", 1.0, id="TRUE"),
+            pytest.param("ifelse(FALSE, 1, 2)", 2.0, id="FALSE"),
+            pytest.param("2/3", 2.0 / 3.0, id="floating-point-division"),
+            pytest.param("7/2", 3.5, id="integer-operands-divide-as-floats"),
+            pytest.param("cos(PI)", -1.0, id="function-of-PI"),
+            pytest.param("log(EULER)", 1.0, id="function-of-EULER"),
+            pytest.param("EULER^2", math.e**2, id="power-of-EULER"),
+        ],
+    )
+    def test_literals_and_constants(self, expr_str, expected):
+        """Literals and the reserved constants evaluate to their values in float64."""
+        np.testing.assert_allclose(_evaluate(expr_str), expected, rtol=1e-15)
+
+    @pytest.mark.parametrize(
+        ("expr_str", "expected"),
+        [
+            pytest.param("x + y", 5.0, id="addition"),
+            pytest.param("x - y", -1.0, id="subtraction"),
+            pytest.param("x * y", 6.0, id="multiplication"),
+            pytest.param("x / y", 2.0 / 3.0, id="division"),
+            pytest.param("x^y", 8.0, id="exponentiation"),
+            pytest.param("x+y*x", 8.0, id="no-spaces"),
+        ],
+    )
+    def test_arithmetic(self, expr_str, expected):
+        """The five arithmetic operators, with optional spaces."""
+        np.testing.assert_allclose(_evaluate(expr_str, x=2.0, y=3.0), expected)
+
+    @pytest.mark.parametrize(
+        ("expr_str", "expected"),
+        [
+            pytest.param("1 + 2*3", 7.0, id="product-before-sum"),
+            pytest.param("2*3^2", 18.0, id="power-before-product"),
+            pytest.param("-3^2", -9.0, id="power-before-unary-minus"),
+            pytest.param("2^3^2", 512.0, id="power-right-associative"),
+            pytest.param("2^-1", 0.5, id="unary-minus-in-exponent"),
+            pytest.param("8/4/2", 1.0, id="division-left-associative"),
+            pytest.param("10-4-3", 3.0, id="subtraction-left-associative"),
+            pytest.param("(1 + 2)*3", 9.0, id="brackets"),
+            pytest.param(
+                "ifelse(1 + 1 == 2, 1, 0)", 1.0, id="arithmetic-before-comparison"
+            ),
+            pytest.param(
+                "ifelse(TRUE || TRUE && FALSE, 1, 0)", 1.0, id="and-before-or"
+            ),
+            pytest.param("ifelse(!FALSE && FALSE, 1, 0)", 0.0, id="not-before-and"),
+            pytest.param("ifelse(!TRUE || TRUE, 1, 0)", 1.0, id="not-before-or"),
+            pytest.param(
+                "ifelse(1 < 2 && 2 < 1, 1, 0)", 0.0, id="comparison-before-and"
+            ),
+            pytest.param("ifelse(!(1 > 2), 1, 0)", 1.0, id="not-of-brackets"),
+        ],
+    )
+    def test_precedence_and_associativity(self, expr_str, expected):
+        """Operators follow the common precedence and associativity conventions."""
+        np.testing.assert_allclose(_evaluate(expr_str), expected)
+
+    @pytest.mark.parametrize(
+        ("operator", "truth"),
+        [
+            pytest.param("==", [True, False, False], id="approximately-equal"),
+            pytest.param("===", [True, False, False], id="exactly-equal"),
+            pytest.param("!=", [False, True, True], id="not-approximately-equal"),
+            pytest.param("!==", [False, True, True], id="not-exactly-equal"),
+            pytest.param("<", [False, True, False], id="less-than"),
+            pytest.param("<=", [True, True, False], id="less-or-equal"),
+            pytest.param(">", [False, False, True], id="greater-than"),
+            pytest.param(">=", [True, False, True], id="greater-or-equal"),
+        ],
+    )
+    def test_comparisons(self, operator, truth):
+        """Each comparison operator, for x equal to, less than and greater than y."""
+        expr_str = f"ifelse(x {operator} y, 1, 0)"
+        results = [
+            _evaluate(expr_str, x=x, y=y)
+            for x, y in [(2.0, 2.0), (1.0, 2.0), (3.0, 2.0)]
+        ]
+        np.testing.assert_array_equal(results, np.asarray(truth, dtype=float))
+
+    @pytest.mark.parametrize(
+        ("operator", "expected"),
+        [
+            pytest.param("==", 1.0, id="approximately-equal"),
+            pytest.param("===", 0.0, id="exactly-equal"),
+            pytest.param("!=", 0.0, id="not-approximately-equal"),
+            pytest.param("!==", 1.0, id="not-exactly-equal"),
+        ],
+    )
+    def test_approximate_and_exact_equality(self, operator, expected):
+        """``==`` tolerates a few units in the last place, ``===`` does not.
+
+        In float64, 0.1 + 0.2 is one unit in the last place above 0.3.
+        """
+        result = _evaluate(f"ifelse(x + y {operator} z, 1, 0)", x=0.1, y=0.2, z=0.3)
+        assert result == expected
+
+    @pytest.mark.parametrize(
+        ("expr_str", "truth"),
+        [
+            pytest.param("!(x > 0)", [False, True, False, True], id="not"),
+            pytest.param("x > 0 && y > 0", [True, False, False, False], id="and"),
+            pytest.param("x > 0 || y > 0", [True, True, True, False], id="or"),
+            pytest.param("!!(x > 0)", [True, False, True, False], id="double-not"),
+        ],
+    )
+    def test_logical_operators(self, expr_str, truth):
+        """Truth tables of the logical operators."""
+        results = [
+            _evaluate(f"ifelse({expr_str}, 1, 0)", x=x, y=y)
+            for x, y in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)]
+        ]
+        np.testing.assert_array_equal(results, np.asarray(truth, dtype=float))
+
+    @pytest.mark.parametrize(
+        ("x", "expected"),
+        [
+            pytest.param(3.0, 3.0, id="true-branch"),
+            pytest.param(-3.0, 3.0, id="false-branch"),
+        ],
+    )
+    def test_ifelse(self, x, expected):
+        """``ifelse(c, a, b)`` selects ``a`` where ``c`` holds and ``b`` elsewhere."""
+        assert _evaluate("ifelse(x > 0, x, -x)", x=x) == expected
+
+    def test_nested_ifelse(self):
+        """``ifelse`` nests in either branch."""
+        expr_str = "ifelse(x < 0, -1, ifelse(x > 0, 1, 0))"
+        results = [_evaluate(expr_str, x=x) for x in (-2.0, 0.0, 2.0)]
+        np.testing.assert_array_equal(results, [-1.0, 0.0, 1.0])
+
+    def test_ifelse_on_vector_input(self):
+        """``ifelse`` is elementwise for a ``(N,)`` input, giving an ``(N,)`` output."""
+        x = pt.dvector("x")
+        result = sympy_to_pytensor(parse_expression("ifelse(x > 0, x^2, 0)"), [x])
+        np.testing.assert_allclose(
+            function([x], result)(np.array([-2.0, 0.5, 3.0])), [0.0, 0.25, 9.0]
+        )
+
+    @pytest.mark.parametrize(
+        ("expr_str", "value", "expected"),
+        [
+            pytest.param("exp(x)", 0.5, math.exp(0.5), id="exp"),
+            pytest.param("log(x)", 0.5, math.log(0.5), id="log"),
+            pytest.param("sqrt(x)", 0.5, math.sqrt(0.5), id="sqrt"),
+            pytest.param("abs(x)", -0.5, 0.5, id="abs"),
+            pytest.param("floor(x)", -1.5, -2.0, id="floor"),
+            pytest.param("ceil(x)", -1.5, -1.0, id="ceil"),
+            pytest.param("pow(x, 3)", 0.5, 0.125, id="pow"),
+            pytest.param("min(x, 0.25)", 0.5, 0.25, id="min"),
+            pytest.param("max(x,0.25)", 0.5, 0.5, id="max-no-space-after-comma"),
+            pytest.param("sin(x)", 0.5, math.sin(0.5), id="sin"),
+            pytest.param("cos(x)", 0.5, math.cos(0.5), id="cos"),
+            pytest.param("tan(x)", 0.5, math.tan(0.5), id="tan"),
+            pytest.param("asin(x)", 0.5, math.asin(0.5), id="asin"),
+            pytest.param("acos(x)", 0.5, math.acos(0.5), id="acos"),
+            pytest.param("atan(x)", 0.5, math.atan(0.5), id="atan"),
+            pytest.param("erf(x)", 0.5, math.erf(0.5), id="erf"),
+        ],
+    )
+    def test_functions(self, expr_str, value, expected):
+        """Every function of the grammar, checked against ``math``."""
+        np.testing.assert_allclose(_evaluate(expr_str, x=value), expected, rtol=1e-15)
+
+    def test_gaussian_normalization_with_PI(self):
+        """The normalized Gaussian written with ``PI`` (#425)."""
+        np.testing.assert_allclose(
+            _evaluate("exp(-x^2/2)/sqrt(2*PI)", x=0.5),
+            math.exp(-0.125) / math.sqrt(2 * math.pi),
+            rtol=1e-15,
+        )
+
+    @pytest.mark.parametrize(
+        ("expr_str", "values", "expected"),
+        [
+            pytest.param("pi*x", {"pi": 2.0, "x": 3.0}, 6.0, id="pi"),
+            pytest.param("E*x", {"E": 2.0, "x": 3.0}, 6.0, id="E"),
+            pytest.param("e*x", {"e": 2.0, "x": 3.0}, 6.0, id="e"),
+            pytest.param("PI*pi", {"pi": 2.0}, 2.0 * math.pi, id="PI-and-pi"),
+            pytest.param("EULER*e", {"e": 2.0}, 2.0 * math.e, id="EULER-and-e"),
+            pytest.param("true*x", {"true": 2.0, "x": 3.0}, 6.0, id="true"),
+            pytest.param("x < lt", {"x": 1.0, "lt": 2.0}, 1.0, id="lt"),
+            pytest.param("ifelse(x, 1, 2)*x", {"x": 3.0}, 3.0, id="numeric-condition"),
+        ],
+    )
+    def test_other_names_are_parameters(self, expr_str, values, expected):
+        """Only the reserved spellings are constants; other names refer to parameters."""
+        np.testing.assert_allclose(_evaluate(expr_str, **values), expected)
+
+    @pytest.mark.parametrize(
+        "expr_str",
+        [
+            pytest.param("x > 0 ? x : -x", id="v0.2-ternary"),
+            pytest.param("x**2", id="python-power"),
+            pytest.param("x % 2", id="modulo"),
+            pytest.param("x // 2", id="floor-division"),
+            pytest.param("x & y", id="bitwise-and"),
+            pytest.param("x | y", id="bitwise-or"),
+            pytest.param("~x", id="bitwise-not"),
+            pytest.param("x = 1", id="assignment"),
+            pytest.param(".5", id="float-without-integer-part"),
+            pytest.param("1.", id="float-without-fraction"),
+            pytest.param("0x10", id="hexadecimal"),
+            pytest.param("1_000", id="digit-separator"),
+            pytest.param("1j", id="imaginary"),
+            pytest.param("x.y", id="attribute"),
+            pytest.param("x[0]", id="subscript"),
+            pytest.param("'a'", id="string"),
+            pytest.param("x!", id="factorial"),
+            pytest.param("x if y else z", id="python-conditional"),
+            pytest.param("x and y", id="python-and"),
+            pytest.param("not x", id="python-not"),
+            pytest.param("x is y", id="python-is"),
+            pytest.param("True", id="python-true"),
+            pytest.param("lambda: 1", id="lambda"),
+            pytest.param("(1, 2)", id="tuple"),
+            pytest.param("x < y < z", id="chained-comparison"),
+            pytest.param("exp (x)", id="space-before-arguments"),
+            pytest.param("foo(x)", id="undefined-function"),
+            pytest.param("gamma(x)", id="sympy-function"),
+            pytest.param("ceiling(x)", id="sympy-spelling-of-ceil"),
+            pytest.param("exp", id="function-name-as-symbol"),
+            pytest.param("ifelse", id="ifelse-as-symbol"),
+            pytest.param("PI(2)", id="constant-called"),
+            pytest.param("exp(x, y)", id="too-many-arguments"),
+            pytest.param("ifelse(x > 0, 1)", id="too-few-arguments"),
+            pytest.param("TRUE + 1", id="arithmetic-on-boolean"),
+            pytest.param("\uff58 + 1", id="non-ascii-name"),
+        ],
+    )
+    def test_outside_the_grammar_is_rejected(self, expr_str):
+        """Syntax that the grammar does not define fails to parse."""
+        with pytest.raises(ExpressionParseError, match="Failed to parse expression"):
+            parse_expression(expr_str)
+
+    @pytest.mark.parametrize(
+        "expr_str",
+        [
+            pytest.param("!x", id="not-of-number"),
+            pytest.param("!x > 0", id="not-binds-tighter-than-comparison"),
+            pytest.param("x && TRUE", id="and-of-number"),
+            pytest.param("x || TRUE", id="or-of-number"),
+        ],
+    )
+    def test_logical_operator_on_number_is_rejected(self, expr_str):
+        """The logical operators take booleans, so a number operand fails to convert."""
+        with pytest.raises(ExpressionEvaluationError, match="Failed to convert"):
+            _evaluate(expr_str, x=1.0)

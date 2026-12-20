@@ -1,22 +1,52 @@
+"""
+Parsing of HS3 generic expressions.
+
+The ``expression`` of a ``generic`` function or ``generic_dist`` distribution
+follows the :external+hs3:ref:`generic expression <hs3.sec:generic_expression>`
+grammar of HS3 v0.3 (spec section 3.1):
+
+- literals: integers (``1234``), floats (``123.4``, ``1.234e2``,
+  ``1.234E2``), ``TRUE`` and ``FALSE``;
+- the constants ``PI`` and ``EULER``;
+- arithmetic ``+ - * /`` and ``^`` for exponentiation, where ``/`` is
+  floating-point division and ``^`` is right-associative;
+- comparisons ``==`` and ``!=`` (to within four units in the last place),
+  ``===`` and ``!==`` (exact), and ``< <= > >=``;
+- the logical operators ``!``, ``&&`` and ``||``, which take booleans;
+- ``ifelse(condition, result_if_true, result_if_false)``;
+- the functions ``exp``, ``log``, ``sqrt``, ``abs``, ``floor``, ``ceil``,
+  ``pow``, ``min``, ``max``, ``sin``, ``cos``, ``tan``, ``asin``, ``acos``,
+  ``atan`` and ``erf``, with no space between the name and ``(``.
+
+Any other name refers to a parameter or function of the workspace, so ``pi``
+and ``e`` are parameters, not constants. Anything outside the grammar fails
+to parse with :class:`~pyhs3.exceptions.ExpressionParseError`, including the
+Python spellings ``**`` and ``x if c else y`` and the v0.2 ternary ``c ? x : y``.
+A comparison chain such as ``a < b < c`` also fails to parse; write
+``a < b && b < c``.
+
+>>> from pyhs3.generic_parse import parse_expression
+>>> parse_expression("ifelse(x > 0, x^2, 0)")
+ifelse(gt(x, 0), x**2, 0)
+"""
+
 from __future__ import annotations
 
 import ast
+import keyword
 import logging
-from functools import lru_cache
+import math
+import re
+from functools import lru_cache, reduce
 from typing import TYPE_CHECKING, Any, cast
 
+import numpy as np
 import pytensor.tensor as pt
 import sympy as sp
 from pydantic import ConfigDict, Field, PrivateAttr, model_validator
 from pytensor.tensor.type import TensorType
 from sympy.parsing import sympy_parser
-from sympy.parsing.sympy_parser import (
-    auto_number,
-    auto_symbol,
-    factorial_notation,
-    lambda_notation,
-    repeated_decimals,
-)
+from sympy.parsing.sympy_parser import auto_number, auto_symbol
 
 from pyhs3.exceptions import ExpressionEvaluationError, ExpressionParseError
 
@@ -26,13 +56,7 @@ if TYPE_CHECKING:
     from pyhs3.context import Context
     from pyhs3.typing.aliases import TensorVar
 
-_transformations = (
-    auto_symbol,
-    lambda_notation,
-    repeated_decimals,
-    auto_number,
-    factorial_notation,
-)
+_transformations = (auto_symbol, auto_number)
 
 log = logging.getLogger(__name__)
 
@@ -40,15 +64,95 @@ log = logging.getLogger(__name__)
 # special functions (``beta``, ``gamma``, ``zeta``, ...) as bare names, so a
 # variable sharing one of those names resolves to the function instead of a free
 # symbol (issue #117). Restricting the namespace to the constructors the
-# transformations emit lets ``auto_symbol`` turn every free name into a Symbol.
-# ``Function`` must be present because ``auto_symbol`` emits ``Function('name')``
-# for a name followed by ``(``, keeping genuine calls like ``sin(x)`` working.
+# transformations emit, plus the constants and functions of the HS3 grammar
+# (spec section 3.1), lets ``auto_symbol`` turn every other name into a Symbol.
+# https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.1_generic_expressions.md
+#
+# The grammar's functions are SymPy functions that stay unevaluated, so that
+# ``sympy_to_pytensor`` maps each to PyTensor by name. A fixed arity makes a call
+# with the wrong number of arguments fail to parse.
+_FUNCTIONS = {
+    name: sp.Function(name, nargs=nargs)
+    for name, nargs in {
+        "exp": 1,
+        "log": 1,
+        "sqrt": 1,
+        "abs": 1,
+        "floor": 1,
+        "ceil": 1,
+        "pow": 2,
+        "min": 2,
+        "max": 2,
+        "sin": 1,
+        "cos": 1,
+        "tan": 1,
+        "asin": 1,
+        "acos": 1,
+        "atan": 1,
+        "erf": 1,
+        "ifelse": 3,
+    }.items()
+}
 _global_dict = {
     "Symbol": sp.Symbol,
     "Integer": sp.Integer,
     "Float": sp.Float,
     "Rational": sp.Rational,
-    "Function": sp.Function,
+    "PI": sp.pi,
+    "EULER": sp.E,
+    "TRUE": sp.true,
+    "FALSE": sp.false,
+    **_FUNCTIONS,
+}
+
+# Tokens of the grammar: numbers in the formats 1234, 123.4, 1.234e2 and
+# 1.234E2, names, and operators. A name directly followed by ``(`` is a call;
+# the spec forbids a space between a function name and its arguments. SymPy
+# joins adjacent operator tokens, so ``x * * 2`` would reach Python as the
+# power ``x ** 2``; the pairs that join into a Python operator are a token of
+# their own, which the grammar does not allow.
+_TOKEN = re.compile(
+    r"(?P<space>\s+)"
+    r"|(?P<number>[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
+    r"|(?P<call>[A-Za-z_][A-Za-z0-9_]*)(?=\()"
+    r"|(?P<spaced_call>[A-Za-z_][A-Za-z0-9_]*)(?=\s+\()"
+    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+    r"|(?P<python_operator>\*\s*\*|/\s*/|<\s*<|>\s*>)"
+    r"|(?P<operator>===|!==|==|!=|<=|>=|&&|\|\||[-+*/^(),<>!])"
+)
+
+# Grammar operators spelled differently in Python, each by a Python operator
+# with its precedence and associativity: ``**`` is right-associative and binds
+# tighter than a unary minus on its left, ``~`` is unary like ``!``, ``and``
+# binds tighter than ``or``, and comparisons bind tighter than both. ``is`` and
+# ``is not`` only stand in for ``===`` and ``!==``, see ``_OPERATORS``.
+_PYTHON_SPELLING = {
+    "^": "**",
+    "===": "is",
+    "!==": "is not",
+    "&&": "and",
+    "||": "or",
+    "!": "~",
+}
+
+# The comparison and logical operators, and the function that replaces each in
+# the syntax tree before SymPy evaluates it. As Python operators they would not
+# survive: Python evaluates ``==`` and ``and`` on SymPy objects to a bool at
+# parse time and has no approximate equality, and ``lambdify`` prints SymPy's
+# relations and logic as Python operators that PyTensor does not overload. A
+# named function stays unevaluated and maps to its PyTensor op by name.
+_OPERATORS: dict[type[ast.AST], str] = {
+    ast.And: "and_",
+    ast.Or: "or_",
+    ast.Invert: "invert",
+    ast.Eq: "isclose",
+    ast.NotEq: "notclose",
+    ast.Is: "eq",
+    ast.IsNot: "neq",
+    ast.Lt: "lt",
+    ast.LtE: "le",
+    ast.Gt: "gt",
+    ast.GtE: "ge",
 }
 
 
@@ -111,7 +215,9 @@ def _float64_literals(func: Callable[..., Any]) -> Callable[..., Any]:
     """Wrap ``func`` so each numeric literal argument becomes a float64 constant.
 
     PyTensor infers int8 or float32 for a number those represent exactly (``2``,
-    ``1.5``), so ``sqrt(2)`` would otherwise evaluate in float32.
+    ``1.5``), so ``sqrt(2)`` would otherwise evaluate in float32. The boolean
+    literals ``TRUE`` and ``FALSE`` become bool constants instead, so that the
+    logical operators accept them.
     """
 
     def wrapped(*args: Any) -> Any:
@@ -119,12 +225,24 @@ def _float64_literals(func: Callable[..., Any]) -> Callable[..., Any]:
             *(
                 arg
                 if isinstance(arg, pt.variable.TensorVariable)
-                else pt.constant(arg, dtype="float64")
+                else pt.constant(
+                    arg, dtype="bool" if isinstance(arg, bool) else "float64"
+                )
                 for arg in args
             )
         )
 
     return wrapped
+
+
+def _isclose(a: Any, b: Any) -> Any:
+    """Approximate equality, the grammar's ``==``.
+
+    Spec section 3.1 asks ``==`` to compare to within a small multiple of the
+    unit of least precision; this takes four float64 units of ``b``,
+    ``|a - b| <= 4 eps |b|``.
+    """
+    return pt.math.isclose(a, b, rtol=4 * np.finfo(np.float64).eps, atol=0.0)  # type: ignore[no-untyped-call]
 
 
 def sympy_to_pytensor(
@@ -157,20 +275,49 @@ def sympy_to_pytensor(
             "erf": pt.math.erf,
             "min": pt.math.minimum,
             "max": pt.math.maximum,
+            "floor": pt.math.floor,
+            "ceil": pt.math.ceil,
+            "pow": pt.math.pow,
+            "asin": pt.math.arcsin,
+            "acos": pt.math.arccos,
+            "atan": pt.math.arctan,
+            "ifelse": pt.switch,
+            "and_": pt.math.and_,
+            "or_": pt.math.or_,
+            "invert": pt.math.invert,
+            "isclose": _isclose,
+            "notclose": lambda a, b: pt.math.invert(_isclose(a, b)),
+            "eq": pt.math.eq,
+            "neq": pt.math.neq,
+            "lt": pt.math.lt,
+            "le": pt.math.le,
+            "gt": pt.math.gt,
+            "ge": pt.math.ge,
         }
 
         # Convert variable names to SymPy symbols
         sympy_vars = {var.name: sp.Symbol(var.name) for var in variables}
+        # lambdify binds each symbol of the expression by its name in the
+        # namespace of the generated code, where a parameter named like a
+        # function or constant there (``lt``, ``pi``) would shadow it; a Dummy
+        # stands in for each symbol so that no name clashes.
+        dummies = {symbol: sp.Dummy(name) for name, symbol in sympy_vars.items()}
 
         # Log the expression for debugging
         analyze_sympy_expr(sympy_expr)
 
-        # Convert SymPy expression to a PyTensor-compatible function
+        # Convert SymPy expression to a PyTensor-compatible function. SymPy
+        # prints its constants pi and E as ``pi`` and ``e``.
         pytensor_func = sp.lambdify(
-            list(sympy_vars.values()),
-            sympy_expr,
+            list(dummies.values()),
+            sympy_expr.xreplace(dummies),
             modules={
-                name: _float64_literals(func) for name, func in custom_modules.items()
+                "pi": math.pi,
+                "e": math.e,
+                **{
+                    name: _float64_literals(func)
+                    for name, func in custom_modules.items()
+                },
             },
         )
 
@@ -206,7 +353,6 @@ _ALLOWED_NODES: tuple[type[ast.AST], ...] = (
     ast.Name,
     ast.Load,
     ast.Constant,
-    ast.Tuple,
     ast.operator,
     ast.unaryop,
     ast.boolop,
@@ -236,14 +382,94 @@ def _check_transformed_code(code: str, expr_str: str) -> ast.Expression:
     return tree
 
 
+def _to_python(expr_str: str) -> str:
+    """Check ``expr_str`` token by token against the grammar and spell it in Python.
+
+    Returns:
+        The expression in Python syntax, with the tokens separated by spaces.
+
+    Raises:
+        ExpressionParseError: If a token is not part of the grammar: a character
+            outside it, a pair of operators that Python joins into one, a call
+            to a function it does not define, a space between a function name
+            and its arguments, or a function name or Python keyword used as a
+            name.
+    """
+    python_tokens = []
+    position = 0
+    while position < len(expr_str):
+        match = _TOKEN.match(expr_str, position)
+        if match is None:
+            msg = f"'{expr_str[position]}' is not allowed"
+            raise ExpressionParseError(msg)
+        token = match.group()
+        if match.lastgroup == "python_operator":
+            msg = f"'{token}' is not an operator of the HS3 expression grammar"
+            raise ExpressionParseError(msg)
+        if match.lastgroup == "spaced_call":
+            msg = f"a space between the function name '{token}' and '(' is not allowed"
+            raise ExpressionParseError(msg)
+        if match.lastgroup == "call" and token not in _FUNCTIONS:
+            msg = f"'{token}' is not a function of the HS3 expression grammar"
+            raise ExpressionParseError(msg)
+        if match.lastgroup == "name" and (
+            token in _FUNCTIONS or keyword.iskeyword(token)
+        ):
+            msg = f"name '{token}' is not allowed"
+            raise ExpressionParseError(msg)
+        if match.lastgroup != "space":
+            python_tokens.append(_PYTHON_SPELLING.get(token, token))
+        position = match.end()
+    return " ".join(python_tokens)
+
+
+class _GrammarOperators(ast.NodeTransformer):
+    """Replace each Python operator in ``_OPERATORS`` with a call to its function."""
+
+    @staticmethod
+    def _call(op: ast.AST, *args: ast.expr) -> ast.Call:
+        return ast.Call(
+            func=ast.Name(id=_OPERATORS[type(op)], ctx=ast.Load()),
+            args=list(args),
+            keywords=[],
+        )
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> ast.expr:
+        """``a && b && c`` is one node with three values; fold it from the left."""
+        self.generic_visit(node)
+        return reduce(lambda left, right: self._call(node.op, left, right), node.values)
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.expr:
+        """Replace ``~``, the Python spelling of ``!``; keep unary plus and minus."""
+        self.generic_visit(node)
+        if isinstance(node.op, ast.Invert):
+            return self._call(node.op, node.operand)
+        return node
+
+    def visit_Compare(self, node: ast.Compare) -> ast.expr:
+        """Replace a comparison; reject a chain, which C and Python read differently."""
+        self.generic_visit(node)
+        if len(node.ops) > 1:
+            msg = "chained comparisons such as 'a < b < c' are not allowed"
+            raise ExpressionParseError(msg)
+        return self._call(node.ops[0], node.left, node.comparators[0])
+
+
 @lru_cache(maxsize=2048)
 def _parse_expr_cached(expr_str: str) -> sp.Expr:
     # The two steps of sympy_parser.parse_expr, with a check in between; results
     # are cached to avoid repeated work. Each evaluation gets a fresh namespace
     # with no builtins, so ``eval`` cannot add them to ``_global_dict``.
-    code = sympy_parser.stringify_expr(expr_str, {}, _global_dict, _transformations)
+    code = sympy_parser.stringify_expr(
+        _to_python(expr_str), {}, _global_dict, _transformations
+    )
     tree = _check_transformed_code(code, expr_str)
-    namespace: dict[str, Any] = {"__builtins__": {}, **_global_dict}
+    tree = ast.fix_missing_locations(_GrammarOperators().visit(tree))
+    namespace: dict[str, Any] = {
+        "__builtins__": {},
+        **_global_dict,
+        **{name: sp.Function(name) for name in _OPERATORS.values()},
+    }
     return cast(
         sp.Expr,
         sympy_parser.eval_expr(compile(tree, "<expression>", "eval"), {}, namespace),

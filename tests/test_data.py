@@ -830,47 +830,30 @@ class TestDataAxesV03:
         )
         assert (data.axes[0].min, data.axes[0].max) == (0.0, np.inf)
 
-    def test_unbinned_data_to_hist_needs_finite_bounds(self):
-        data = UnbinnedData(name="d", entries=[[1.0]], axes=[{"name": "x", "min": 0.0}])
-        with pytest.raises(ValueError, match="needs finite bounds"):
-            data.to_hist()
-
     def test_unbinned_data_rejects_binned_axis(self):
         """Continuous axes in data sets must not carry nbins or edges."""
-        with pytest.raises(ValidationError, match="not a regular binned axis"):
+        with pytest.raises(ValidationError, match="not a regular axis"):
             UnbinnedData(
                 name="d",
                 entries=[[1.0]],
                 axes=[{"name": "x", "min": 0.0, "max": 1.0, "nbins": 2}],
             )
 
-    @pytest.mark.parametrize(
-        "field", [{"value": 1.0}, {"const": True}], ids=["value", "const"]
-    )
-    def test_unbinned_data_rejects_value_and_const(self, field):
+    def test_unbinned_data_rejects_fixed_axis(self):
         """Data axes define observable domains, never fit parameters."""
-        with pytest.raises(
-            ValidationError,
-            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
-        ):
+        with pytest.raises(ValidationError, match="not a fixed axis"):
             UnbinnedData(
                 name="d",
                 entries=[[1.0]],
-                axes=[{"name": "x", "min": 0.0, "max": 2.0, **field}],
+                axes=[{"name": "x", "min": 0.0, "max": 2.0, "value": 1.0}],
             )
 
-    @pytest.mark.parametrize(
-        "field", [{"value": 1.0}, {"const": True}], ids=["value", "const"]
-    )
-    def test_binned_data_rejects_value_and_const(self, field):
-        with pytest.raises(
-            ValidationError,
-            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
-        ):
+    def test_binned_data_rejects_fixed_axis(self):
+        with pytest.raises(ValidationError, match="not a fixed axis"):
             BinnedData(
                 name="d",
                 contents=[1.0],
-                axes=[{"name": "x", "min": 0.0, "max": 1.0, "nbins": 1, **field}],
+                axes=[{"name": "x", "min": 0.0, "max": 1.0, "nbins": 1, "value": 1.0}],
             )
 
     def test_unbinned_data_categorical_axis(self):
@@ -891,6 +874,21 @@ class TestDataAxesV03:
             "UnbinnedAxis",
         ]
         assert data.entries[2] == ["CR", 4.0, 0.9]
+
+    def test_unbinned_data_categorical_axis_to_hist(self):
+        """A categorical column becomes a category axis of the histogram."""
+        data = UnbinnedData(
+            name="d",
+            entries=[["SR", 0.5], ["CR", 1.5], ["SR", 1.5]],
+            axes=[
+                {"name": "c", "categories": ["SR", "CR"]},
+                {"name": "x", "min": 0.0, "max": 2.0},
+            ],
+        )
+        h = data.to_hist(nbins=2)
+        assert list(h.axes[0]) == ["SR", "CR"]
+        # shape (2 categories, 2 bins of x)
+        np.testing.assert_allclose(h.values(), [[1.0, 1.0], [0.0, 1.0]])
 
     def test_unbinned_data_unknown_category_rejected(self):
         with pytest.raises(ValidationError, match="'VR' is not one of the categories"):

@@ -236,9 +236,6 @@ class UnbinnedData(Datum):
         Args:
             nbins: Number of bins to use for each continuous axis (default: 50)
 
-        Raises:
-            ValueError: If a continuous axis is unbounded on either side.
-
         Returns:
             hist.Hist: Histogram representation with:
                 - Axes matching the data axes
@@ -263,16 +260,10 @@ class UnbinnedData(Datum):
         for axis in self.axes:
             if isinstance(axis, CategoricalAxis):
                 hist_axes.append(axis.to_hist())
-                continue
-            if not np.isfinite([axis.min, axis.max]).all():
-                msg = (
-                    f"UnbinnedData '{self.name}': axis '{axis.name}' needs finite "
-                    f"bounds to be binned, got [{axis.min}, {axis.max}]"
+            else:
+                hist_axes.append(
+                    hist.axis.Regular(nbins, axis.min, axis.max, name=axis.name)
                 )
-                raise ValueError(msg)
-            hist_axes.append(
-                hist.axis.Regular(nbins, axis.min, axis.max, name=axis.name)
-            )
 
         # Create histogram with appropriate storage
         storage = (

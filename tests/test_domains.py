@@ -287,12 +287,14 @@ class TestProductDomain:
             "DomainCoordinateAxis",
             "DomainCoordinateAxis",
             "FixedAxis",
-            "DomainCoordinateAxis",
-            "DomainCoordinateAxis",
+            "RegularAxis",
+            "IrregularAxis",
             "CategoricalAxis",
             "CategoricalAxis",
             "DomainCoordinateAxis",
         ]
+        # A binned domain axis bounds its parameter like a continuous one.
+        assert domain["obs_x"] == (0.0, 10.0)
         assert domain["obs_y"] == (0.0, 10.0)
         assert domain["mu_H"] == (float("-inf"), float("inf"))
         assert domain.axes["par_3"].value == 0.0

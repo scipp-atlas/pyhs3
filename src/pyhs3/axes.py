@@ -22,6 +22,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    PositiveInt,
     Tag,
     field_validator,
     model_validator,
@@ -43,26 +44,6 @@ class Axis(NamedModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-
-
-def _check_nbins(axis: Axis, nbins: int) -> None:
-    """Require a positive number of bins."""
-    if nbins <= 0:
-        msg = f"{type(axis).__name__} '{axis.name}' must have positive number of bins, got {nbins}"
-        raise ValueError(msg)
-
-
-def _check_edges(axis: Axis, edges: list[float]) -> None:
-    """Require at least two bin edges in strictly ascending order."""
-    if len(edges) < 2:
-        msg = f"{type(axis).__name__} '{axis.name}' must have at least 2 edges"
-        raise ValueError(msg)
-    for prev, curr in pairwise(edges):
-        if curr <= prev:
-            msg = (
-                f"{type(axis).__name__} '{axis.name}' edges must be in ascending order"
-            )
-            raise ValueError(msg)
 
 
 class BoundedAxis(Axis):
@@ -96,13 +77,7 @@ class RegularAxis(BoundedAxis):
         nbins: Number of bins (for regular binning)
     """
 
-    nbins: int = Field(repr=False)
-
-    @model_validator(mode="after")
-    def check_binning(self) -> RegularAxis:
-        """Validate that the number of bins is positive."""
-        _check_nbins(self, self.nbins)
-        return self
+    nbins: PositiveInt = Field(repr=False)
 
     @property
     def edges(self) -> list[float]:
@@ -135,12 +110,15 @@ class IrregularAxis(Axis):
         edges: Bin edges array (length n+1)
     """
 
-    edges: list[float] = Field(repr=False)
+    edges: list[float] = Field(min_length=2, repr=False)
 
     @model_validator(mode="after")
     def validate_binning(self) -> IrregularAxis:
-        """Ensure proper binning specification for binned data."""
-        _check_edges(self, self.edges)
+        """Require the bin edges in strictly ascending order."""
+        for prev, curr in pairwise(self.edges):
+            if curr <= prev:
+                msg = f"{type(self).__name__} '{self.name}' edges must be in ascending order"
+                raise ValueError(msg)
         return self
 
     @property
@@ -188,36 +166,22 @@ class ContinuousAxis(Axis):
 
     model_config = ConfigDict(serialize_by_alias=True)
 
-    v_min: float | None = Field(
-        default=None, alias="min", repr=False, exclude_if=lambda v: v is None
+    v_min: float = Field(
+        default=-np.inf, alias="min", repr=False, exclude_if=lambda v: v == -np.inf
     )
-    v_max: float | None = Field(
-        default=None, alias="max", repr=False, exclude_if=lambda v: v is None
+    v_max: float = Field(
+        default=np.inf, alias="max", repr=False, exclude_if=lambda v: v == np.inf
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_null_bounds(cls, data: Any) -> Any:
-        """Reject ``null`` bounds: an unbounded side omits the field."""
-        if isinstance(data, dict):
-            for field in ("min", "max"):
-                if field in data and data[field] is None:
-                    msg = (
-                        f"{cls.__name__} '{data.get('name')}': {field} must not be "
-                        f"null; omit it for an unbounded domain"
-                    )
-                    raise ValueError(msg)
-        return data
 
     @property
     def min(self) -> float:
         """Returns defined minimum or (negative) :data:`np.inf <numpy.inf>`"""
-        return -np.inf if self.v_min is None else self.v_min
+        return self.v_min
 
     @property
     def max(self) -> float:
         """Returns defined maximum or (positive) :data:`np.inf <numpy.inf>`"""
-        return np.inf if self.v_max is None else self.v_max
+        return self.v_max
 
     @model_validator(mode="after")
     def check_min_le_max(self) -> ContinuousAxis:
@@ -283,15 +247,12 @@ class CategoricalAxis(Axis):
         categories: Unique names of the allowed states
     """
 
-    categories: list[str] = Field(repr=False)
+    categories: list[str] = Field(min_length=1, repr=False)
 
     @field_validator("categories")
     @classmethod
     def check_categories(cls, categories: list[str]) -> list[str]:
-        """Require at least one category and no duplicates."""
-        if not categories:
-            msg = "a categorical axis needs at least one category"
-            raise ValueError(msg)
+        """Require unique categories."""
         if len(set(categories)) != len(categories):
             msg = f"categories must be unique, got {categories}"
             raise ValueError(msg)
@@ -331,20 +292,15 @@ class FixedAxis(Axis):
 
 class DomainCoordinateAxis(ContinuousAxis):
     """
-    Continuous axis of a domain, with optional bounds and default binning.
+    Continuous axis of a domain, with optional bounds.
 
     Represents a coordinate axis in a parameter domain, where bounds
     may be fully specified, partially specified, or unbounded (infinite).
-    ``nbins`` or ``edges`` give a default binning, e.g. for plotting; the
-    axis stays continuous. ``nbins`` requires both bounds, and with
-    ``edges`` the first and last edges are the bounds.
 
     Attributes:
         name: Name of the axis/variable
         min: Minimum value (optional, defaults to -inf)
         max: Maximum value (optional, defaults to +inf)
-        nbins: Number of equal-width bins of the default binning (optional)
-        edges: Bin edges of the default binning (optional)
 
     Examples:
         Create an unbounded domain axis:
@@ -377,66 +333,38 @@ class DomainCoordinateAxis(ContinuousAxis):
         >>> axis = DomainCoordinateAxis(name="x", min=0.0, max=5.0)
         >>> axis
         DomainCoordinateAxis(x ∈ [0, 5])
-
-        The edges of a default binning give the bounds:
-
-        >>> axis = DomainCoordinateAxis(name="x", edges=[0, 1, 2, 5, 10])
-        >>> axis
-        DomainCoordinateAxis(x ∈ [0, 10])
     """
 
-    nbins: int | None = Field(default=None, repr=False, exclude_if=lambda v: v is None)
-    edges: list[float] | None = Field(
-        default=None, repr=False, exclude_if=lambda v: v is None
-    )
 
-    @model_validator(mode="after")
-    def check_default_binning(self) -> DomainCoordinateAxis:
-        """Validate the default binning against the bounds."""
-        if self.nbins is not None and self.edges is not None:
-            msg = f"DomainCoordinateAxis '{self.name}' must not contain both nbins and edges"
-            raise ValueError(msg)
-        if self.nbins is not None:
-            if self.v_min is None or self.v_max is None:
-                msg = f"DomainCoordinateAxis '{self.name}': nbins requires both min and max"
-                raise ValueError(msg)
-            _check_nbins(self, self.nbins)
-        if self.edges is not None:
-            for field, bound in (("min", self.v_min), ("max", self.v_max)):
-                if bound is not None:
-                    msg = f"DomainCoordinateAxis '{self.name}' must not contain '{field}' alongside edges"
-                    raise ValueError(msg)
-            _check_edges(self, self.edges)
-        return self
+def _axis_discriminator(v: Any) -> str | None:
+    """Type an axis by its fields (HS3 v0.3 sections 2.5 and 3.5).
 
-    @property
-    def min(self) -> float:
-        """Returns the first edge, the defined minimum or (negative) :data:`np.inf <numpy.inf>`"""
-        if self.edges is not None:
-            return self.edges[0]
-        return super().min
-
-    @property
-    def max(self) -> float:
-        """Returns the last edge, the defined maximum or (positive) :data:`np.inf <numpy.inf>`"""
-        if self.edges is not None:
-            return self.edges[-1]
-        return super().max
-
-
-def _binned_axis_discriminator(v: Any) -> str | None:
+    ``categories`` makes an axis categorical, ``value`` fixed, ``nbins``
+    regular binned and ``edges`` irregular binned; any other axis is
+    continuous.  Each axis union accepts only some of these tags, and
+    pydantic reports any other tag as ``union_tag_invalid``.
+    """
     if isinstance(v, dict):
-        if "edges" in v and "nbins" not in v:
-            return "irregular"
-        if "nbins" in v and "edges" not in v:
+        if "categories" in v:
+            return "categorical"
+        if "value" in v:
+            return "fixed"
+        if "nbins" in v:
             return "regular"
-        return None
+        if "edges" in v:
+            return "irregular"
+        return "continuous"
 
     # Already-constructed model case
-    if isinstance(v, IrregularAxis):
-        return "irregular"
-    if isinstance(v, RegularAxis):
-        return "regular"
+    for tag, cls in (
+        ("categorical", CategoricalAxis),
+        ("fixed", FixedAxis),
+        ("regular", RegularAxis),
+        ("irregular", IrregularAxis),
+        ("continuous", ContinuousAxis),
+    ):
+        if isinstance(v, cls):
+            return tag
 
     return None
 
@@ -446,10 +374,10 @@ BinnedAxis = Annotated[
         Annotated[RegularAxis, Tag("regular")]
         | Annotated[IrregularAxis, Tag("irregular")]
     ),
-    Discriminator(_binned_axis_discriminator),
+    Discriminator(_axis_discriminator),
     custom_error_msg(
         {
-            "union_tag_not_found": "Unknown axis {input}'. You must specify either regular binning (nbins/min/max) or irregular binning (edges).",
+            "union_tag_invalid": "Unknown axis {input}'. You must specify either regular binning (nbins/min/max) or irregular binning (edges).",
             "missing": "{input_value['name']} is missing {loc}",
         }
     ),
@@ -469,46 +397,15 @@ class BinnedAxes(NamedCollection[BinnedAxis]):
         return total
 
 
-def _data_axis_discriminator(v: Any) -> str | None:
-    """Type an axis of a data set by its fields (HS3 v0.3 section 3.5).
-
-    ``categories`` makes an axis categorical; otherwise ``nbins`` makes it
-    regular binned and ``edges`` irregular binned; otherwise it is continuous.
-    """
-    if isinstance(v, dict):
-        if "categories" in v:
-            return "categorical"
-        if "nbins" in v and "edges" in v:
-            return None
-        if "nbins" in v:
-            return "regular"
-        if "edges" in v:
-            return "irregular"
-        return "continuous"
-
-    # Already-constructed model case
-    for tag, cls in (
-        ("categorical", CategoricalAxis),
-        ("regular", RegularAxis),
-        ("irregular", IrregularAxis),
-        ("continuous", UnbinnedAxis),
-    ):
-        if isinstance(v, cls):
-            return tag
-
-    return None
-
-
 UnbinnedDataAxis = Annotated[
     (
         Annotated[UnbinnedAxis, Tag("continuous")]
         | Annotated[CategoricalAxis, Tag("categorical")]
     ),
-    Discriminator(_data_axis_discriminator),
+    Discriminator(_axis_discriminator),
     custom_error_msg(
         {
-            "union_tag_invalid": "An unbinned data set takes continuous or categorical axes, not a {tag} binned axis.",
-            "union_tag_not_found": "An axis must not contain both nbins and edges.",
+            "union_tag_invalid": "An unbinned data set takes continuous or categorical axes, not a {tag} axis.",
         }
     ),
 ]
@@ -520,51 +417,30 @@ BinnedDataAxis = Annotated[
         | Annotated[IrregularAxis, Tag("irregular")]
         | Annotated[CategoricalAxis, Tag("categorical")]
     ),
-    Discriminator(_data_axis_discriminator),
+    Discriminator(_axis_discriminator),
     custom_error_msg(
         {
             "union_tag_invalid": "A binned data set takes binned (nbins or edges) or categorical axes, not a {tag} axis.",
-            "union_tag_not_found": "An axis must not contain both nbins and edges.",
         }
     ),
 ]
 """Axis of binned data, which is regular binned, irregular binned or categorical."""
 
 
-def _domain_axis_discriminator(v: Any) -> str | None:
-    """Type a domain axis by its fields (HS3 v0.3 section 2.5).
-
-    ``categories`` makes an axis categorical, ``value`` fixed, and any other
-    axis is continuous, also with a default binning (``nbins``/``edges``).
-    """
-    if isinstance(v, dict):
-        if "categories" in v:
-            return "categorical"
-        if "value" in v:
-            return "fixed"
-        return "continuous"
-
-    # Already-constructed model case
-    for tag, cls in (
-        ("categorical", CategoricalAxis),
-        ("fixed", FixedAxis),
-        ("continuous", DomainCoordinateAxis),
-    ):
-        if isinstance(v, cls):
-            return tag
-
-    return None
-
-
+# A domain axis with nbins or edges remains continuous (HS3 v0.3 section 2.5):
+# the binning is only a default binning, e.g. for plotting, so a regular or
+# irregular binned domain axis bounds a parameter like a continuous one.
 DomainAxis = Annotated[
     (
         Annotated[DomainCoordinateAxis, Tag("continuous")]
+        | Annotated[RegularAxis, Tag("regular")]
+        | Annotated[IrregularAxis, Tag("irregular")]
         | Annotated[FixedAxis, Tag("fixed")]
         | Annotated[CategoricalAxis, Tag("categorical")]
     ),
-    Discriminator(_domain_axis_discriminator),
+    Discriminator(_axis_discriminator),
 ]
-"""Axis of a domain, which is continuous, fixed or categorical."""
+"""Axis of a domain, which is continuous (optionally with a default binning), fixed or categorical."""
 
 
 class UnbinnedAxes(NamedCollection[UnbinnedAxis]):

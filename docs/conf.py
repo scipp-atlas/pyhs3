@@ -133,7 +133,7 @@ nitpick_ignore_regex = [
     # DomainAxis) are Annotated types, and Sphinx renders their metadata (the
     # discriminator and the validator wrapper) wherever an alias appears;
     # neither function is a documented object.
-    ("py:class", r"pyhs3\.axes\._\w+_axis_discriminator"),
+    ("py:class", r"pyhs3\.axes\._axis_discriminator"),
     ("py:class", r"pyhs3\.exceptions\.custom_error_msg\.<locals>\._validator"),
 ]
 

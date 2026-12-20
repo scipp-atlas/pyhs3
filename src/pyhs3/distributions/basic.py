@@ -481,20 +481,20 @@ class PoissonDist(SampleableDistribution):
         natural support :math:`k \ge 0`, not by its integral. With
         :math:`k_\text{lo} = \max(\lceil\text{lower}\rceil, 0)` and
         :math:`k_\text{hi} = \lfloor\text{upper}\rfloor`, the sum is a
-        difference of regularized incomplete gamma functions:
+        difference of the Poisson CDF :math:`F` or of its survival function
+        :math:`S = 1 - F`, both from ``pytensor_distributions.poisson``:
 
         .. math::
 
-            \mathcal{M} = Q(k_\text{hi} + 1, \lambda) - Q(k_\text{lo}, \lambda)
-                         = P(k_\text{lo}, \lambda) - P(k_\text{hi} + 1, \lambda),
+            \mathcal{M} = F(k_\text{hi}; \lambda) - F(k_\text{lo} - 1; \lambda)
+                         = S(k_\text{lo} - 1; \lambda) - S(k_\text{hi}; \lambda).
 
-        with :math:`Q` (``pt.gammaincc``) the Poisson CDF and :math:`P`
-        (``pt.gammainc``) the Poisson survival function. The CDF form is used
-        when the window's midpoint lies below :math:`\lambda` and the survival
-        form otherwise, so that the two terms are never both close to one,
-        where their difference would lose its significant digits. A window far
-        in either tail still gives a sum that can underflow to 0, and the
-        normalized density is then infinite.
+        A window holding no integer (:math:`k_\text{lo} > k_\text{hi}`) gives
+        0 in either form. The CDF form is used when the window's midpoint lies
+        below :math:`\lambda` and the survival form otherwise, so that the two
+        terms are never both close to one, where their difference would lose
+        its significant digits. A window far in either tail still gives a sum
+        that can underflow to 0, and the normalized density is then infinite.
 
         The bounds are substituted into the observable's view, so the result
         has the view's shape with every axis of length 1, as for the base-class
@@ -537,24 +537,22 @@ class PoissonDist(SampleableDistribution):
         upper_t = pt.as_tensor_variable([upper], dtype=leaf.dtype)
         k_lo = pt.maximum(pt.ceil(substitute_variable(view, leaf, lower_t)), 0.0)
         k_hi = pt.floor(substitute_variable(view, leaf, upper_t))
-        # gammainc/gammaincc need a shape parameter a > 0 and a finite a; the
-        # cases a <= 0 (k_lo = 0) and a = inf (no upper bound) are their
-        # limits, selected by the switches below. The placeholder 1.0 keeps
-        # the unused branch, and its gradient, finite.
-        a_lo = pt.switch(k_lo > 0, k_lo, 1.0)
+        # P(K > k_hi); upstream sf has a NaN d/d(mean) at k_hi = inf, so a
+        # finite placeholder stands in for it in the unused branch.
         unbounded = pt.isinf(k_hi)
-        a_hi = pt.switch(unbounded, 1.0, k_hi + 1.0)
-
-        # P(K < k_lo) and P(K <= k_hi), and the matching survival functions.
-        cdf_below = pt.switch(k_lo > 0, pt.gammaincc(a_lo, mean), 0.0)
-        cdf_upto = pt.switch(unbounded, 1.0, pt.gammaincc(a_hi, mean))
-        sf_from = pt.switch(k_lo > 0, pt.gammainc(a_lo, mean), 1.0)
-        sf_above = pt.switch(unbounded, 0.0, pt.gammainc(a_hi, mean))
+        sf_above = pt.switch(
+            unbounded, 0.0, Poisson.sf(pt.switch(unbounded, 0.0, k_hi), mean)
+        )
 
         upper_tail = (k_lo + k_hi) > 2.0 * mean
-        total = pt.switch(upper_tail, sf_from - sf_above, cdf_upto - cdf_below)
-        # A window holding no integer (k_lo > k_hi) has an empty sum.
-        return cast(TensorVar, pt.switch(k_lo > k_hi, 0.0, total))
+        return cast(
+            TensorVar,
+            pt.switch(
+                upper_tail,
+                Poisson.sf(k_lo - 1.0, mean) - sf_above,
+                Poisson.cdf(k_hi, mean) - Poisson.cdf(k_lo - 1.0, mean),
+            ),
+        )
 
 
 class ExponentialDist(Distribution):

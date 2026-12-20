@@ -948,6 +948,8 @@ class TestPoissonSumNormalization:
             pytest.param(0.0, 1000.0, 10.0, id="covers-support"),
             pytest.param(3.0, np.inf, 2.0, id="unbounded-above"),
             pytest.param(2.2, 2.8, 2.0, id="no-integer"),
+            pytest.param(0.2, 0.8, 2.0, id="no-integer-above-zero"),
+            pytest.param(-5.0, -1.0, 2.0, id="below-zero"),
         ],
     )
     def test_sum_matches_scipy(self, dist_type, lower, upper, mean):
@@ -968,7 +970,16 @@ class TestPoissonSumNormalization:
     @pytest.mark.parametrize("dist_type", ["poisson_dist", "poisson_continuous_dist"])
     @pytest.mark.parametrize(
         ("lower", "upper", "mean"),
-        [(0.0, 5.0, 3.0), (0.5, 3.7, 2.0), (4.0, 9.0, 1.0), (0.0, 20.0, 0.3)],
+        [
+            pytest.param(0.0, 5.0, 3.0, id="integer-bounds"),
+            pytest.param(0.5, 3.7, 2.0, id="fractional-bounds"),
+            pytest.param(4.0, 9.0, 1.0, id="upper-tail"),
+            pytest.param(0.0, 20.0, 0.3, id="small-mean"),
+            pytest.param(0.2, 0.8, 2.0, id="no-integer"),
+            pytest.param(-5.0, -1.0, 2.0, id="below-zero"),
+            pytest.param(3.0, np.inf, 2.0, id="unbounded-above"),
+            pytest.param(0.0, np.inf, 2.0, id="whole-support"),
+        ],
     )
     def test_gradient_matches_finite_differences(self, dist_type, lower, upper, mean):
         """d(sum)/d(mean) agrees with central differences.

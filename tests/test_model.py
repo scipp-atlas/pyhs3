@@ -1903,7 +1903,7 @@ class TestObservableBoundsPrecision:
                 parameter_set=ParameterSet(name="default", parameters=[]),
                 domain=ProductDomain(name="default"),
             ),
-            distributions=Distributions([UniformDist(name="u", x=["x"])]),
+            distributions=Distributions([UniformDist(name="u", x="x")]),
             functions=Functions([]),
             progress=False,
             observables={"x": (0.0, 3.0)},

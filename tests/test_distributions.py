@@ -1878,9 +1878,9 @@ class TestUniformDist:
 
     def test_uniform_dist_creation(self):
         """Test UniformDist can be created and configured."""
-        dist = UniformDist(name="test_uniform", x=["x_var"])
+        dist = UniformDist(name="test_uniform", x="x_var")
         assert dist.name == "test_uniform"
-        assert dist.x == ["x_var"]
+        assert dist.x == "x_var"
         assert dist.parameters == {"x_var"}
 
     def test_uniform_dist_from_dict(self):
@@ -1888,23 +1888,52 @@ class TestUniformDist:
         config = {
             "type": "uniform_dist",
             "name": "test_uniform",
-            "x": ["observable"],
+            "x": "observable",
         }
         dist = UniformDist(**config)
         assert dist.name == "test_uniform"
-        assert dist.x == ["observable"]
+        assert dist.x == "observable"
+
+    def test_uniform_dist_x_is_single_name(self):
+        """HS3 v0.3 ``uniform_dist`` takes ``x`` as the name of one variable.
+
+        The dict parses with a string ``x`` and evaluates to ``1/(max-min)``
+        over the observable's domain.
+        """
+        dist = UniformDist(type="uniform_dist", name="u", x="obs")
+        assert dist.x == "obs"
+        assert dist.parameters == {"obs"}
+
+        obs = pt.vector("obs", dtype="float64")
+        context = Context(
+            parameters={"obs": obs},
+            observables={
+                "obs": (
+                    pt.constant(-1.0, dtype="float64"),
+                    pt.constant(3.0, dtype="float64"),
+                )
+            },
+        )
+        f = function([obs], dist.expression(context), on_unused_input="ignore")
+        # obs has shape (2,); the density is 1/(3-(-1)) = 0.25 at each point.
+        np.testing.assert_allclose(f(np.array([0.0, 2.5])), [0.25, 0.25], rtol=1e-10)
+
+    def test_uniform_dist_rejects_list_x(self):
+        """A list ``x`` is not a single variable name and fails validation."""
+        with pytest.raises(ValidationError):
+            UniformDist(type="uniform_dist", name="u", x=["obs"])
 
     def test_uniform_dist_from_dict_with_string_parameter(self):
         """Test UniformDist handles string x parameter correctly."""
         config = {
             "type": "uniform_dist",
             "name": "string_uniform",
-            "x": ["obs_var"],  # String parameter
+            "x": "obs_var",  # String parameter
         }
         dist = UniformDist(**config)
 
         # Field attributes should preserve original values
-        assert dist.x == ["obs_var"]
+        assert dist.x == "obs_var"
 
         # Parameters dict should contain the parameter mapping
         assert "obs_var" in dist.parameters
@@ -1912,7 +1941,7 @@ class TestUniformDist:
 
     def test_uniform_dist_expression_self_normalized_value(self):
         """UniformDist density is the self-normalized ``1/(upper-lower)`` from domain bounds."""
-        dist = UniformDist(name="test_uniform", x=["x"])
+        dist = UniformDist(name="test_uniform", x="x")
 
         x_var = pt.vector("x", dtype="float64")
         lower = pt.constant(2.0, dtype="float64")
@@ -1929,7 +1958,7 @@ class TestUniformDist:
 
     def test_uniform_dist_expression_constant_across_support(self):
         """UniformDist density equals ``1/(upper-lower)`` everywhere on its support."""
-        dist = UniformDist(name="test_uniform", x=["x"])
+        dist = UniformDist(name="test_uniform", x="x")
 
         x_var = pt.vector("x", dtype="float64")
         lower = pt.constant(2.0, dtype="float64")
@@ -1948,23 +1977,11 @@ class TestUniformDist:
 
     def test_uniform_dist_requires_bounds(self):
         """A bound-less axis has no well-defined uniform density and raises ValueError."""
-        dist = UniformDist(name="test_uniform", x=["x"])
+        dist = UniformDist(name="test_uniform", x="x")
 
-        # No observables in the context: no domain bounds for axis "x".
+        # No observables in the context: no domain bounds for "x".
         context = Context({"x": pt.vector("x")})
         with pytest.raises(ValueError, match=r"requires domain/observable bounds"):
-            dist.expression(context)
-
-    def test_uniform_dist_requires_at_least_one_axis(self):
-        """An empty ``x`` has no axes to build a density over and raises ValueError.
-
-        Without the guard the axis loop never runs and ``likelihood`` returns
-        ``None``, which is an invalid density downstream.
-        """
-        dist = UniformDist(name="test_uniform", x=[])
-
-        context = Context({})
-        with pytest.raises(ValueError, match=r"requires at least one axis"):
             dist.expression(context)
 
     def test_uniform_dist_integration_with_workspace(self):
@@ -1986,7 +2003,7 @@ class TestUniformDist:
                 {
                     "type": "uniform_dist",
                     "name": "uniform_dist",
-                    "x": ["obs"],
+                    "x": "obs",
                 }
             ],
             "data": [
@@ -2023,36 +2040,6 @@ class TestUniformDist:
         assert pdf_value is not None
         np.testing.assert_allclose(pdf_value, 0.25, rtol=1e-6)
 
-    def test_uniform_dist_multivariate_box(self):
-        """A 2-D uniform over a box gives ``1/((b1-a1)(b2-a2))``.
-
-        Multivariate uniform previously hit the single-observable normalization
-        limit (issue #214); opting out of pyhs3 normalization and delegating to
-        pytensor-distributions removes that limit.
-        """
-        dist = UniformDist(name="box", x=["x1", "x2"])
-
-        x1 = pt.vector("x1", dtype="float64")
-        x2 = pt.vector("x2", dtype="float64")
-        context = Context(
-            parameters={"x1": x1, "x2": x2},
-            observables={
-                "x1": (
-                    pt.constant(2.0, dtype="float64"),
-                    pt.constant(7.0, dtype="float64"),
-                ),  # width 5
-                "x2": (
-                    pt.constant(0.0, dtype="float64"),
-                    pt.constant(4.0, dtype="float64"),
-                ),  # width 4
-            },
-        )
-
-        f = function([x1, x2], dist.expression(context), on_unused_input="ignore")
-        # 1/((7-2)*(4-0)) = 1/20 = 0.05, constant across the box.
-        density = f(np.array([3.0]), np.array([1.0]))
-        np.testing.assert_allclose(density, 1.0 / 20.0, rtol=1e-10)
-
     def test_uniform_dist_not_double_normalized(self):
         """The compiled density equals ``1/(b-a)`` exactly, not ``1/(b-a)^2``.
 
@@ -2060,7 +2047,7 @@ class TestUniformDist:
         measure a second time on top of pytensor-distributions' already
         self-normalized density.
         """
-        dist = UniformDist(name="u", x=["x"])
+        dist = UniformDist(name="u", x="x")
         assert dist._normalizable is False
 
         x_var = pt.vector("x", dtype="float64")
@@ -3790,7 +3777,7 @@ class TestDistributionsContainer:
                 "mean": "mu",
                 "sigma": "sig",
             },
-            {"type": "uniform_dist", "name": "background", "x": ["mass"]},
+            {"type": "uniform_dist", "name": "background", "x": "mass"},
         ]
 
         distributions = Distributions(distributions_data)

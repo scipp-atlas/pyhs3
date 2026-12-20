@@ -235,47 +235,55 @@ class UniformDist(Distribution):
     Uniform (rectangular) probability distribution.
 
     Implements the continuous uniform probability density function with constant
-    density over its support region, as defined in ROOT's RooUniform. The support
-    of each axis is the observable's domain, so the density is the product over
-    axes of the per-axis reciprocal measure:
+    density over the domain of its single variable, as defined in ROOT's
+    RooUniform. The HS3 specification defines
 
     .. math::
 
-        f(x_1, \ldots, x_D) = \prod_{i=1}^{D} \frac{1}{u_i - l_i}
+        \text{UniformPdf}(x) = \frac{1}{\mathcal{M}}
 
-    where :math:`(l_i, u_i)` are the domain bounds of axis :math:`x_i`.
+    with the fields
+
+    - ``name``: custom unique string
+    - ``type``: ``uniform_dist``
+    - ``x``: name of the variable :math:`x`
+
+    The normalization :math:`\mathcal{M}` is the measure of the domain of
+    :math:`x`, so the density is
+
+    .. math::
+
+        f(x) = \frac{1}{u - l}
+
+    where :math:`(l, u)` are the domain bounds of :math:`x`.
 
     Delegates to ``pytensor_distributions.uniform``, which already returns the
-    self-normalized :math:`1/(u_i - l_i)` on the support, so the distribution
+    self-normalized :math:`1/(u - l)` on the support, so the distribution
     opts out of pyhs3's own normalization (``_normalizable = False``) to avoid
-    dividing by the domain measure a second time. Because normalization is opted
-    out, a multivariate ``x`` does not hit the single-observable normalization
-    limit (see https://github.com/scipp-atlas/pyhs3/issues/214).
+    dividing by the domain measure a second time.
 
     Parameters:
-        x (list[str]): Input variable names (one per axis of the box).
+        x (str): Input variable name.
 
     Note:
         The bounds are derived from the observable domain, not from distribution
         parameters, matching both the HS3 specification and ROOT's RooUniform.
-        An axis with no domain/observable bounds has no well-defined uniform
+        A variable with no domain/observable bounds has no well-defined uniform
         density, so :meth:`likelihood` and :meth:`log_likelihood` raise
-        ``ValueError`` naming that axis rather than returning a wrong density.
+        ``ValueError`` naming that variable rather than returning a wrong density.
 
     HS3 Reference:
         :ref:`hs3:hs3.uniform-distribution`
     """
 
     type: Literal["uniform_dist"] = "uniform_dist"
-    x: list[str]
+    x: str
     _normalizable: bool = PrivateAttr(default=False)
 
     # Docstring refs a private method autodoc never renders (known gap: #327).
-    def _resolved_bounds(
-        self, context: Context
-    ) -> list[tuple[str, TensorVar, TensorVar]]:
+    def _resolved_bounds(self, context: Context) -> tuple[TensorVar, TensorVar]:
         """
-        Per-axis ``(name, lower, upper)`` bounds in the order of ``self.x``.
+        ``(lower, upper)`` domain bounds of ``x``.
 
         Bounds come from the observable domain via
         :meth:`~pyhs3.distributions.core.Distribution._matching_observables`.
@@ -284,44 +292,33 @@ class UniformDist(Distribution):
             context: Mapping of names to pytensor variables (includes observables).
 
         Returns:
-            List of ``(name, lower, upper)``, one per axis in ``self.x`` order.
+            The ``(lower, upper)`` bounds of ``x``.
 
         Raises:
-            ValueError: If ``x`` is empty, or if any axis has no
-                observable/domain bounds.
+            ValueError: If ``x`` has no observable/domain bounds.
         """
-        if not self.x:
+        name = self._parameters["x"]
+        bounds = {
+            obs_name: (lower, upper)
+            for obs_name, lower, upper in self._matching_observables(context)
+        }
+        if name not in bounds:
             msg = (
-                f"uniform_dist {self.name!r} requires at least one axis in 'x', "
-                f"but 'x' is empty."
+                f"uniform_dist {self.name!r} requires domain/observable bounds "
+                f"for {name!r}, but none were found in the context. "
+                f"Provide the observable range via the model's domain "
+                f"(e.g. observables={{{name!r}: (lower, upper)}})."
             )
             raise ValueError(msg)
-        bounds = {
-            name: (lower, upper)
-            for name, lower, upper in self._matching_observables(context)
-        }
-        resolved: list[tuple[str, TensorVar, TensorVar]] = []
-        for index in range(len(self.x)):
-            name = self._parameters[f"x[{index}]"]
-            if name not in bounds:
-                msg = (
-                    f"uniform_dist {self.name!r} requires domain/observable bounds "
-                    f"for axis {name!r}, but none were found in the context. "
-                    f"Provide the observable range via the model's domain "
-                    f"(e.g. observables={{{name!r}: (lower, upper)}})."
-                )
-                raise ValueError(msg)
-            lower, upper = bounds[name]
-            resolved.append((name, lower, upper))
-        return resolved
+        return bounds[name]
 
     def likelihood(self, context: Context) -> TensorVar:
         """
         Builds a symbolic expression for the uniform PDF.
 
-        Delegates to ``pytensor_distributions.uniform``, returning the product
-        over axes of :math:`1/(u_i - l_i)` on the support. The bounds are derived
-        from the observable domain, so ``x`` itself does not appear in the density.
+        Delegates to ``pytensor_distributions.uniform``, returning
+        :math:`1/(u - l)` on the support. The bounds are derived from the
+        observable domain, so ``x`` itself does not appear in the density.
 
         Args:
             context: Mapping of names to pytensor variables (includes observables).
@@ -330,23 +327,21 @@ class UniformDist(Distribution):
             pytensor.tensor.variable.TensorVariable: Self-normalized uniform density.
 
         Raises:
-            ValueError: If any axis has no observable/domain bounds.
+            ValueError: If ``x`` has no observable/domain bounds.
         """
-        density: TensorVar | None = None
-        for name, lower, upper in self._resolved_bounds(context):
-            factor = Uniform.pdf(context[name], lower, upper)
-            density = factor if density is None else density * factor
-        return cast(TensorVar, density)
+        lower, upper = self._resolved_bounds(context)
+        return cast(
+            TensorVar, Uniform.pdf(context[self._parameters["x"]], lower, upper)
+        )
 
     def log_likelihood(self, context: Context) -> TensorVar:
         """
         Builds a symbolic expression for the uniform log-PDF.
 
-        Analytic log form of :meth:`likelihood`: the sum over axes of
-        ``pytensor_distributions.uniform.logpdf``, i.e.
-        :math:`-\\sum_i \\log(u_i - l_i)` on the support. Each term is a constant
-        independent of any parameter, so there is no underflow concern to guard
-        against here.
+        Analytic log form of :meth:`likelihood`:
+        ``pytensor_distributions.uniform.logpdf``, i.e. :math:`-\\log(u - l)`
+        on the support. The term is a constant independent of any parameter,
+        so there is no underflow concern to guard against here.
 
         Args:
             context: Mapping of names to pytensor variables (includes observables).
@@ -355,13 +350,12 @@ class UniformDist(Distribution):
             pytensor.tensor.variable.TensorVariable: Self-normalized uniform log-density.
 
         Raises:
-            ValueError: If any axis has no observable/domain bounds.
+            ValueError: If ``x`` has no observable/domain bounds.
         """
-        log_density: TensorVar | None = None
-        for name, lower, upper in self._resolved_bounds(context):
-            term = Uniform.logpdf(context[name], lower, upper)
-            log_density = term if log_density is None else log_density + term
-        return cast(TensorVar, log_density)
+        lower, upper = self._resolved_bounds(context)
+        return cast(
+            TensorVar, Uniform.logpdf(context[self._parameters["x"]], lower, upper)
+        )
 
 
 class PoissonDist(SampleableDistribution):

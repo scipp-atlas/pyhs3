@@ -22,6 +22,7 @@ from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
 from pyhs3.distributions.basic import GaussianDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
+from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
     HistoSysModifier,
     Modifier,
@@ -51,6 +52,12 @@ __all__ = ["hifa_modifier_settings", "to_hifa"]
 log = logging.getLogger(__name__)
 
 PYHF_VERSION = "1.0.0"
+
+#: The pyhf interpolation code that gives each descriptor.
+_PYHF_CODE_OF: dict[Interpolation, str] = {
+    Interpolation.model_validate(descriptor): code
+    for code, descriptor in _PYHF_INTERPOLATIONS.items()
+}
 
 
 @dataclass(frozen=True)
@@ -204,18 +211,18 @@ def _pyhf_interpcode(modifier: NormSysModifier | HistoSysModifier) -> str:
     Raises:
         ValueError: If no pyhf code of the modifier's type gives the descriptor.
     """
-    descriptor = modifier.effective_interpolation.model_dump()
+    interpolation = modifier.effective_interpolation
     allowed = get_args(
         NormSysInterpolation
         if isinstance(modifier, NormSysModifier)
         else HistoSysInterpolation
     )
-    for code in allowed:
-        if _PYHF_INTERPOLATIONS[code] == descriptor:
-            return str(code)
+    code = _PYHF_CODE_OF.get(interpolation)
+    if code is not None and code in allowed:
+        return code
     msg = (
         f"{modifier.type} modifier '{modifier.name}' has interpolation "
-        f"{descriptor}, which no pyhf {modifier.type} interpolation code "
+        f"{interpolation.model_dump()}, which no pyhf {modifier.type} interpolation code "
         f"({', '.join(allowed)}) gives"
     )
     raise ValueError(msg)

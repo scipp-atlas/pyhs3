@@ -258,52 +258,6 @@ class InterpolationFunction(BatchableFunction):
     positiveDefinite: bool = Field(..., repr=False)
     vars: list[str] = Field(..., repr=False)
 
-    @staticmethod
-    def _flexible_interp_single(
-        interpolation: Interpolation,
-        low_val: TensorVar,
-        high_val: TensorVar,
-        boundary: float,
-        nominal: TensorVar,
-        param_val: TensorVar,
-    ) -> TensorVar:
-        r"""
-        Implement flexible interpolation for a single parameter.
-
-        Computes the contribution of one nuisance parameter, as ROOT's
-        ``FlexibleInterpVar`` /
-        ``RooFit::Detail::MathFuncs::flexibleInterpSingle`` does: the response
-        :math:`I_i(\theta_i)` of
-        :meth:`~pyhs3.distributions.histfactory.interpolations.Interpolation.response`
-        for an ``add`` entry, and :math:`I_i(\theta_i) - 1` for a ``mult``
-        entry.
-
-        Args:
-            interpolation: Interpolation descriptor of the entry
-            low_val: Low variation value (used when :math:`\theta < 0`)
-            high_val: High variation value (used when :math:`\theta \geq 0`)
-            boundary: Boundary value for switching between interpolation and extrapolation (typically 1.0)
-            nominal: Nominal value (baseline)
-            param_val: Parameter value :math:`\theta` (nuisance parameter)
-
-        Returns:
-            Interpolated contribution :math:`I_i(\theta_i)` to be added (``add``)
-            or multiplied (``mult``) with the result
-
-        Note:
-            The returned value interpretation depends on the descriptor's type:
-            - ``add``: Direct additive contribution
-            - ``mult``: Multiplicative factor (already with 1 subtracted)
-        """
-        # The response assumes a boundary of 1.0; ProcessNormalization
-        # / PiecewiseInterpolation always use this boundary.
-        del boundary
-
-        response = interpolation.response(param_val, nominal, high_val, low_val)
-        if interpolation.is_additive:
-            return response
-        return cast(TensorVar, response - 1.0)
-
     def _expression(self, context: Context) -> TensorVar:
         r"""
         Evaluate the interpolation function.
@@ -356,7 +310,6 @@ class InterpolationFunction(BatchableFunction):
                     result,
                 )
             else:
-                one = pt.constant(1.0, dtype=terms[0][1].dtype)
                 # Product over the entry axis of each (K_interp, *batch) factor
                 # tensor, giving shape (*batch).  no_zeros_in_input=True makes
                 # the gradient the elementwise prod / factor instead of going
@@ -374,7 +327,7 @@ class InterpolationFunction(BatchableFunction):
                 result = pt.mul(
                     result,
                     *(
-                        pt.prod(one + term, axis=0, no_zeros_in_input=True)  # type: ignore[no-untyped-call]
+                        pt.prod(term, axis=0, no_zeros_in_input=True)  # type: ignore[no-untyped-call]
                         for _, term in terms
                     ),
                 )
@@ -441,7 +394,8 @@ class InterpolationFunction(BatchableFunction):
 
         Returns:
             Contributions of shape ``(K, *batch)`` with ``K = len(indices)``;
-            row ``k`` is ``_flexible_interp_single`` for ``indices[k]``.
+            row ``k`` is the response :math:`I` of ``interpolation`` for
+            ``indices[k]``.
         """
         columns = [
             [context[names[i]] for i in indices]
@@ -456,14 +410,7 @@ class InterpolationFunction(BatchableFunction):
             flat = [cast(TensorVar, var) for var in pt.broadcast_arrays(*flat)]
         k = len(indices)
         params, lows, highs = (pt.stack(flat[j * k : (j + 1) * k]) for j in range(3))
-        return self._flexible_interp_single(
-            interpolation=interpolation,
-            low_val=lows,
-            high_val=highs,
-            boundary=1.0,
-            nominal=_pad_to_ndim(nominal, ndim),
-            param_val=params,
-        )
+        return interpolation.response(params, _pad_to_ndim(nominal, ndim), highs, lows)
 
     @classmethod
     def batch_expressions(  # pylint: disable=redefined-outer-name
@@ -483,9 +430,10 @@ class InterpolationFunction(BatchableFunction):
           parameter and constants, or a parameter itself), or else the entry's
           own expression with factor 1.
         - Entries are sorted by interpolation descriptor, so each descriptor's
-          contributions are one contiguous slice, evaluated once with
-          ``_flexible_interp_single``, and the slices are concatenated.
-        - Contributions are padded into ``(F, E_max)`` with a sentinel (factor
+          responses are one contiguous slice, evaluated once with
+          :meth:`~pyhs3.distributions.histfactory.interpolations.Interpolation.response`,
+          and the slices are concatenated.
+        - Responses are padded into ``(F, E_max)`` with a sentinel (factor
           1 for multiplicative, term 0 for additive members) and reduced over
           the entry axis.
         - The ``(F,)`` result is split into one scalar per member with a
@@ -662,13 +610,11 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
         for interpolation, group in group_of.items():
             sl = slice(*np.flatnonzero(groups == group)[[0, -1]] + [0, 1])
             blocks.append(
-                InterpolationFunction._flexible_interp_single(  # pylint: disable=protected-access
-                    interpolation=interpolation,
-                    low_val=pt.as_tensor_variable(lows[sl]),
-                    high_val=pt.as_tensor_variable(highs[sl]),
-                    boundary=1.0,
-                    nominal=pt.as_tensor_variable(entry_nominal[sl]),
-                    param_val=params[sl],
+                interpolation.response(
+                    params[sl],
+                    pt.as_tensor_variable(entry_nominal[sl]),
+                    pt.as_tensor_variable(highs[sl]),
+                    pt.as_tensor_variable(lows[sl]),
                 )
             )
         contributions = cast(TensorVar, pt.concatenate(blocks))  # type: ignore[no-untyped-call]  # (E,)
@@ -676,7 +622,7 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
         results: list[TensorVar] = []
         order: list[int] = []
         # One reduction per kind over only that kind's members, so neither ever
-        # reads the other kind's entries (an additive term of -1 is never a
+        # reads the other kind's entries (an additive term of 0 is never a
         # zero factor of a product).  The results come out in kind order and
         # are matched back to their members at the split below.
         for is_additive in (False, True):
@@ -690,7 +636,7 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
                 terms = pt.concatenate([contributions, pt.zeros(1)])[table]  # type: ignore[no-untyped-call]
                 results.append(nominal[members] + pt.sum(terms, axis=1))  # type: ignore[no-untyped-call]
             else:
-                factors = pt.concatenate([1.0 + contributions, pt.ones(1)])[table]  # type: ignore[no-untyped-call]
+                factors = pt.concatenate([contributions, pt.ones(1)])[table]  # type: ignore[no-untyped-call]
                 results.append(
                     nominal[members] * pt.prod(factors, axis=1, no_zeros_in_input=True)  # type: ignore[no-untyped-call]
                 )

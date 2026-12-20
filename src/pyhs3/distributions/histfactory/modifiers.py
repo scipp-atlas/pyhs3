@@ -346,20 +346,18 @@ class InterpolatedModifier(ParameterModifier, ABC):
 
     def resolve_interpolation(
         self, default: interpolations.Interpolation | None
-    ) -> None:
+    ) -> interpolations.Interpolation:
         """Take the channel's ``default_interpolation`` for a modifier without its own.
+
+        Returns:
+            The interpolation that applies, :attr:`effective_interpolation`.
 
         Raises:
             ValueError: If neither this modifier nor its channel gives an
                 interpolation.
         """
-        if self.interpolation is None and default is None:
-            msg = (
-                f"{self.type} modifier '{self.name}' has no 'interpolation' and "
-                "its channel has no 'default_interpolation'; HS3 v0.3 requires one"
-            )
-            raise ValueError(msg)
         self._default_interpolation = default
+        return self.effective_interpolation
 
     @property
     def effective_interpolation(self) -> interpolations.Interpolation:
@@ -373,7 +371,7 @@ class InterpolatedModifier(ParameterModifier, ABC):
         if self._default_interpolation is None:
             msg = (
                 f"{self.type} modifier '{self.name}' has no 'interpolation' and "
-                "no channel 'default_interpolation' was resolved for it"
+                "its channel has no 'default_interpolation'; HS3 v0.3 requires one"
             )
             raise ValueError(msg)
         return self._default_interpolation
@@ -511,26 +509,28 @@ class HistoSysModifier(SingleParamConstraint, InterpolatedModifier):
         """
         return context[self.parameter]
 
-    @model_validator(mode="after")
-    def _check_additive(self) -> HistoSysModifier:
-        """Refuse an own interpolation of type ``mult``."""
-        if self.interpolation is not None:
-            _require_additive_histosys(self.name, self.interpolation)
-        return self
-
     def resolve_interpolation(
         self, default: interpolations.Interpolation | None
-    ) -> None:
-        """Take the channel's default, refusing one of type ``mult`` if it applies.
+    ) -> interpolations.Interpolation:
+        """Take the channel's default, refusing an interpolation of type ``mult``.
+
+        Returns:
+            The interpolation that applies, :attr:`effective_interpolation`.
 
         Raises:
             ValueError: If neither this modifier nor its channel gives an
                 interpolation.
-            NotImplementedError: If the interpolation that applies has type
-                ``mult``.
+            NotImplementedError: If the interpolation that applies, its own or
+                the channel's, has type ``mult``.
         """
-        super().resolve_interpolation(default)
-        _require_additive_histosys(self.name, self.effective_interpolation)
+        interpolation = super().resolve_interpolation(default)
+        if not interpolation.is_additive:
+            msg = (
+                f"histosys modifier '{self.name}' has an interpolation of type "
+                "'mult', a multiplicative histosys, which pyhs3 does not implement"
+            )
+            raise NotImplementedError(msg)
+        return interpolation
 
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:
         """Apply histosys (additive systematic) modifier.
@@ -549,18 +549,6 @@ class HistoSysModifier(SingleParamConstraint, InterpolatedModifier):
         )
 
         return cast("TensorVar", rates + variation)
-
-
-def _require_additive_histosys(
-    name: str, interpolation: interpolations.Interpolation
-) -> None:
-    """Raise for a ``histosys`` interpolation of type ``mult``, which pyhs3 does not implement."""
-    if not interpolation.is_additive:
-        msg = (
-            f"histosys modifier '{name}' has an interpolation of type 'mult', a "
-            "multiplicative histosys, which pyhs3 does not implement"
-        )
-        raise NotImplementedError(msg)
 
 
 class ShapeFactorModifier(ParametersModifier):

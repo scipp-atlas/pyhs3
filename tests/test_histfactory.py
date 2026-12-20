@@ -2928,6 +2928,11 @@ class TestChannelDefaultInterpolation:
         np.testing.assert_allclose(exp, np.array([10.0, 20.0]) * 1.2**2, rtol=1e-12)
         np.testing.assert_allclose(lin, np.array([10.0, 20.0]) * 1.4, rtol=1e-12)
 
+    def test_own_mult_interpolation_on_histosys_is_not_implemented(self):
+        """A multiplicative histosys is valid HS3 v0.3 that pyhs3 does not evaluate."""
+        with pytest.raises(NotImplementedError, match="multiplicative histosys"):
+            self._channel(histosys_interpolation=MULT_POLY6_EXP, default=ADD_POLY1)
+
     def test_mult_default_on_histosys_without_own_is_not_implemented(self):
         """A mult default makes a histosys without its own multiplicative."""
         with pytest.raises(NotImplementedError, match="multiplicative histosys"):

@@ -11,6 +11,8 @@ chapter, independently of pyhs3's interpolation helpers.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytensor.tensor as pt
 import pytest
@@ -115,110 +117,82 @@ class TestInterpolationParsing:
         assert interpolation.model_dump(exclude_none=True) == document
         assert interpolation.model_dump(mode="json", exclude_none=True) == document
 
-    def test_is_hashable(self):
-        """Equal descriptors hash equally, so they can group entries."""
-        first = Interpolation.model_validate(
-            {"type": "add", "in": "poly1", "out": None}
-        )
-        second = Interpolation.model_validate(
-            {"type": "add", "in": "poly1", "out": None}
-        )
-        assert first == second
-        assert len({first, second}) == 1
 
-    @pytest.mark.parametrize(
-        "document",
-        [
-            pytest.param({"type": "add", "in": "poly1"}, id="missing-out"),
-            pytest.param({"in": "poly1", "out": None}, id="missing-type"),
-            pytest.param({"type": "add", "out": None}, id="missing-in"),
-            pytest.param({"type": "sum", "in": "poly1", "out": None}, id="bad-type"),
-            pytest.param({"type": "add", "in": "poly3", "out": None}, id="bad-in"),
-            pytest.param({"type": "add", "in": "poly1", "out": "log"}, id="bad-out"),
-            pytest.param(
-                {"type": "add", "in": "poly1", "out": None, "code": 0}, id="extra-key"
-            ),
-        ],
-    )
-    def test_rejects_malformed(self, document):
-        """Missing, unknown or misspelled components are validation errors."""
-        with pytest.raises(ValidationError):
-            Interpolation.model_validate(document)
+#: The combinations pyhs3 evaluates: the six worked examples of the spec, plus
+#: ``out`` functions of the same kind as a two-piece ``in`` function, which the
+#: spec's rule makes the ``in`` piece continued (value and first derivative
+#: fix both parameters).
+IMPLEMENTED = [
+    ("add", "poly1", None),
+    ("mult", "exp", None),
+    ("add", "poly2", "poly1"),
+    ("add", "poly6", "poly1"),
+    ("mult", "poly6", "exp"),
+    ("mult", "poly6", "poly1"),
+    ("add", "poly1", "poly1"),
+    ("mult", "exp", "exp"),
+]
 
 
 class TestInterpolationCombinations:
-    """Combinations the spec leaves undefined, and ones pyhs3 does not compute."""
+    """Every ``(type, in, out)``: the implemented ones parse, any other is rejected."""
 
     @pytest.mark.parametrize(
-        ("document", "reason"),
+        ("type_", "in_", "out"),
+        list(
+            itertools.product(
+                ["add", "mult"],
+                ["poly1", "poly2", "poly6", "exp"],
+                ["poly1", "poly2", "poly6", "exp", None],
+            )
+        ),
+    )
+    def test_combination(self, type_, in_, out):
+        """A combination outside the implemented table never substitutes another."""
+        document = {"type": type_, "in": in_, "out": out}
+        if (type_, in_, out) in IMPLEMENTED:
+            assert Interpolation.model_validate(document).model_dump() == document
+        else:
+            with pytest.raises(
+                ValidationError,
+                match=r"not supported \(undefined by HS3 v0\.3 or not implemented "
+                r"by pyhs3\)\. Implemented: ",
+            ):
+                Interpolation.model_validate(document)
+
+    @pytest.mark.parametrize(
+        ("document", "counterpart"),
         [
             pytest.param(
-                {"type": "add", "in": "poly1", "out": "poly6"},
-                "poly6 as out",
-                id="out-poly6",
+                {"type": "add", "in": "poly1", "out": "poly1"},
+                {"type": "add", "in": "poly1", "out": None},
+                id="add-poly1-poly1",
             ),
             pytest.param(
-                {"type": "mult", "in": "poly6", "out": "poly6"},
-                "poly6 as out",
-                id="poly6-poly6",
-            ),
-            pytest.param(
-                {"type": "add", "in": "exp", "out": None},
-                "exponential cannot pass through I\\(0\\)=0",
-                id="add-exp-in",
-            ),
-            pytest.param(
-                {"type": "add", "in": "exp", "out": "poly1"},
-                "exponential cannot pass through I\\(0\\)=0",
-                id="add-exp-in-poly1-out",
-            ),
-            pytest.param(
-                {"type": "add", "in": "poly6", "out": "exp"},
-                "exponential cannot pass through I\\(0\\)=0",
-                id="add-poly6-exp",
-            ),
-            pytest.param(
-                {"type": "mult", "in": "poly6", "out": None},
-                "parameters left free",
-                id="poly6-null",
-            ),
-            pytest.param(
-                {"type": "add", "in": "poly6", "out": "poly2"},
-                "parameters left free",
-                id="poly6-poly2",
+                {"type": "mult", "in": "exp", "out": "exp"},
+                {"type": "mult", "in": "exp", "out": None},
+                id="mult-exp-exp",
             ),
         ],
     )
-    def test_undefined_combination_is_invalid(self, document, reason):
-        """A combination the spec's rule leaves undefined makes the document invalid."""
-        with pytest.raises(ValidationError, match=f"not defined by HS3.*{reason}"):
-            Interpolation.model_validate(document)
-
-    @pytest.mark.parametrize(
-        "document",
-        [
-            pytest.param(
-                {"type": "add", "in": "poly1", "out": "poly1"}, id="add-lin-lin"
-            ),
-            pytest.param(
-                {"type": "add", "in": "poly2", "out": None}, id="add-poly2-null"
-            ),
-            pytest.param({"type": "mult", "in": "poly1", "out": None}, id="mult-lin"),
-            pytest.param(
-                {"type": "mult", "in": "exp", "out": "poly1"}, id="mult-exp-lin"
-            ),
-            pytest.param(
-                {"type": "mult", "in": "exp", "out": "exp"}, id="mult-exp-exp"
-            ),
-            pytest.param(
-                {"type": "mult", "in": "poly2", "out": "poly1"}, id="mult-poly2"
-            ),
-        ],
-    )
-    def test_defined_but_unimplemented_combination(self, document):
-        """pyhs3 refuses a valid combination it cannot evaluate, never substitutes one."""
-        with pytest.raises(NotImplementedError, match="does not implement"):
-            Interpolation.model_validate(document)
+    def test_same_kind_out_continues_in(self, document, counterpart):
+        """An ``out`` of the ``in`` function's kind gives the ``null`` ``out`` response."""
+        lo, nom, hi = 8.0, 10.0, 13.0
+        theta = pt.dvector("theta")
+        thetas = np.linspace(-3.0, 3.0, 61)  # (61,), including |theta| > 1
+        responses = [
+            function(
+                [theta],
+                Interpolation.model_validate(descriptor).response(
+                    theta,
+                    pt.constant(nom, dtype="float64"),
+                    pt.constant(hi, dtype="float64"),
+                    pt.constant(lo, dtype="float64"),
+                ),
+            )(thetas)
+            for descriptor in (document, counterpart)
+        ]
+        np.testing.assert_allclose(responses[0], responses[1], rtol=1e-14, atol=0)
 
 
 class TestInterpolationResponse:

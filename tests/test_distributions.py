@@ -3381,6 +3381,103 @@ class TestBukinDist:
             )
             np.testing.assert_allclose(pdf_value, expected, rtol=1e-12)
 
+    def test_bukin_normalization_with_workspace(self):
+        """BukinDist is normalized over the data axes with the split integral.
+
+        The split at the Bukin transition points must reproduce the scipy
+        reference of the integral over the domain to 1e-8.
+        """
+        values = {
+            "mass": 91.0,
+            "peak": 91.0,
+            "width": 2.5,
+            "asym": 0.0,
+            "tail_l": -0.1,
+            "tail_r": 0.05,
+        }
+        test_data = {
+            "parameter_points": [
+                {
+                    "name": "test_params",
+                    "parameters": [
+                        {"name": name, "value": value} for name, value in values.items()
+                    ],
+                }
+            ],
+            "distributions": [
+                {
+                    "type": "bukin_dist",
+                    "name": "bukin_sig",
+                    "x": "mass",
+                    "Xp": "peak",
+                    "sigp": "width",
+                    "xi": "asym",
+                    "rho1": "tail_l",
+                    "rho2": "tail_r",
+                }
+            ],
+            "data": [
+                {
+                    "name": "data1",
+                    "type": "point",
+                    "value": 91.0,
+                    "axes": [{"name": "mass", "min": 70.0, "max": 110.0}],
+                }
+            ],
+            "likelihoods": [
+                {
+                    "name": "likelihood1",
+                    "distributions": ["bukin_sig"],
+                    "data": ["data1"],
+                }
+            ],
+            "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
+            "functions": [],
+            "metadata": {"hs3_version": "0.2"},
+        }
+
+        ws = Workspace(**test_data)
+        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+
+        reference, _ = integrate.quad(
+            lambda mass: math.exp(
+                _bukin_log_reference(
+                    mass,
+                    values["peak"],
+                    values["width"],
+                    values["asym"],
+                    values["tail_l"],
+                    values["tail_r"],
+                )
+            ),
+            70.0,
+            110.0,
+            limit=200,
+        )
+        for mass in (75.0, 85.0, 91.0, 95.0, 105.0):
+            params = {**values, "mass": mass}
+            pdf_value = model.pdf(
+                "bukin_sig",
+                **{
+                    name: np.array([value]) if name == "mass" else np.array(value)
+                    for name, value in params.items()
+                },
+            )
+            expected = (
+                math.exp(
+                    _bukin_log_reference(
+                        mass,
+                        values["peak"],
+                        values["width"],
+                        values["asym"],
+                        values["tail_l"],
+                        values["tail_r"],
+                    )
+                )
+                / reference
+            )
+            np.testing.assert_allclose(pdf_value, expected, rtol=1e-8)
+
 
 class TestBernsteinPolyDist:
     """Test BernsteinPolyDist implementation."""

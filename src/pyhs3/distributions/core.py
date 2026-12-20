@@ -25,6 +25,8 @@ from pytensor.tensor.shape import specify_shape
 from pyhs3.base import Evaluable
 from pyhs3.context import Context
 from pyhs3.normalization import (
+    _BREAKPOINT_GL_ORDER,
+    _GL_ORDER,
     gauss_legendre_integral,
     require_finite_bounds,
     substitute_variable,
@@ -32,10 +34,6 @@ from pyhs3.normalization import (
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)
-
-# Distributions with breakpoints get a higher per-piece order. 64 nodes per
-# piece still misses narrow peaks on wide domains; 96 clears the worst cases.
-_BREAKPOINT_GL_ORDER = 96
 
 if TYPE_CHECKING:
     from pyhs3.distributions import Distributions
@@ -193,9 +191,11 @@ class Distribution(Evaluable, ABC):
 
         The default is no breakpoints, leaving the single Gauss-Legendre rule
         unchanged. A distribution whose density changes formula at a kink can
-        return the positions of those kinks. The points must be scalar
-        expressions in increasing order; they are clipped to the observable
-        domain before integration.
+        return the positions of those kinks. Scalar points are split at; they
+        are clipped to the observable domain before integration, and since the
+        pieces telescope, their order only affects accuracy (return them in
+        increasing order to keep the pieces aligned with the kinks). Non-scalar
+        points (parameter scans) keep the unsplit rule with a warning.
 
         Args:
             context: Mapping of names to pytensor variables
@@ -390,29 +390,30 @@ class Distribution(Evaluable, ABC):
         if not points:
             return gauss_legendre_integral(raw, leaf, lower, upper)
 
-        # Breakpoints must be scalar and independent of the integrated
-        # observable. Vector overrides (parameter scans) and expressions that
-        # depend on the observable keep the unsplit rule.
-        if any(point.ndim != 0 for point in points) or any(
-            leaf in ancestors([point]) for point in points
-        ):
+        # Vector overrides (parameter scans) keep the unsplit rule: the split
+        # is what fixes #442, so warn instead of silently losing its accuracy.
+        if any(point.ndim != 0 for point in points):
+            log.warning(
+                "non-scalar breakpoints (parameter scan): normalization keeps "
+                "the unsplit %d-node rule",
+                _GL_ORDER,
+            )
             return gauss_legendre_integral(raw, leaf, lower, upper)
 
         # Integrate each smooth piece separately. The points are clipped so a
-        # breakpoint outside the domain contributes a zero-width piece.
+        # breakpoint outside the domain contributes a zero-width piece; the
+        # pieces telescope, so their order only affects accuracy.
         edges = [lower]
         for point in points:
             edges.append(pt.clip(point, lower, upper))
         edges.append(upper)
 
-        total = gauss_legendre_integral(
-            raw, leaf, edges[0], edges[1], n=_BREAKPOINT_GL_ORDER
-        )
-        for lo, hi in pairwise(edges[1:]):
-            total = total + gauss_legendre_integral(
-                raw, leaf, lo, hi, n=_BREAKPOINT_GL_ORDER
+        return pt.add(
+            *(
+                gauss_legendre_integral(raw, leaf, lo, hi, n=_BREAKPOINT_GL_ORDER)
+                for lo, hi in pairwise(edges)
             )
-        return total
+        )
 
     def _apply_normalization(
         self,

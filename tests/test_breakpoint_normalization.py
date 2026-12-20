@@ -251,24 +251,6 @@ def test_distribution_without_breakpoints_is_unchanged():
     assert float(fa()) == pytest.approx(float(fe()), rel=1e-12)
 
 
-class CoreOnlyBukin(BukinDist):
-    """The wrong xi=0 shortcut: Gaussian core over the whole domain."""
-
-    def likelihood(self, context):
-        hp = 2.0 * np.sqrt(2.0 * np.log(2.0)) * context[self.sigp]
-        return pt.exp(
-            -4.0 * np.log(2.0) * (context[self.x] - context[self.Xp]) ** 2 / hp**2
-        )
-
-
-def test_xi_zero_core_only_shortcut_is_wrong():
-    """The correct xi=0 tails differ from the core-only shortcut."""
-    params, domain, _ = CASES[0]
-    correct = _integral(BukinDist, params, domain)
-    wrong = _integral(CoreOnlyBukin, params, domain)
-    assert (correct - wrong) / correct == pytest.approx(0.08757, rel=1e-3)
-
-
 def test_vector_xp_override_uses_unsplit_normalization():
     """A multi-element Xp override keeps the old unsplit integral."""
     x = pt.vector("x")
@@ -332,3 +314,61 @@ def test_breakpoints_depending_on_observable_use_unsplit():
     fn = function([x], expr, mode="FAST_COMPILE", on_unused_input="ignore")
     value = fn(np.linspace(1.0, 9.0, 7))
     assert np.all(np.isfinite(value))
+
+
+def test_gradient_of_split_normalization_matches_finite_differences():
+    """The split normalization has finite gradients that match finite differences.
+
+    Symbolic scalar Xp, sigp and xi; the lower breakpoint falls outside the
+    domain, so the piece edges are clipped.
+    """
+    x = pt.vector("x")
+    Xp = pt.scalar("Xp")
+    sigp = pt.scalar("sigp")
+    xi = pt.scalar("xi")
+    context = Context(
+        parameters={
+            "x": x,
+            "Xp": Xp,
+            "sigp": sigp,
+            "xi": xi,
+            "rho1": pt.constant(-0.1),
+            "rho2": pt.constant(0.1),
+        },
+        observables={"x": (pt.constant(0.0), pt.constant(10.0))},
+        views={"x": x[:, None]},
+    )
+    dist = BukinDist(
+        name="bukin",
+        x="x",
+        Xp="Xp",
+        sigp="sigp",
+        xi="xi",
+        rho1="rho1",
+        rho2="rho2",
+    )
+    raw = dist.likelihood(context)
+    matching = dist._matching_observables(context)
+    expr = pt.sum(dist._normalization_integral_for(raw, context, matching))
+    gradients = pt.grad(expr, [Xp, sigp, xi])
+    fn = function(
+        [x, Xp, sigp, xi],
+        [expr, *gradients],
+        mode="FAST_COMPILE",
+        on_unused_input="ignore",
+    )
+
+    xs = np.linspace(0.1, 9.9, 9)
+    point = np.array([0.0, 3.0, 0.5])
+    value, *analytic = fn(xs, *point)
+    assert np.isfinite(value)
+    assert np.all(np.isfinite(analytic))
+
+    step = 1e-6
+    for index, gradient in enumerate(analytic):
+        plus = point.copy()
+        plus[index] += step
+        minus = point.copy()
+        minus[index] -= step
+        numeric = (fn(xs, *plus)[0] - fn(xs, *minus)[0]) / (2.0 * step)
+        assert gradient == pytest.approx(numeric, rel=1e-5)

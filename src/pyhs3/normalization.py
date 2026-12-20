@@ -6,6 +6,7 @@ Provides Gauss-Legendre quadrature for computing normalization integrals symboli
 
 from __future__ import annotations
 
+import functools
 from typing import Any, cast
 
 import numpy as np
@@ -17,27 +18,20 @@ from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.typing.aliases import TensorVar
 
-# Precompute 64-point Gauss-Legendre nodes and weights (fixed, deterministic)
+# Default Gauss-Legendre order and the higher per-piece order used when a
+# distribution is split at breakpoints.  64 nodes per piece already reach
+# ~1e-14 on the #442 and clipping cases, where the split itself fixes the
+# accuracy; for the ~1e156..1e254 normalizations with nearly all the mass at
+# the domain edge, 64 nodes leave ~2.5e-6 while 96 reach ~2.7e-12.
 _GL_ORDER = 64
-_GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(_GL_ORDER)
-_GL_NODES_T = pt.constant(_GL_NODES)
-_GL_WEIGHTS_T = pt.constant(_GL_WEIGHTS)
-_GL_CACHE: dict[int, tuple[TensorVar, TensorVar]] = {
-    _GL_ORDER: (_GL_NODES_T, _GL_WEIGHTS_T)
-}
+_BREAKPOINT_GL_ORDER = 96
 
 
-def _nodes_and_weights(n: int) -> tuple[TensorVar, TensorVar]:
-    """Return cached constant nodes and weights for an ``n``-point rule."""
-    if n < 1:
-        msg = "n must be a positive integer"
-        raise ValueError(msg)
-    cached = _GL_CACHE.get(n)
-    if cached is None:
-        nodes, weights = np.polynomial.legendre.leggauss(n)
-        cached = (pt.constant(nodes), pt.constant(weights))
-        _GL_CACHE[n] = cached
-    return cached
+@functools.cache
+def _gl_rule(n: int) -> tuple[TensorVar, TensorVar]:
+    """Return the constant nodes and weights of the ``n``-point rule."""
+    nodes, weights = np.polynomial.legendre.leggauss(n)
+    return pt.constant(nodes), pt.constant(weights)
 
 
 def require_finite_bounds(
@@ -178,7 +172,7 @@ def gauss_legendre_integral(
     """
     half_width = (upper - lower) / 2.0
     midpoint = (upper + lower) / 2.0
-    nodes_t, weights_t = _nodes_and_weights(n)
+    nodes_t, weights_t = _gl_rule(n)
 
     # Quadrature nodes mapped to [lower, upper]: shape (n,)
     x_points = half_width * nodes_t + midpoint

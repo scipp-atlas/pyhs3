@@ -19,6 +19,9 @@ authors:
     email: "allexindir@gmail.com"
     orcid: "https://orcid.org/0009-0000-6568-9847"
     affiliation: "Brookhaven National Laboratory"
+  - family-names: "Shevchuk"
+    given-names: "Daryna"
+    affiliation: "Ukrainian Catholic University"
 license: Apache-2.0
 version: "0.5.0"
 repository-code: "https://github.com/scipp-atlas/pyhs3/releases/tag/v0.5.0"

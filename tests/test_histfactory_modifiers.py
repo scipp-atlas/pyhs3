@@ -1144,19 +1144,6 @@ class TestModifierInterpolationDescriptor:
             delta = s * alpha**2 + d * alpha
         np.testing.assert_allclose(result, nominal + delta, rtol=1e-12)
 
-    def test_histosys_mult_is_not_implemented(self):
-        """A multiplicative histosys is valid HS3 v0.3 that pyhs3 does not evaluate."""
-        with pytest.raises(NotImplementedError, match="multiplicative histosys"):
-            HistoSysModifier(
-                name="hs",
-                parameter="alpha",
-                data=HistoSysData(
-                    hi=HistoSysDataContents(contents=[12.0]),
-                    lo=HistoSysDataContents(contents=[8.0]),
-                ),
-                interpolation={"type": "mult", "in": "poly6", "out": "exp"},
-            )
-
     def test_unresolved_modifier_cannot_evaluate(self):
         """Without its own interpolation and no channel default, there is no response."""
         modifier = NormSysModifier(

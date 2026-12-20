@@ -1,9 +1,9 @@
 """Tests for Model.auxdata: the global observables of the constraint terms.
 
-Each constraint term of a likelihood measures its parameters through a global
-observable (auxiliary datum): the centre of a HistFactory modifier's
-constraint, or the variate of an auxiliary distribution such as the lumi
-Gaussian of ``from_hifa``.  ``Model.auxdata`` names them.
+Each constraint term of a likelihood (an auxiliary distribution, such as the
+named constraints of HistFactory modifiers or the lumi Gaussian of
+``from_hifa``) measures its parameters through a global observable (auxiliary
+datum).  ``Model.auxdata`` names them after the constraint distributions.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from scipy.stats import norm
 import pyhs3
 from pyhs3 import model as model_module
 
-# SR and CR share the normsys bkg_norm; SR has a BB-lite staterror group, CR a
+# SR and CR share the normsys bkg_norm; SR has a staterror group, CR a
 # Poisson shapesys with one unconstrained (zero-uncertainty) bin, and every
 # sample carries lumi, whose Gaussian constraint is an auxiliary distribution.
 SPEC: dict[str, Any] = {
@@ -105,9 +105,11 @@ SPEC: dict[str, Any] = {
 # normsys, 1 per bin for the staterror group, tau = (nominal / sigma)**2 for
 # the constrained shapesys bins, the configured auxdata for lumi.
 SPEC_AUXDATA = {
-    "constraint_bkg_norm": np.array(0.0),
-    "constraint_bblite_model_SR": np.array([1.0, 1.0]),
-    "constraint_sys_CR": np.array([100.0, 144.0]),
+    "bkg_norm_constraint": np.array(0.0),
+    "stat_SR_bin_0_constraint": np.array(1.0),
+    "stat_SR_bin_1_constraint": np.array(1.0),
+    "sys_CR_bin_0_constraint": np.array(100.0),
+    "sys_CR_bin_2_constraint": np.array(144.0),
     "lumi_constraint_meas": np.array(1.02),
 }
 
@@ -123,7 +125,6 @@ def hs3_workspace(
     aux: list[dict[str, Any]] | None = None,
     parameters: dict[str, float] | None = None,
     const: dict[str, float] | None = None,
-    barlow_beeston_method: str = "lite",
     signal_modifiers: list[dict[str, Any]] | None = None,
 ) -> pyhs3.Workspace:
     """One two-bin HistFactory channel whose background carries ``modifiers``.
@@ -137,13 +138,12 @@ def hs3_workspace(
         "name": "SR",
         "type": "histfactory_dist",
         "axes": [{"name": "obs_SR", "min": 0.0, "max": 1.0, "nbins": 2}],
-        "barlow_beeston_method": barlow_beeston_method,
         "samples": [
             {
                 "name": "signal",
                 "data": {"contents": [5.0, 10.0], "errors": [1.0, 2.0]},
                 "modifiers": [
-                    {"name": "mu", "type": "normfactor", "parameter": "mu"},
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]},
                     *(signal_modifiers or []),
                 ],
             },
@@ -198,40 +198,15 @@ def hs3_model(*args: Any, **kwargs: Any) -> pyhs3.Model:
     return ws.model(ws.analyses["A"], progress=False)
 
 
-def normsys(constraint: str, name: str = "alpha") -> dict[str, Any]:
+def normsys(name: str = "alpha") -> dict[str, Any]:
+    """An unconstrained normsys: its constraint, if any, is an ``aux`` distribution."""
     return {
         "name": name,
         "type": "normsys",
         "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-        "parameter": name,
-        "constraint": constraint,
+        "parameters": [name],
         "data": {"hi": 1.1, "lo": 0.9},
     }
-
-
-def shapesys(constraint: str) -> dict[str, Any]:
-    return {
-        "name": "sys",
-        "type": "shapesys",
-        "parameters": ["gamma_0", "gamma_1"],
-        "constraint": constraint,
-        "data": {"vals": [10.0, 4.0]},
-    }
-
-
-def staterror(constraint: str, *, full: bool) -> dict[str, Any]:
-    modifier: dict[str, Any] = {
-        "name": "stat",
-        "type": "staterror",
-        "parameters": ["gamma_0", "gamma_1"],
-        "constraint": constraint,
-    }
-    if full:
-        modifier["data"] = {"uncertainties": [5.0, 4.0]}
-    return modifier
-
-
-GAMMAS = {"gamma_0": 1.0, "gamma_1": 1.0}
 
 
 class TestFromHifa:
@@ -246,8 +221,8 @@ class TestFromHifa:
 
     def test_returns_copies(self):
         model = spec_model()
-        model.auxdata["constraint_sys_CR"][0] = -1.0
-        assert model.auxdata["constraint_sys_CR"][0] == pytest.approx(100.0)
+        model.auxdata["sys_CR_bin_0_constraint"][()] = -1.0
+        assert model.auxdata["sys_CR_bin_0_constraint"] == pytest.approx(100.0)
 
     def test_no_constraints(self):
         ws = pyhs3.from_hifa(
@@ -277,75 +252,9 @@ class TestFromHifa:
         assert model.auxdata == {}
 
     def test_requires_a_likelihood(self):
-        ws = hs3_workspace([normsys("Gauss")], parameters={"alpha": 0.0})
+        ws = hs3_workspace([normsys()], parameters={"alpha": 0.0})
         with pytest.raises(RuntimeError, match="likelihood"):
             _ = ws.model(0, progress=False).auxdata
-
-
-class TestConstraintTypes:
-    @pytest.mark.parametrize(
-        ("constraint", "value"),
-        [("Gauss", 0.0), ("Poisson", 1.0), ("LogNormal", 1.0)],
-    )
-    def test_single_parameter(self, constraint, value):
-        model = hs3_model([normsys(constraint)], parameters={"alpha": 0.5})
-        auxdata = model.auxdata
-        assert list(auxdata) == ["constraint_alpha"]
-        assert auxdata["constraint_alpha"].shape == ()
-        assert auxdata["constraint_alpha"] == value
-
-    @pytest.mark.parametrize(
-        ("constraint", "value"),
-        # Relative uncertainties 0.2 and 0.05; tau = 1 / sigma_rel**2.
-        [("Gauss", [1.0, 1.0]), ("Poisson", [25.0, 400.0]), ("LogNormal", [1.0, 1.0])],
-    )
-    def test_shapesys(self, constraint, value):
-        model = hs3_model([shapesys(constraint)], parameters=GAMMAS)
-        assert_allclose(model.auxdata["constraint_sys"], value, rtol=1e-12)
-
-    @pytest.mark.parametrize(
-        ("constraint", "value"),
-        [("Gauss", [1.0, 1.0]), ("Poisson", [100.0, 400.0]), ("LogNormal", [1.0, 1.0])],
-    )
-    def test_staterror_full(self, constraint, value):
-        # BB-full uses this sample's own yields (50, 80) and errors (5, 4).
-        model = hs3_model(
-            [staterror(constraint, full=True)],
-            parameters=GAMMAS,
-            barlow_beeston_method="full",
-        )
-        assert_allclose(model.auxdata["constraint_stat"], value, rtol=1e-12)
-
-    @pytest.mark.parametrize(
-        ("constraint", "value"),
-        [("Gauss", [1.0, 1.0]), ("Poisson", [100.0, 400.0]), ("LogNormal", [1.0, 1.0])],
-    )
-    def test_staterror_lite(self, constraint, value):
-        model = hs3_model([staterror(constraint, full=False)], parameters=GAMMAS)
-        assert_allclose(model.auxdata["constraint_bblite_SR"], value, rtol=1e-12)
-
-    def test_no_constrained_bin(self):
-        """A shapesys whose every bin has zero uncertainty has no term and no datum."""
-        modifier = {**shapesys("Poisson"), "data": {"vals": [0.0, 0.0]}}
-        model = hs3_model(
-            [normsys("Gauss"), modifier],
-            parameters={"alpha": 0.0},
-            const=GAMMAS,
-        )
-        assert set(model.auxdata) == {"constraint_alpha"}
-
-    def test_duplicate_constraint_names_stay_distinct(self):
-        """BB-full staterror modifiers of one name on two samples each keep their term."""
-        model = hs3_model(
-            [staterror("Gauss", full=True)],
-            parameters=GAMMAS,
-            barlow_beeston_method="full",
-            signal_modifiers=[staterror("Gauss", full=True)],
-        )
-        auxdata = model.auxdata
-        assert set(auxdata) == {"constraint_stat", "constraint_stat_1"}
-        assert_allclose(auxdata["constraint_stat"], [1.0, 1.0])
-        assert_allclose(auxdata["constraint_stat_1"], [1.0, 1.0])
 
 
 class TestAuxiliaryDistributions:
@@ -357,13 +266,13 @@ class TestAuxiliaryDistributions:
             "mean": "alpha",
             "sigma": 1.0,
         }
-        model = hs3_model([normsys("Gauss")], aux=[aux], parameters={"alpha": 0.0})
+        model = hs3_model([normsys()], aux=[aux], parameters={"alpha": 0.0})
         assert model.auxdata["c"] == pytest.approx(0.3)
 
     def test_variate_is_a_const_parameter(self):
         aux = {"name": "c", "type": "poisson_dist", "x": "nom_k", "mean": "alpha"}
         model = hs3_model(
-            [normsys("Gauss")],
+            [normsys()],
             aux=[aux],
             parameters={"alpha": 1.0},
             const={"nom_k": 3.0},
@@ -380,7 +289,7 @@ class TestAuxiliaryDistributions:
             "sigma": 1.0,
         }
         model = hs3_model(
-            [normsys("Gauss")],
+            [normsys()],
             aux=[aux],
             parameters={"alpha": 0.0},
             const={"nom_alpha": 0.25},
@@ -397,29 +306,27 @@ class TestAuxiliaryDistributions:
             "sigma": 1.0,
         }
         model = hs3_model(
-            [normsys("Gauss")], aux=[aux], parameters={"alpha": 0.0, "beta": 0.0}
+            [normsys()], aux=[aux], parameters={"alpha": 0.0, "beta": 0.0}
         )
         assert "c" not in model.auxdata
 
     def test_unsampleable_type(self):
         aux = {"name": "c", "type": "exponential_dist", "x": 1.0, "c": "alpha"}
-        model = hs3_model([normsys("Gauss")], aux=[aux], parameters={"alpha": -1.0})
-        assert set(model.auxdata) == {"constraint_alpha"}
+        model = hs3_model([normsys()], aux=[aux], parameters={"alpha": -1.0})
+        assert model.auxdata == {}
 
 
 def test_global_observables_stay_distinct_in_log_prob():
     """Equal constants (the many 0s and 1s) are not merged into the observables."""
     model = spec_model()
     constants = {
-        var.name
+        id(var)
         for var in ancestors([model.log_prob])
         if isinstance(var, TensorConstant)
     }
-    assert {
-        "constraint_bkg_norm_x",
-        "constraint_bblite_model_SR_x",
-        "constraint_sys_CR_x",
-    } <= constants
+    observables = {id(term.observable) for term in model._auxdata_terms.values()}
+    assert len(observables) == len(SPEC_AUXDATA)
+    assert observables <= constants
 
 
 class TestSharedGlobalObservables:
@@ -440,12 +347,12 @@ class TestSharedGlobalObservables:
             "sigma": 2.0,
         }
         model = hs3_model(
-            [normsys("Gauss")],
+            [normsys()],
             aux=[first, second],
             parameters={"alpha": 0.0, "beta": 0.0},
             const={"nom": 0.1},
         )
-        assert set(model.auxdata) == {"constraint_alpha", "c1"}
+        assert set(model.auxdata) == {"c1"}
 
 
 def product_workspace() -> pyhs3.Workspace:
@@ -512,9 +419,11 @@ def test_product_constraint_factor():
 
 # Swapped auxiliary data of SPEC: every global observable off its observed value.
 SWAPPED_AUXDATA = {
-    "constraint_bkg_norm": np.array(0.4),
-    "constraint_bblite_model_SR": np.array([1.1, 0.95]),
-    "constraint_sys_CR": np.array([93.0, 151.0]),
+    "bkg_norm_constraint": np.array(0.4),
+    "stat_SR_bin_0_constraint": np.array(1.1),
+    "stat_SR_bin_1_constraint": np.array(0.95),
+    "sys_CR_bin_0_constraint": np.array(93.0),
+    "sys_CR_bin_2_constraint": np.array(151.0),
     "lumi_constraint_meas": np.array(0.99),
 }
 
@@ -549,16 +458,19 @@ def constraint_log_delta(point: dict[str, float]) -> float:
     gamma_sr = np.array([point["stat_SR_bin_0"], point["stat_SR_bin_1"]])
     gamma_cr = np.array([point["sys_CR_bin_0"], point["sys_CR_bin_2"]])
     sigma_sr = np.array([5.0 / 50.0, 4.0 / 60.0])
-    tau = observed["constraint_sys_CR"]
-    delta = norm.logpdf(swapped["constraint_bkg_norm"], alpha, 1.0) - norm.logpdf(
+    # Shape (2,): the staterror and shapesys bins, in bin order.
+    stat = [f"stat_SR_bin_{i}_constraint" for i in (0, 1)]
+    sys = [f"sys_CR_bin_{i}_constraint" for i in (0, 2)]
+    tau = np.array([observed[name] for name in sys])
+    delta = norm.logpdf(swapped["bkg_norm_constraint"], alpha, 1.0) - norm.logpdf(
         0.0, alpha, 1.0
     )
     delta += np.sum(
-        norm.logpdf(swapped["constraint_bblite_model_SR"], gamma_sr, sigma_sr)
+        norm.logpdf([swapped[name] for name in stat], gamma_sr, sigma_sr)
         - norm.logpdf(1.0, gamma_sr, sigma_sr)
     )
     delta += np.sum(
-        log_poisson(swapped["constraint_sys_CR"], gamma_cr * tau)
+        log_poisson(np.array([swapped[name] for name in sys]), gamma_cr * tau)
         - log_poisson(tau, gamma_cr * tau)
     )
     delta += norm.logpdf(swapped["lumi_constraint_meas"], lumi, 0.017) - norm.logpdf(
@@ -673,17 +585,17 @@ class TestCompiledAuxdataErrors:
     def test_missing_auxdatum(self, model, points):
         nll = model.compile_nll(data_inputs=True, auxdata_inputs=True)
         data = {**SWAPPED_COUNTS, **SWAPPED_AUXDATA}
-        del data["constraint_sys_CR"]
-        with pytest.raises(KeyError, match="constraint_sys_CR"):
+        del data["sys_CR_bin_0_constraint"]
+        with pytest.raises(KeyError, match="sys_CR_bin_0_constraint"):
             nll.value(points[0], data=data)
 
     @pytest.mark.parametrize(
         ("name", "values", "shape"),
         [
             pytest.param(
-                "constraint_sys_CR", np.array([1.0, 2.0, 3.0]), r"\(2,\)", id="bins"
+                "sys_CR_bin_0_constraint", np.array([1.0, 2.0]), r"\(\)", id="vector"
             ),
-            pytest.param("constraint_bkg_norm", np.array([0.0]), r"\(\)", id="scalar"),
+            pytest.param("bkg_norm_constraint", np.array([0.0]), r"\(\)", id="scalar"),
         ],
     )
     def test_wrong_shape(self, model, points, name, values, shape):
@@ -725,9 +637,7 @@ def test_cache_key_tells_unnamed_global_observables_apart(tmp_path):
                 "sigma": 2.0,
             },
         ]
-        return hs3_model(
-            [normsys("Gauss")], aux=aux, parameters={"alpha": 0.0, "beta": 0.0}
-        )
+        return hs3_model([normsys()], aux=aux, parameters={"alpha": 0.0, "beta": 0.0})
 
     first = two_constraints("c1", "c2")
     second = two_constraints("c2", "c1")
@@ -770,10 +680,9 @@ class TestSampleAuxdata:
         )
         assert set(toys) == set(model.observed_data) | set(SPEC_AUXDATA)
         assert toys["model_SR"].shape == (4, 2)
-        assert toys["constraint_bkg_norm"].shape == (4,)
-        assert toys["lumi_constraint_meas"].shape == (4,)
-        assert toys["constraint_bblite_model_SR"].shape == (4, 2)
-        assert toys["constraint_sys_CR"].shape == (4, 2)
+        # One scalar datum per constraint term: shape (4,) each.
+        for name in SPEC_AUXDATA:
+            assert toys[name].shape == (4,), name
         for draws in toys.values():
             assert draws.dtype == np.float64
 
@@ -804,17 +713,18 @@ class TestSampleAuxdata:
         toys = model.sample_data(
             N_TOYS, rng=np.random.default_rng(1), include_auxdata=True, **POINT
         )
-        assert_moments(toys["constraint_bkg_norm"], POINT["bkg_norm"], 1.0)
+        assert_moments(toys["bkg_norm_constraint"], POINT["bkg_norm"], 1.0)
         assert_moments(toys["lumi_constraint_meas"], POINT["lumi"], 0.017**2)
-        gamma_sr = np.array([POINT["stat_SR_bin_0"], POINT["stat_SR_bin_1"]])
-        sigma_sr = np.array([5.0 / 50.0, 4.0 / 60.0])
-        assert_moments(toys["constraint_bblite_model_SR"], gamma_sr, sigma_sr**2)
+        for i, sigma in enumerate([5.0 / 50.0, 4.0 / 60.0]):
+            assert_moments(
+                toys[f"stat_SR_bin_{i}_constraint"], POINT[f"stat_SR_bin_{i}"], sigma**2
+            )
         # Poisson(gamma * tau): whole-number draws whose variance is the mean.
-        rate = np.array([POINT["sys_CR_bin_0"], POINT["sys_CR_bin_2"]]) * [100.0, 144.0]
-        assert_moments(toys["constraint_sys_CR"], rate, rate)
-        np.testing.assert_array_equal(
-            toys["constraint_sys_CR"], np.round(toys["constraint_sys_CR"])
-        )
+        for i, tau in [(0, 100.0), (2, 144.0)]:
+            draws = toys[f"sys_CR_bin_{i}_constraint"]
+            rate = POINT[f"sys_CR_bin_{i}"] * tau
+            assert_moments(draws, rate, rate)
+            np.testing.assert_array_equal(draws, np.round(draws))
 
     def test_toys_feed_compiled_nll(self, model):
         nll = model.compile_nll(data_inputs=True, auxdata_inputs=True)
@@ -850,6 +760,14 @@ class TestSampleAuxdata:
             )
 
 
+#: Constraint terms on alpha of each sampleable type, keyed by type.
+ALPHA_CONSTRAINTS = {
+    "Gauss": {"type": "gaussian_dist", "x": 0.0, "mean": "alpha", "sigma": 1.0},
+    "Poisson": {"type": "poisson_dist", "x": 1.0, "mean": "alpha"},
+    "LogNormal": {"type": "lognormal_dist", "x": 1.0, "mu": "alpha", "sigma": 1.0},
+}
+
+
 class TestSampleConstraintTypes:
     @pytest.mark.parametrize(
         ("constraint", "mean", "variance"),
@@ -861,7 +779,8 @@ class TestSampleConstraintTypes:
         ],
     )
     def test_single_parameter(self, constraint, mean, variance):
-        model = hs3_model([normsys(constraint)], parameters={"alpha": 0.5})
+        aux = {"name": "c", **ALPHA_CONSTRAINTS[constraint]}
+        model = hs3_model([normsys()], aux=[aux], parameters={"alpha": 0.5})
         toys = model.sample_data(
             N_TOYS,
             rng=np.random.default_rng(3),
@@ -869,45 +788,13 @@ class TestSampleConstraintTypes:
             mu=1.0,
             alpha=0.5,
         )
-        draws = toys["constraint_alpha"]
+        draws = toys["c"]
         if constraint == "LogNormal":
             # The log of the draws is Gauss(alpha, 1); the draws themselves
             # are too heavy-tailed for a 5% variance check.
             assert_moments(np.log(draws), 0.5, 1.0)
         else:
             assert_moments(draws, mean, variance)
-
-    def test_shapesys_lognormal(self):
-        model = hs3_model([shapesys("LogNormal")], parameters=GAMMAS)
-        toys = model.sample_data(
-            N_TOYS,
-            rng=np.random.default_rng(5),
-            include_auxdata=True,
-            mu=1.0,
-            gamma_0=1.2,
-            gamma_1=0.9,
-        )
-        # Median gamma, log-scale width sigma_rel = (0.2, 0.05).
-        assert_moments(
-            np.log(toys["constraint_sys"]), np.log([1.2, 0.9]), [0.2**2, 0.05**2]
-        )
-
-    def test_staterror_full_poisson(self):
-        model = hs3_model(
-            [staterror("Poisson", full=True)],
-            parameters=GAMMAS,
-            barlow_beeston_method="full",
-        )
-        toys = model.sample_data(
-            N_TOYS,
-            rng=np.random.default_rng(6),
-            include_auxdata=True,
-            mu=1.0,
-            gamma_0=1.1,
-            gamma_1=0.95,
-        )
-        rate = np.array([1.1, 0.95]) * [100.0, 400.0]
-        assert_moments(toys["constraint_stat"], rate, rate)
 
     def test_root_style_gaussian(self):
         """Gauss(alpha | nom_alpha, sigma): nom_alpha is drawn around alpha."""
@@ -919,7 +806,7 @@ class TestSampleConstraintTypes:
             "sigma": 0.5,
         }
         model = hs3_model(
-            [normsys("Gauss")],
+            [normsys()],
             aux=[aux],
             parameters={"alpha": 0.0},
             const={"nom_alpha": 0.0},
@@ -961,9 +848,7 @@ class TestSampleErrors:
         ],
     )
     def test_unsampleable_term(self, aux, parameters, const, named):
-        model = hs3_model(
-            [normsys("Gauss")], aux=[aux], parameters=parameters, const=const
-        )
+        model = hs3_model([normsys()], aux=[aux], parameters=parameters, const=const)
         with pytest.raises(NotImplementedError, match=re.escape(named)):
             model.sample_data(
                 2,
@@ -976,21 +861,25 @@ class TestSampleErrors:
         model.sample_data(2, rng=np.random.default_rng(0), mu=1.0, **parameters)
 
     def test_non_finite_parameter(self):
-        # gamma_0 = 0 gives a LogNormal log-scale location of log(0) = -inf.
-        model = hs3_model([shapesys("LogNormal")], parameters=GAMMAS)
-        with pytest.raises(ValueError, match="constraint_sys"):
+        # beta enters only the constraint term, so the counts stay finite.
+        aux = {"name": "c", **ALPHA_CONSTRAINTS["Gauss"], "mean": "beta"}
+        model = hs3_model(
+            [normsys()], aux=[aux], parameters={"alpha": 0.0, "beta": 0.0}
+        )
+        with pytest.raises(ValueError, match="'c'"):
             model.sample_data(
                 2,
                 rng=np.random.default_rng(0),
                 include_auxdata=True,
                 mu=1.0,
-                gamma_0=0.0,
-                gamma_1=1.0,
+                alpha=0.0,
+                beta=np.inf,
             )
 
     def test_negative_poisson_rate(self):
-        model = hs3_model([normsys("Poisson")], parameters={"alpha": 0.5})
-        with pytest.raises(ValueError, match="constraint_alpha"):
+        aux = {"name": "c", **ALPHA_CONSTRAINTS["Poisson"]}
+        model = hs3_model([normsys()], aux=[aux], parameters={"alpha": 0.5})
+        with pytest.raises(ValueError, match="'c'"):
             model.sample_data(
                 2,
                 rng=np.random.default_rng(0),

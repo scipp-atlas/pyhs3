@@ -298,7 +298,7 @@ def test_zero_bin_logprob_is_not_nan():
                 "data": {"contents": [5.0], "errors": [1.0]},
                 "modifiers": [
                     # normfactor lets us drive expected_rates → 0 at mu=0
-                    {"name": "mu", "type": "normfactor", "parameter": "mu"},
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]},
                 ],
             }
         ],
@@ -765,16 +765,16 @@ class TestLogExpressionUsesAnalyticLogLikelihood:
 
 
 # --------------------------------------------------------------------------
-# Layer 2 of #243: modifier.log_constraint() and the HistFactoryDistChannel /
-# Model log-space constraint assembly built on top of it, so neither
-# HistFactoryDistChannel.log_extended_likelihood nor Model.log_prob ever
-# takes pt.log() of a probability-space constraint that can underflow to 0.0.
+# Layer 2 of #243: a HistFactory modifier's named constraint enters
+# Model.log_prob in log space, so the likelihood never takes pt.log() of a
+# probability-space constraint that can underflow to 0.0.
 # --------------------------------------------------------------------------
 
 
 def _normsys_workspace(alpha_value: float) -> Workspace:
-    """Single-channel, single-bin HFDC workspace with one normsys (Gaussian)
-    constraint on ``alpha_lumi``, observed data equal to the nominal yield.
+    """Single-channel, single-bin HFDC workspace with one normsys on
+    ``alpha_lumi``, constrained by the named Gaussian ``alpha_lumi_constraint``
+    that the likelihood lists, observed data equal to the nominal yield.
     """
     obs_name = "x_SR"
     channel = HistFactoryDistChannel(
@@ -789,8 +789,8 @@ def _normsys_workspace(alpha_value: float) -> Workspace:
                         "name": "lumi",
                         "type": "normsys",
                         "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "alpha_lumi",
-                        "constraint": "Gauss",
+                        "parameters": ["alpha_lumi"],
+                        "constraints": ["alpha_lumi_constraint"],
                         "data": {"hi": 1.1, "lo": 0.9},
                     }
                 ],
@@ -802,12 +802,22 @@ def _normsys_workspace(alpha_value: float) -> Workspace:
         axes=[{"name": obs_name, "min": 0.0, "max": 10.0, "nbins": 1}],
         contents=[10.0],
     )
+    constraint = GaussianDist(
+        name="alpha_lumi_constraint", x=0.0, mean="alpha_lumi", sigma=1.0
+    )
     return Workspace(
         metadata=Metadata(hs3_version="0.3.0"),
-        distributions=Distributions([channel]),
+        distributions=Distributions([channel, constraint]),
         data=Data([binned]),
         likelihoods=Likelihoods(
-            [Likelihood(name="L", distributions=[channel], data=[binned])]
+            [
+                Likelihood(
+                    name="L",
+                    distributions=[channel],
+                    data=[binned],
+                    aux_distributions=[constraint],
+                )
+            ]
         ),
         domains=Domains([ProductDomain(name="default")]),
         parameter_points=ParameterPoints(
@@ -830,17 +840,7 @@ def test_log_prob_finite_for_normsys_constraint_at_alpha_40():
     model = ws.model(next(iter(ws.likelihoods)), progress=False)
 
     # The probability-space constraint underflows to 0.0 at |alpha|=40.
-    dist = next(iter(ws.distributions))
-    _, modifier, sample_data = next(dist.constraint_specs())
-    prob_constraint = float(
-        np.asarray(
-            modifier.make_constraint(
-                Context({"alpha_lumi": pt.constant(40.0, dtype="float64")}),
-                sample_data,
-            ).eval()
-        )
-    )
-    assert prob_constraint == 0.0
+    assert norm.pdf(40.0) == 0.0
 
     lp = model.log_prob
     inputs = {
@@ -863,10 +863,9 @@ def test_log_prob_finite_for_normsys_constraint_at_alpha_40():
 
 
 def test_logpdf_finite_for_normsys_constraint_at_alpha_40():
-    """logpdf() for a single HFDC channel with a normsys constraint at
-    |alpha|=40 stays finite and matches the analytic sum of the Poisson
-    log-pmf term and scipy.stats.norm.logpdf(alpha) for the constraint. See
-    issue #243.
+    """logpdf() of the channel and of its normsys constraint at |alpha|=40
+    stay finite and match the Poisson log-pmf term and
+    scipy.stats.norm.logpdf(alpha). See issue #243.
     """
     ws = _normsys_workspace(alpha_value=40.0)
     model = ws.model(next(iter(ws.likelihoods)), progress=False)
@@ -876,14 +875,16 @@ def test_logpdf_finite_for_normsys_constraint_at_alpha_40():
             model.logpdf_unsafe("SR", alpha_lumi=40.0, SR_observed=np.array([10.0]))
         )
     )
+    constraint_val = float(
+        np.asarray(model.logpdf_unsafe("alpha_lumi_constraint", alpha_lumi=40.0))
+    )
     assert math.isfinite(logpdf_val)
+    assert math.isfinite(constraint_val)
 
     expected_rate = 10.0 * (1.1**40.0)
-    expected = float(
-        _poisson_logpmf(np.array([10.0]), np.array([expected_rate])).sum()
-        + _norm_logpdf(np.array([40.0]), np.array([0.0]), np.array([1.0])).sum()
-    )
+    expected = float(_poisson_logpmf(np.array([10.0]), np.array([expected_rate])).sum())
     assert logpdf_val == pytest.approx(expected, rel=1e-8)
+    assert constraint_val == pytest.approx(norm.logpdf(40.0), rel=1e-12)
 
 
 # --------------------------------------------------------------------------

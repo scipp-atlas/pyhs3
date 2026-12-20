@@ -27,7 +27,9 @@ def _channel(name: str, signal: list[float], background: list[float]) -> dict:
             {
                 "name": "signal",
                 "data": {"contents": signal},
-                "modifiers": [{"name": "mu", "type": "normfactor", "parameter": "mu"}],
+                "modifiers": [
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+                ],
             },
             {
                 "name": "background",
@@ -37,11 +39,10 @@ def _channel(name: str, signal: list[float], background: list[float]) -> dict:
                         "name": "alpha",
                         "type": "normsys",
                         "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "alpha",
-                        "constraint": "Gauss",
+                        "parameters": ["alpha"],
                         "data": {"hi": 1.1, "lo": 0.9},
                     },
-                    {"name": "k", "type": "normfactor", "parameter": "k"},
+                    {"name": "k", "type": "normfactor", "parameters": ["k"]},
                 ],
             },
         ],

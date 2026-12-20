@@ -67,12 +67,12 @@
           "modifiers": [
             {
               "name": "Lumi",
-              "parameter": "Lumi",
+              "parameters": ["Lumi"],
               "type": "normfactor"
             },
             {
               "name": "mu",
-              "parameter": "mu",
+              "parameters": ["mu"],
               "type": "normfactor"
             }
           ],
@@ -86,11 +86,11 @@
           "modifiers": [
             {
               "name": "Lumi",
-              "parameter": "Lumi",
+              "parameters": ["Lumi"],
               "type": "normfactor"
             },
             {
-              "constraint": "Gauss",
+              "constraints": ["alpha_correlated_bkg_uncertainty_constraint"],
               "data": {
                 "hi": {
                   "contents": [45, 55]
@@ -99,9 +99,13 @@
                   "contents": [55, 45]
                 }
               },
-              "interpolation": { "type": "add", "in": "poly6", "out": "poly1" },
+              "interpolation": {
+                "type": "add",
+                "in": "poly6",
+                "out": "poly1"
+              },
               "name": "correlated_bkg_uncertainty",
-              "parameter": "alpha_correlated_bkg_uncertainty",
+              "parameters": ["alpha_correlated_bkg_uncertainty"],
               "type": "histosys"
             }
           ],
@@ -109,6 +113,13 @@
         }
       ],
       "type": "histfactory_dist"
+    },
+    {
+      "mean": "alpha_correlated_bkg_uncertainty",
+      "name": "alpha_correlated_bkg_uncertainty_constraint",
+      "sigma": 1.0,
+      "type": "gaussian_dist",
+      "x": 0.0
     }
   ],
   "domains": [
@@ -182,12 +193,14 @@
     {
       "data": ["asimovData_singlechannel"],
       "distributions": ["model_singlechannel"],
-      "name": "simPdf_asimovData"
+      "name": "simPdf_asimovData",
+      "aux_distributions": ["alpha_correlated_bkg_uncertainty_constraint"]
     },
     {
       "data": ["obsData_singlechannel"],
       "distributions": ["model_singlechannel"],
-      "name": "simPdf_obsData"
+      "name": "simPdf_obsData",
+      "aux_distributions": ["alpha_correlated_bkg_uncertainty_constraint"]
     }
   ],
   "metadata": {

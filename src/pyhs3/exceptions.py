@@ -139,19 +139,6 @@ class UnknownParameterOfInterestError(AnalysisParameterError):
     """
 
 
-class UnconstrainedParameterError(AnalysisParameterError):
-    """
-    Raised when a parameter that gets no constraint term must be ``const`` but is free.
-
-    A per-bin HistFactory parameter (``shapesys`` or ``staterror``) whose bin
-    has a positive yield but zero uncertainty gets no constraint term; pyhf and
-    ROOT fix it at its nominal value. Left free, it would float unconstrained.
-
-    Attributes:
-        parameters: The parameters that must be ``const``, sorted.
-    """
-
-
 class DuplicateEntityError(HS3Exception):
     """
     Raised when two distinct entities share a single name in the dependency graph.

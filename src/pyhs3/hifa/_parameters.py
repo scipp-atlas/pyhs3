@@ -15,9 +15,8 @@ from typing import Literal
 from pyhs3.hifa._defaults import _DEFAULTS
 
 # The HS3 names of pyhf's per-bin parameter ``name[i]``, tried in order:
-# ``name_bin_i`` (from_hifa's), ``name_bin<i>`` (pyhs3's default staterror
-# parameters ``staterror_<channel>_bin<i>``) and ``name_i`` (ROOT's). The order
-# matters: ``x_bin_0`` also reads as ``name_i`` with name ``x_bin``.
+# ``name_bin_i`` (from_hifa's), ``name_bin<i>`` and ``name_i`` (ROOT's). The
+# order matters: ``x_bin_0`` also reads as ``name_i`` with name ``x_bin``.
 _BIN_NAMES = (
     re.compile(r"(?P<name>.+)_bin_(?P<index>0|[1-9]\d*)"),
     re.compile(r"(?P<name>.+)_bin(?P<index>0|[1-9]\d*)"),

@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 """
 Conversion of HS3 workspaces to pyhf workspaces (HistFactory JSON, "HiFa").
 
@@ -20,7 +21,8 @@ import numpy as np
 from pyhs3.analyses import Analysis
 from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
-from pyhs3.distributions.basic import GaussianDist
+from pyhs3.distributions import Distribution, Distributions
+from pyhs3.distributions.basic import GaussianDist, PoissonDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
@@ -29,12 +31,12 @@ from pyhs3.distributions.histfactory.modifiers import (
     NormFactorModifier,
     NormSysModifier,
     ShapeFactorModifier,
-    ShapeSysModifier,
     StatErrorModifier,
 )
 from pyhs3.distributions.histfactory.samples import Sample
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import AnalysisParameterError, UnlistedParameterError
+from pyhs3.functions import Functions, ProductFunction
 from pyhs3.hifa._defaults import _CHANNEL_PREFIX, _DEFAULTS, _PYHF_INTERPOLATIONS
 from pyhs3.hifa._parameters import _PerBinType, _PyhfParameter, _Registry
 from pyhs3.hifa._schema import (
@@ -52,6 +54,9 @@ __all__ = ["hifa_modifier_settings", "to_hifa"]
 log = logging.getLogger(__name__)
 
 PYHF_VERSION = "1.0.0"
+# Relative tolerance between a staterror's constraint widths and the ones
+# pyhf derives from the samples' errors, which a writer may have rounded.
+_WIDTH_RTOL = 1e-9
 
 #: The pyhf interpolation code that gives each descriptor.
 _PYHF_CODE_OF: dict[Interpolation, str] = {
@@ -67,6 +72,19 @@ class _Channel:
     name: str
     dist: HistFactoryDistChannel
     datum: BinnedData
+
+
+@dataclass(frozen=True)
+class _Lookup:
+    """The workspace's distributions and functions, to resolve named constraints."""
+
+    distributions: Distributions
+    functions: Functions
+
+    def constraints(self, modifier: Modifier) -> list[Distribution | None]:
+        """The constraint distribution of each of ``modifier``'s parameters, if any."""
+        names = modifier.constraints or [None] * len(modifier.parameters)
+        return [None if name is None else self.distributions[name] for name in names]
 
 
 @dataclass(frozen=True)
@@ -228,8 +246,13 @@ def _pyhf_interpcode(modifier: NormSysModifier | HistoSysModifier) -> str:
     raise ValueError(msg)
 
 
-def _lumi_constraint(likelihoods: list[Likelihood]) -> _LumiConstraint | None:
+def _lumi_constraint(
+    likelihoods: list[Likelihood], named: set[str]
+) -> _LumiConstraint | None:
     """The lumi constraint the likelihoods share, if any.
+
+    ``named`` holds the constraints the modifiers name; every other aux
+    distribution must be the lumi constraint.
 
     Raises:
         ValueError: For an aux distribution that is not a ``gaussian_dist`` on
@@ -238,11 +261,12 @@ def _lumi_constraint(likelihoods: list[Likelihood]) -> _LumiConstraint | None:
     """
     constraints: dict[str, _LumiConstraint | None] = {}
     for lk in likelihoods:
-        aux = list(lk.aux_distributions or [])
+        aux = [a for a in lk.aux_distributions or [] if _name(a) not in named]
         if len(aux) > 1:
             msg = (
                 f"Likelihood '{lk.name}' has aux distributions "
-                f"{[_name(a) for a in aux]}; pyhf expresses one, the lumi constraint"
+                f"{[_name(a) for a in aux]} that no modifier names; pyhf "
+                f"expresses one, the lumi constraint"
             )
             raise ValueError(msg)
         if not aux:
@@ -277,11 +301,95 @@ def _lumi_constraint(likelihoods: list[Likelihood]) -> _LumiConstraint | None:
     return next(iter(constraints.values()))
 
 
-def _require_gauss(modifier: NormSysModifier | HistoSysModifier, channel: str) -> None:
-    if modifier.constraint != "Gauss":
+def _gauss_widths(
+    modifier: Modifier, lookup: _Lookup, x: float, channel: str
+) -> list[float | None]:
+    """The ``sigma`` of each parameter's Gauss constraint, None for no constraint.
+
+    pyhf's Gauss constraint is a ``gaussian_dist`` with the parameter as
+    ``mean`` and numbers as ``x`` (``x``, the auxiliary data) and ``sigma``.
+
+    Raises:
+        ValueError: For any other constraint.
+    """
+    widths: list[float | None] = []
+    for parameter, dist in zip(
+        modifier.parameters, lookup.constraints(modifier), strict=True
+    ):
+        if dist is None:
+            widths.append(None)
+            continue
+        if (
+            not isinstance(dist, GaussianDist)
+            or dist.mean != parameter
+            or isinstance(dist.x, str)
+            or dist.x != x
+            or isinstance(dist.sigma, str)
+        ):
+            msg = (
+                f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
+                f"constraint '{dist.name}' of '{parameter}' is not pyhf's Gauss, a "
+                f"gaussian_dist with mean '{parameter}', x = {x} and a number as sigma"
+            )
+            raise ValueError(msg)
+        widths.append(float(dist.sigma))
+    return widths
+
+
+def _poisson_taus(
+    modifier: Modifier, lookup: _Lookup, channel: str
+) -> list[float | None]:
+    """The tau of each parameter's Poisson constraint, None for no constraint.
+
+    pyhf's Poisson constraint on gamma is Pois(tau | gamma * tau): a
+    ``poisson_continuous_dist`` with a number tau as ``x`` and, as ``mean``,
+    a ``product`` function of gamma and tau.
+
+    Raises:
+        ValueError: For any other constraint.
+    """
+    taus: list[float | None] = []
+    for parameter, dist in zip(
+        modifier.parameters, lookup.constraints(modifier), strict=True
+    ):
+        if dist is None:
+            taus.append(None)
+            continue
+        mean = (
+            lookup.functions.get(dist.mean)
+            if isinstance(dist, PoissonDist) and isinstance(dist.mean, str)
+            else None
+        )
+        if (
+            not isinstance(dist, PoissonDist)
+            or dist.type != "poisson_continuous_dist"
+            or isinstance(dist.x, str)
+            or not isinstance(mean, ProductFunction)
+            or sorted(map(str, mean.factors)) != sorted([parameter, str(dist.x)])
+        ):
+            msg = (
+                f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
+                f"constraint '{dist.name}' of '{parameter}' is neither pyhf's Gauss "
+                f"nor its Poisson, a poisson_continuous_dist with a number tau as x "
+                f"and the product function of '{parameter}' and tau as mean"
+            )
+            raise ValueError(msg)
+        taus.append(float(dist.x))
+    return taus
+
+
+def _require_unit_gauss(
+    modifier: NormSysModifier | HistoSysModifier, lookup: _Lookup, channel: str
+) -> None:
+    """Require pyhf's constraint of a ``normsys`` or ``histosys``: Gauss(0 | alpha, 1).
+
+    Raises:
+        ValueError: For any other constraint, or none.
+    """
+    if _gauss_widths(modifier, lookup, 0.0, channel) != [1.0]:
         msg = (
-            f"{modifier.constraint} {modifier.type} '{modifier.name}' in channel "
-            f"'{channel}': pyhf constrains {modifier.type} with a Gauss"
+            f"{modifier.type} '{modifier.name}' in channel '{channel}': pyhf "
+            f"constrains {modifier.type} with a gaussian_dist of x = 0 and sigma = 1"
         )
         raise ValueError(msg)
 
@@ -292,30 +400,42 @@ def _convert_modifier(
     channel: str,
     lumi: bool,
     registry: _Registry,
+    lookup: _Lookup,
 ) -> dict[str, Any]:
     """pyhf modifier of one HS3 modifier on ``sample``, other than a staterror.
 
     Raises:
-        ValueError: For a non-Gauss ``normsys``/``histosys`` or a LogNormal
-            ``shapesys``.
+        ValueError: For a ``normfactor`` naming a constraint, a
+            ``normsys``/``histosys`` not constrained by Gauss(0 | alpha, 1),
+            or a ``shapefactor`` with constraints other than pyhf's Gauss or
+            Poisson.
     """
     if isinstance(modifier, NormFactorModifier):
         if lumi and modifier.parameter == "lumi":
             registry.add_scalar("lumi", "lumi")
             return {"name": "lumi", "type": "lumi", "data": None}
         name = registry.add_scalar("normfactor", modifier.parameter)
+        if modifier.constraints and any(modifier.constraints):
+            msg = (
+                f"normfactor '{modifier.name}' in channel '{channel}' names the "
+                f"constraint {next(c for c in modifier.constraints if c)!r}; "
+                f"pyhf's normfactor is "
+                f"unconstrained (lumi takes its constraint from the likelihood's "
+                f"aux_distributions)"
+            )
+            raise ValueError(msg)
         return {"name": name, "type": "normfactor", "data": None}
     if isinstance(modifier, NormSysModifier):
-        _require_gauss(modifier, channel)
         name = registry.add_scalar("normsys", modifier.parameter)
+        _require_unit_gauss(modifier, lookup, channel)
         return {
             "name": name,
             "type": "normsys",
             "data": {"hi": modifier.data.hi, "lo": modifier.data.lo},
         }
     if isinstance(modifier, HistoSysModifier):
-        _require_gauss(modifier, channel)
         name = registry.add_scalar("histosys", modifier.parameter)
+        _require_unit_gauss(modifier, lookup, channel)
         return {
             "name": name,
             "type": "histosys",
@@ -324,42 +444,51 @@ def _convert_modifier(
                 "lo_data": list(modifier.data.lo.contents),
             },
         }
-    if isinstance(modifier, ShapeFactorModifier):
+    assert isinstance(modifier, ShapeFactorModifier)
+    if not any(modifier.constraints or []):
         name = registry.add_per_bin(
             "shapefactor", modifier.name, modifier.parameters, channel
         )
         return {"name": name, "type": "shapefactor", "data": None}
-    assert isinstance(modifier, ShapeSysModifier)
-    if modifier.constraint == "LogNormal":
-        msg = (
-            f"LogNormal shapesys '{modifier.name}' in channel '{channel}': pyhf "
-            f"constrains shapesys with a Poisson and staterror with a Gauss"
-        )
-        raise ValueError(msg)
-    # A Gauss shapesys is a single-sample staterror: pyhf's width |delta| / nu
-    # is the shapesys's vals / nominal.
-    modifier_type: _PerBinType = (
-        "shapesys" if modifier.constraint == "Poisson" else "staterror"
-    )
+    # A constrained shapefactor is a pyhf shapesys (Poisson) or a
+    # single-sample staterror (Gauss), whose absolute uncertainty delta gives
+    # tau = (nu / delta)**2 or the width delta / nu.
+    first = next(d for d in lookup.constraints(modifier) if d is not None)
+    # Shape (nbins,): nominal yields.
+    nominal = np.asarray(sample.data.contents, dtype=np.float64)
+    modifier_type: _PerBinType
+    if isinstance(first, GaussianDist):
+        modifier_type = "staterror"
+        widths = _gauss_widths(modifier, lookup, 1.0, channel)
+        deltas = [
+            0.0 if w is None else w * nu for w, nu in zip(widths, nominal, strict=True)
+        ]
+    else:
+        modifier_type = "shapesys"
+        taus = _poisson_taus(modifier, lookup, channel)
+        deltas = [
+            0.0 if t is None else nu / math.sqrt(t)
+            for t, nu in zip(taus, nominal, strict=True)
+        ]
     name = registry.add_per_bin(
         modifier_type, modifier.name, modifier.parameters, channel
     )
-    # Shape (nbins,): nominal yields and absolute uncertainties.
-    nominal = np.asarray(sample.data.contents, dtype=np.float64)
-    vals = np.asarray(modifier.data.vals, dtype=np.float64)
-    unconstrained = ~((nominal > 0) & (vals > 0))
     registry.parameters[name].auto_fixed.update(
-        p for p, u in zip(modifier.parameters, unconstrained, strict=True) if u
+        p for p, delta in zip(modifier.parameters, deltas, strict=True) if delta == 0
     )
-    return {"name": name, "type": modifier_type, "data": list(modifier.data.vals)}
+    return {"name": name, "type": modifier_type, "data": deltas}
 
 
-def _lite_staterror(channel: _Channel) -> tuple[list[str], set[str]]:
-    """Parameters of the channel's Barlow-Beeston lite group and its unconstrained bins.
+def _lite_staterror(channel: _Channel, lookup: _Lookup) -> tuple[list[str], set[str]]:
+    """Parameters of the channel's staterror group and its unconstrained bins.
+
+    pyhf derives the Gauss width of each bin from the samples' uncertainties,
+    sqrt(sum delta**2) / sum nu over the samples carrying the staterror, and
+    leaves a bin of width 0 unconstrained.
 
     Raises:
-        ValueError: For Barlow-Beeston full, a non-Gauss staterror, or
-            staterror modifiers on different parameter lists.
+        ValueError: For staterror modifiers on different parameter lists, or
+            constraints other than pyhf's Gauss with that width.
     """
     staterrors = [
         m
@@ -369,19 +498,6 @@ def _lite_staterror(channel: _Channel) -> tuple[list[str], set[str]]:
     ]
     if not staterrors:
         return [], set()
-    if channel.dist.barlow_beeston_method == "full":
-        msg = (
-            f"Channel '{channel.name}' uses Barlow-Beeston full staterror; pyhf's "
-            f"staterror is Barlow-Beeston lite"
-        )
-        raise ValueError(msg)
-    for modifier in staterrors:
-        if modifier.constraint != "Gauss":
-            msg = (
-                f"{modifier.constraint} staterror '{modifier.name}' in channel "
-                f"'{channel.name}': pyhf constrains staterror with a Gauss"
-            )
-            raise ValueError(msg)
     lists = sorted({tuple(m.parameters) for m in staterrors})
     if len(lists) > 1:
         msg = (
@@ -400,12 +516,25 @@ def _lite_staterror(channel: _Channel) -> tuple[list[str], set[str]]:
     nominal = np.sum([s.data.contents for s in carriers], axis=0)
     sigma = np.sqrt(np.sum(np.square([s.data.errors for s in carriers]), axis=0))
     parameters = list(lists[0])
-    unconstrained = ~((nominal > 0) & (sigma > 0))
-    return parameters, {p for p, u in zip(parameters, unconstrained, strict=True) if u}
+    # Shape (nbins,): pyhf's width, 0 for a bin it leaves unconstrained.
+    width = np.divide(sigma, nominal, out=np.zeros_like(sigma), where=nominal > 0)
+    for modifier in staterrors:
+        widths = _gauss_widths(modifier, lookup, 1.0, channel.name)
+        given = np.array([0.0 if w is None else w for w in widths])
+        if any(
+            (w is None) != (pyhf == 0) for w, pyhf in zip(widths, width, strict=True)
+        ) or (not np.allclose(given, width, rtol=_WIDTH_RTOL, atol=0.0)):
+            msg = (
+                f"staterror '{modifier.name}' in channel '{channel.name}' has "
+                f"constraint widths {widths}, but pyhf derives {width.tolist()} "
+                f"from the samples' errors"
+            )
+            raise ValueError(msg)
+    return parameters, {p for p, w in zip(parameters, width, strict=True) if w == 0}
 
 
 def _convert_channel(
-    channel: _Channel, lumi: bool, registry: _Registry
+    channel: _Channel, lumi: bool, registry: _Registry, lookup: _Lookup
 ) -> dict[str, Any]:
     """pyhf channel of one HS3 channel."""
     log.debug(
@@ -414,7 +543,7 @@ def _convert_channel(
         channel.name,
         [a.name for a in channel.dist.axes],
     )
-    lite, lite_unconstrained = _lite_staterror(channel)
+    lite, lite_unconstrained = _lite_staterror(channel, lookup)
     samples: list[dict[str, Any]] = []
     for sample in channel.dist.samples:
         modifiers: list[dict[str, Any]] = []
@@ -433,7 +562,9 @@ def _convert_channel(
                 )
             else:
                 modifiers.append(
-                    _convert_modifier(modifier, sample, channel.name, lumi, registry)
+                    _convert_modifier(
+                        modifier, sample, channel.name, lumi, registry, lookup
+                    )
                 )
         if sample.data.v_errors is not None and not any(
             isinstance(m, StatErrorModifier) for m in sample.modifiers
@@ -785,8 +916,7 @@ def to_hifa(
     whole list, with indices that count up by one in list order:
 
     - ``x_bin_<i>``, as :func:`~pyhs3.from_hifa` writes them;
-    - ``x_bin<i>``, as pyhs3 names the parameters of a ``staterror`` that
-      lists none (``staterror_<channel>_bin<i>``);
+    - ``x_bin<i>``;
     - ``x_<i>``, as ROOT writes them.
 
     The suffixes are tried in that order, so ``x_bin_0`` is bin 0 of ``x``,
@@ -797,14 +927,21 @@ def to_hifa(
     name, sorted by channel name, so a channel's first bin is the number of
     bins in the channels before it.
 
-    **Modifiers.** ``normfactor``, ``normsys``, ``histosys`` and
-    ``shapefactor`` map to the same pyhf type. A ``shapesys`` with
-    ``constraint: Poisson`` maps to pyhf ``shapesys`` and one with ``Gauss``
-    to a single-sample pyhf ``staterror``, both with ``vals`` as the
-    absolute uncertainties. A Barlow-Beeston lite ``staterror`` maps to pyhf
-    ``staterror``, with each sample's ``data.errors`` as its uncertainties. A
-    ``normfactor`` on ``lumi`` with a ``gaussian_dist`` on ``lumi`` in the
-    likelihood's ``aux_distributions`` maps to pyhf ``lumi``.
+    **Modifiers.** ``normfactor``, ``normsys`` and ``histosys`` map to the
+    same pyhf type; a ``normsys`` or ``histosys`` on ``alpha`` must name the
+    constraint pyhf puts on it, a ``gaussian_dist`` with ``x`` = 0, ``mean``
+    = ``alpha`` and ``sigma`` = 1. A ``shapefactor`` without constraints maps
+    to pyhf ``shapefactor``. One whose constraints are Pois(tau | gamma * tau)
+    (a ``poisson_continuous_dist`` with a number tau as ``x`` and the
+    ``product`` function of gamma and tau as ``mean``) maps to pyhf
+    ``shapesys`` with uncertainties nu / sqrt(tau), and one whose
+    constraints are Gauss(1 | gamma, sigma) to a single-sample pyhf
+    ``staterror`` with uncertainties sigma * nu; a bin without constraint
+    gets uncertainty 0. A ``staterror`` maps to pyhf ``staterror``, with each
+    sample's ``data.errors`` as its uncertainties; its constraints must be
+    the Gauss(1 | gamma, sigma) pyhf derives from them. A ``normfactor`` on
+    ``lumi`` with a ``gaussian_dist`` on ``lumi`` in the likelihood's
+    ``aux_distributions`` that no modifier names maps to pyhf ``lumi``.
 
     **Measurement config.** ``poi`` is the analysis's one parameter of
     interest, or ``poi`` when given. Initial values and ``const`` flags come
@@ -850,13 +987,15 @@ def to_hifa(
         ValueError: For content pyhf cannot express: a likelihood holding a
             distribution other than ``histfactory_dist`` or data other than
             ``binned``, or data whose bin count differs from its channel's;
-            an aux distribution other than one ``gaussian_dist`` on ``lumi``
-            with numeric ``x`` and ``sigma``, or a lumi constraint with no
-            ``normfactor`` on ``lumi``; a modifier parameter
-            that is a function; a ``Poisson`` or ``LogNormal`` constraint on a
-            ``normsys`` or ``histosys``; a ``LogNormal`` ``shapesys``; a
-            non-``Gauss`` or Barlow-Beeston full ``staterror``, or lite
-            ``staterror`` modifiers on different parameters in one channel;
+            an aux distribution no modifier names other than one
+            ``gaussian_dist`` on ``lumi`` with numeric ``x`` and ``sigma``, or
+            a lumi constraint with no ``normfactor`` on ``lumi``; a modifier
+            parameter that is a function; a ``normsys`` or ``histosys``
+            constraint other than Gauss(0 | alpha, 1); ``shapefactor``
+            constraints other than the Gauss or Poisson above; ``staterror``
+            constraints other than the Gauss pyhf derives from the samples'
+            errors, or ``staterror`` modifiers on different parameters in one
+            channel;
             per-bin parameters that are not one group (see above), not
             numbered as pyhf numbers them, or naming one pyhf bin with two
             HS3 parameters;
@@ -914,9 +1053,20 @@ def to_hifa(
     likelihoods = _select_likelihoods(ws, likelihood)
     channels = _channels(likelihoods[0])
     _modifier_settings(channels)
-    lumi = _lumi_constraint(likelihoods)
+    lookup = _Lookup(ws.distributions or Distributions(), ws.functions or Functions())
+    named = {
+        constraint
+        for c in channels
+        for sample in c.dist.samples
+        for modifier in sample.modifiers
+        for constraint in modifier.constraints or []
+        if constraint is not None
+    }
+    lumi = _lumi_constraint(likelihoods, named)
     registry = _Registry({f.name for f in ws.functions or []})
-    pyhf_channels = [_convert_channel(c, lumi is not None, registry) for c in channels]
+    pyhf_channels = [
+        _convert_channel(c, lumi is not None, registry, lookup) for c in channels
+    ]
     registry.check()
     if lumi is not None and "lumi" not in registry.parameters:
         msg = "The likelihood constrains 'lumi', but no normfactor uses it"

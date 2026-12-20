@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal, cast
 
-import numpy as np
-import numpy.typing as npt
 import pytensor.tensor as pt
 from pydantic import (
     BaseModel,
@@ -17,20 +16,11 @@ from pydantic import (
 )
 from pytensor.configdefaults import config
 
+from pyhs3.base import HasDependencies
 from pyhs3.context import Context
-from pyhs3.distributions.basic import GaussianDist, LogNormalDist, PoissonDist
-from pyhs3.distributions.core import SampleableDistribution
 from pyhs3.distributions.histfactory import interpolations
-from pyhs3.distributions.histfactory.data import SampleData
-
-# Import existing distributions for constraint terms
 from pyhs3.exceptions import custom_error_msg
-from pyhs3.networks import HasDependencies
 from pyhs3.typing.aliases import TensorVar
-
-#: A constraint distribution and the context it evaluates in.  Its ``x`` holds
-#: the constraint's global observable (auxiliary data).
-ConstraintPair = tuple[SampleableDistribution, Context]
 
 
 class ModifierData(BaseModel):
@@ -72,30 +62,43 @@ class HistoSysData(ModifierData):
         return self
 
 
-class ShapeSysData(ModifierData):
-    """Data for shapesys modifier."""
-
-    vals: list[float]
-
-
-class StatErrorData(ModifierData):
-    """Data for staterror modifier."""
-
-    uncertainties: list[float]
-
-
 # base modifier
 class Modifier(BaseModel, HasDependencies, ABC):
-    """Base class for modifier effects (multiplicative or additive)."""
+    """Base class for modifier effects (multiplicative or additive).
+
+    HS3 v0.3
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md)
+    names the ``parameters`` controlling a modifier and, in ``constraints``,
+    one constraint distribution (or ``null``) for each of them. The
+    constraints add no term to the likelihood: a likelihood containing the
+    prediction lists them itself.
+    """
 
     # A key the modifier does not define is an error. Ignoring it would change
     # the likelihood silently, e.g. a constraint given under a key pyhs3 does
-    # not read would leave the default constraint in place.
+    # not read would leave the parameter unconstrained.
     model_config = ConfigDict(extra="forbid")
 
     name: str
     type: str
+    parameters: list[str]
+    constraints: list[str | None] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     application: Literal["additive", "multiplicative"] = Field(exclude=True)
+
+    @model_validator(mode="after")
+    def _one_constraint_per_parameter(self) -> Modifier:
+        if self.constraints is not None and len(self.constraints) != len(
+            self.parameters
+        ):
+            msg = (
+                f"{self.type} modifier '{self.name}' has {len(self.constraints)} "
+                f"constraints for {len(self.parameters)} parameters; HS3 needs one "
+                "entry per parameter"
+            )
+            raise ValueError(msg)
+        return self
 
     @property
     def is_multiplicative(self) -> bool:
@@ -108,217 +111,30 @@ class Modifier(BaseModel, HasDependencies, ABC):
         return self.application == "additive"
 
     @property
-    @abstractmethod
     def dependencies(self) -> set[str]:
         """Return parameter names this modifier depends on."""
+        return set(self.parameters)
 
     @abstractmethod
     def expression(self, context: Context) -> TensorVar:
         """Return the modifier's contribution (additive term or multiplicative factor)."""
 
 
-def gamma_constraint(
-    name: str,
-    gamma: TensorVar,
-    sigma_rel: npt.NDArray[np.float64],
-    constraint: Literal["Gauss", "Poisson", "LogNormal"],
-    context: Context,
-) -> ConstraintPair:
-    """Constraint distribution of per-bin parameters whose nominal value is 1.
-
-    Shared by ``shapesys``, ``staterror`` (Barlow-Beeston full) and the
-    channel-level Barlow-Beeston-lite constraint, so each HS3 v0.2 constraint
-    type is defined once. ``gamma`` and ``sigma_rel`` have shape (B,): the
-    parameter and its relative uncertainty for each constrained bin. The
-    returned distribution is elementwise, so it evaluates to (B,) per-bin terms:
-
-    - ``Gauss``: Gauss(1 | gamma, sigma_rel)
-    - ``Poisson``: Pois(tau | gamma * tau), continuous, with tau = 1 / sigma_rel**2
-      (as RooFit's HistFactory builds it)
-    - ``LogNormal``: LogNormal(1 | mu = ln gamma, sigma = sigma_rel), whose
-      median is gamma
-
-    The distribution's ``x``, the (B,) constant ``1`` or ``tau``, is the
-    constraint's global observable (auxiliary data): a constant named
-    ``{name}_x`` of its own, so that a model can replace it.
-
-    Args:
-        name: Name of the constraint distribution; helper tensors are named after it.
-        gamma: (B,) per-bin parameters.
-        sigma_rel: (B,) relative uncertainties.
-        constraint: The HS3 v0.2 constraint type.
-        context: Built tensors by name; extended with the helper tensors.
-
-    Returns:
-        The constraint distribution and the context it evaluates in.
-    """
-    augmented_context = dict(context)
-    dist: SampleableDistribution
-    x_name = f"{name}_x"
-    if constraint == "Poisson":
-        tau = 1.0 / sigma_rel**2
-        mean_name = f"{name}_scaled"
-        augmented_context[x_name] = pt.constant(tau, name=x_name)
-        augmented_context[mean_name] = gamma * pt.constant(tau)
-        dist = PoissonDist(name=name, x=x_name, mean=mean_name)
-    elif constraint == "Gauss":
-        mean_name, sigma_name = f"{name}_mean", f"{name}_sigma"
-        augmented_context[x_name] = pt.constant(np.ones_like(sigma_rel), name=x_name)
-        augmented_context[mean_name] = gamma
-        augmented_context[sigma_name] = pt.constant(sigma_rel)
-        dist = GaussianDist(name=name, x=x_name, mean=mean_name, sigma=sigma_name)
-    else:  # constraint == "LogNormal"
-        mu_name, sigma_name = f"{name}_mu", f"{name}_sigma"
-        augmented_context[x_name] = pt.constant(np.ones_like(sigma_rel), name=x_name)
-        augmented_context[mu_name] = pt.log(gamma)
-        augmented_context[sigma_name] = pt.constant(sigma_rel)
-        dist = LogNormalDist(name=name, x=x_name, mu=mu_name, sigma=sigma_name)
-    return dist, Context({**augmented_context, **dist.constants})
-
-
-def constraint_probability(pair: ConstraintPair | None) -> TensorVar:
-    """Probability of a constraint distribution: the product over its per-bin terms.
-
-    ``pair`` is what :meth:`HasConstraint.constraint_distribution` returns; a
-    single-parameter constraint is returned as is, a per-bin one (``x`` of
-    shape (B,)) is reduced to its product, and ``None`` (nothing
-    constrained) gives 1.
-    """
-    if pair is None:
-        return pt.constant(1.0)
-    dist, context = pair
-    terms = dist.expression(context)
-    if dist.field_tensor(context, "x").ndim == 0:
-        return terms
-    return cast(TensorVar, pt.prod(terms))  # type: ignore[no-untyped-call]
-
-
-def constraint_log_probability(pair: ConstraintPair | None) -> TensorVar:
-    """Log-space counterpart of :func:`constraint_probability`: the sum of per-bin log terms.
-
-    Evaluates the distribution's analytic ``log_expression`` rather than
-    ``pt.log`` of the probability, so the constraint stays finite where the
-    probability-space value would underflow to 0.0. ``None`` gives 0.
-    """
-    if pair is None:
-        return pt.constant(0.0)
-    dist, context = pair
-    terms = dist.log_expression(context)
-    if dist.field_tensor(context, "x").ndim == 0:
-        return terms
-    return cast(TensorVar, pt.sum(terms))  # type: ignore[no-untyped-call]
-
-
-class HasConstraint(ABC):
-    """Base class for modifiers that can have constraint terms."""
-
-    constraint: Literal["Gauss", "Poisson", "LogNormal"] | None
-
-    @abstractmethod
-    def constraint_distribution(
-        self, context: Context, sample_data: SampleData
-    ) -> ConstraintPair | None:
-        """The constraint distribution and the context it evaluates in.
-
-        The distribution's ``x`` is the constraint's global observable
-        (auxiliary data), a constant of its own: of shape ``()`` for a
-        single-parameter modifier and ``(B',)`` for a per-bin one, ``B'`` the
-        number of constrained bins.  Each call builds a new distribution and
-        constant.  ``None`` if the modifier constrains no parameter.
-        """
-
-    def make_constraint(self, context: Context, sample_data: SampleData) -> TensorVar:
-        """Create constraint term for this modifier (probability space)."""
-        return constraint_probability(
-            self.constraint_distribution(context, sample_data)
-        )
-
-    def log_constraint(self, context: Context, sample_data: SampleData) -> TensorVar:
-        """Create constraint term for this modifier (log space).
-
-        Log-space counterpart of :meth:`make_constraint`: evaluates the same
-        constraint distribution(s) via their analytic ``log_likelihood``
-        instead of taking ``pt.log`` of the probability-space result, so the
-        constraint stays finite where the probability-space value would
-        underflow to 0.0.
-        """
-        return constraint_log_probability(
-            self.constraint_distribution(context, sample_data)
-        )
-
-    def unconstrained_parameters(
-        self,
-        sample_data: SampleData,  # noqa: ARG002  # pylint: disable=unused-argument
-    ) -> list[str]:
-        """Parameters that scale a positive yield but get no constraint term.
-
-        A per-bin parameter whose bin has a positive yield and zero
-        uncertainty is left out of the constraint; pyhf and ROOT fix it at its
-        nominal value, so it must be ``const``. Modifiers with one constrained
-        parameter have none.
-        """
-        return []
-
-
-class SingleParamConstraint(HasConstraint, ABC):
-    """Mixin for single-parameter modifiers that use a standard Gauss/Poisson/LogNormal constraint."""
-
-    name: str
-    parameter: str
-
-    def constraint_distribution(
-        self, context: Context, _: SampleData
-    ) -> ConstraintPair:
-        """Construct the Gauss/Poisson/LogNormal constraint distribution.
-
-        Shared by :meth:`make_constraint` and :meth:`log_constraint` so the
-        parametrization (which distribution, and with which parameter/constant
-        values) is defined exactly once.  The global observable ``x``, a
-        scalar constant named ``constraint_{name}_x``, is 0 for ``Gauss``
-        (Gauss(0 | alpha, 1)) and 1 for ``Poisson`` (Pois(1 | alpha)) and
-        ``LogNormal`` (LogNormal(1 | mu = alpha, sigma = 1)).
-        """
-        name = f"constraint_{self.name}"
-        x_name = f"{name}_x"
-        constraint_dist: SampleableDistribution
-
-        if self.constraint == "Gauss":
-            x_value = 0.0
-            constraint_dist = GaussianDist(
-                name=name, x=x_name, mean=self.parameter, sigma=1.0
-            )
-        elif self.constraint == "Poisson":
-            x_value = 1.0
-            constraint_dist = PoissonDist(name=name, x=x_name, mean=self.parameter)
-        else:  # self.constraint == "LogNormal"
-            x_value = 1.0
-            constraint_dist = LogNormalDist(
-                name=name, x=x_name, mu=self.parameter, sigma=1.0
-            )
-
-        augmented_context = {
-            **context,
-            **constraint_dist.constants,
-            x_name: pt.constant(x_value, dtype="float64", name=x_name),
-        }
-        return constraint_dist, Context(augmented_context)
-
-
 # Parameterized modifier base (single parameter)
 class ParameterModifier(Modifier, ABC):
-    """Base for modifiers that use a single parameter name."""
+    """Base for the modifiers controlled by a single parameter.
 
-    parameter: str
+    HS3: "For modifiers controlling a single parameter (``histosys``,
+    ``normsys``, ``normfactor``), the array ``parameters`` holds a single
+    entry, and so does ``constraints`` when present."
+    """
+
+    parameters: list[str] = Field(min_length=1, max_length=1)
 
     @property
-    def dependencies(self) -> set[str]:
-        """Return parameter names this modifier depends on."""
-        return {self.parameter}
-
-    @property
-    @abstractmethod
-    def auxdata(self) -> float:
-        """Auxiliary data value associated with this modifier (single float)."""
+    def parameter(self) -> str:
+        """The modifier's one parameter."""
+        return self.parameters[0]
 
     @abstractmethod
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:
@@ -379,27 +195,17 @@ class InterpolatedModifier(ParameterModifier, ABC):
 
 # Multi-parameter modifier base (per-bin parameters)
 class ParametersModifier(Modifier, ABC):
-    """Base for modifiers that use multiple parameter names (one per bin)."""
+    """Base for the modifiers with one parameter per bin, which scales that bin."""
 
-    parameters: list[str]
-
-    @property
-    def dependencies(self) -> set[str]:
-        """Return parameter names this modifier depends on."""
-        return set(self.parameters)
-
-    @property
-    @abstractmethod
-    def auxdata(self) -> list[float]:
-        """Auxiliary data values associated with this modifier (list of floats)."""
+    application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
 
     def expression(self, context: Context) -> TensorVar:
         """Return stacked tensor of per-bin parameter values."""
         return cast("TensorVar", pt.stack([context[name] for name in self.parameters]))
 
-    @abstractmethod
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:
-        """Apply this modifier to the given rates tensor."""
+        """Scale each bin of ``rates``, shape (B,), by its parameter."""
+        return cast("TensorVar", rates * self.expression(context))
 
 
 class NormFactorModifier(ParameterModifier):
@@ -407,15 +213,6 @@ class NormFactorModifier(ParameterModifier):
 
     type: Literal["normfactor"] = "normfactor"
     application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
-    # NormFactor purposely has no constraint by default (keeps it None)
-    constraint: None = Field(default=None)
-
-    @property
-    def auxdata(self) -> float:
-        """Auxiliary data value for normfactor (always 0.0)."""
-        # normfactor has no auxiliary measurement associated
-        # return a neutral value (not used by constraint builders)
-        return 0.0
 
     def expression(self, context: Context) -> TensorVar:
         """Return multiplicative factor for normfactor."""
@@ -426,12 +223,11 @@ class NormFactorModifier(ParameterModifier):
         return cast("TensorVar", rates * self.expression(context))
 
 
-class NormSysModifier(SingleParamConstraint, InterpolatedModifier):
+class NormSysModifier(InterpolatedModifier):
     """Normalization systematic modifier (with hi/lo interpolation)."""
 
     type: Literal["normsys"] = "normsys"
     application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
-    constraint: Literal["Gauss", "Poisson", "LogNormal"] = "Gauss"
     data: NormSysData
     _nominal_factor: TensorVar = PrivateAttr()
     _hi_factor_tensor: TensorVar = PrivateAttr()
@@ -448,14 +244,6 @@ class NormSysModifier(SingleParamConstraint, InterpolatedModifier):
             # constants alone, so they must be float64 to keep float64 precision.
             self._hi_factor_tensor = pt.constant(self.data.hi, dtype="float64")
             self._lo_factor_tensor = pt.constant(self.data.lo, dtype="float64")
-
-    @property
-    def auxdata(self) -> float:
-        """Auxiliary data value for normsys (always 0.0)."""
-        # For normsys with Gaussian constraint the aux data is typically 0.
-        # Keep this simple and return 0.0 (the constraint builder will
-        # interpret as needed).
-        return 0.0
 
     def expression(self, context: Context) -> TensorVar:
         """Return multiplicative factor for normsys.
@@ -481,7 +269,7 @@ class NormSysModifier(SingleParamConstraint, InterpolatedModifier):
         return cast("TensorVar", rates * self.expression(context))
 
 
-class HistoSysModifier(SingleParamConstraint, InterpolatedModifier):
+class HistoSysModifier(InterpolatedModifier):
     """Additive correlated shape systematic modifier.
 
     Its interpolation must have type ``add``: HS3 v0.3 also defines a
@@ -491,14 +279,7 @@ class HistoSysModifier(SingleParamConstraint, InterpolatedModifier):
 
     type: Literal["histosys"] = "histosys"
     application: Literal["additive"] = Field("additive", exclude=True)
-    constraint: Literal["Gauss", "Poisson", "LogNormal"] = "Gauss"
     data: HistoSysData
-
-    @property
-    def auxdata(self) -> float:
-        """Auxiliary data value for histosys (always 0.0)."""
-        # histosys typical auxiliary measurement around 0
-        return 0.0
 
     def expression(self, context: Context) -> TensorVar:
         """Return the histosys parameter value for dependency graph evaluation.
@@ -552,195 +333,40 @@ class HistoSysModifier(SingleParamConstraint, InterpolatedModifier):
 
 
 class ShapeFactorModifier(ParametersModifier):
-    """Uncorrelated multiplicative bin-by-bin scaling modifier."""
+    """Shape factor: scales each bin by its own parameter.
 
-    type: Literal["shapefactor"] = "shapefactor"
-    application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
-    parameters: list[str]
-
-    @property
-    def auxdata(self) -> list[float]:
-        """Auxiliary data values for shapefactor (empty list)."""
-        # shapefactor doesn't produce aux measurements per se; return empty list
-        return []
-
-    def apply(self, context: Context, rates: TensorVar) -> TensorVar:
-        """Apply shapefactor modifier (uncorrelated bin-by-bin scaling)."""
-        return cast("TensorVar", rates * self.expression(context))
-
-
-class ShapeSysModifier(HasConstraint, ParametersModifier):
-    """Uncorrelated shape systematic with per-bin constraints.
-
-    ``data.vals`` are absolute per-bin uncertainties (the pyhf convention); the
-    relative uncertainty of bin ``i`` is ``vals[i] / nominal[i]``. See
-    :func:`gamma_constraint` for the constraint term of each type.
+    HS3 v0.3: the parameters "are constrained by the distributions named in
+    ``constraints``, if given, and free otherwise". The type ``shapesys`` "is
+    a deprecated alias of ``shapefactor``"; parsing it warns, and the type a
+    document uses is kept when the modifier is dumped.
     """
 
-    type: Literal["shapesys"] = "shapesys"
-    application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
-    constraint: Literal["Gauss", "Poisson", "LogNormal"] = "Poisson"
-    data: ShapeSysData
+    type: Literal["shapefactor", "shapesys"] = "shapefactor"
 
-    @property
-    def auxdata(self) -> list[float]:
-        """Auxiliary data values for shapesys (from data vals)."""
-        # shapesys typically uses auxiliary counts derived from the sample data and uncertainties.
-        return self.data.vals
-
-    def apply(self, context: Context, rates: TensorVar) -> TensorVar:
-        """Apply shapesys modifier (shape systematic with constraints)."""
-        return cast("TensorVar", rates * self.expression(context))
-
-    def constraint_distribution(
-        self, context: Context, sample_data: SampleData
-    ) -> ConstraintPair | None:
-        """Construct a single vectorized constraint distribution over all bins.
-
-        Stacks the B' constrained per-bin nuisance parameters into one
-        length-B' tensor and builds ONE distribution over vector-valued inputs
-        (see :func:`gamma_constraint`), instead of one scalar distribution per
-        bin; :meth:`make_constraint` and :meth:`log_constraint` reduce the
-        resulting (B',) vector with ``pt.prod``/``pt.sum``. Shared by both so
-        the parametrization is defined exactly once.
-
-        A bin with zero nominal yield or zero uncertainty has no relative
-        uncertainty and gets no constraint term; pyhf and ROOT fix its
-        parameter at 1 instead, which HS3 expresses as ``const`` in the
-        parameter point. Returns ``None`` when no bin is constrained.
-        """
-        # Shape (B,): per-bin nominal yields and absolute uncertainties.
-        nominal_yields = np.asarray(sample_data.contents, dtype=np.float64)
-        uncertainties = np.asarray(self.data.vals, dtype=np.float64)
-        keep = (nominal_yields > 0) & (uncertainties > 0)
-        parameters = [p for p, k in zip(self.parameters, keep, strict=True) if k]
-        if not parameters:
-            return None
-        # Shape (B',): relative uncertainty of the constrained bins.
-        sigma_rel = uncertainties[keep] / nominal_yields[keep]
-        # gamma: (B',) stacked per-bin nuisance-parameter tensors.
-        gamma = pt.stack([context[parameter] for parameter in parameters])
-        return gamma_constraint(
-            f"constraint_{self.name}", gamma, sigma_rel, self.constraint, context
-        )
-
-    def unconstrained_parameters(self, sample_data: SampleData) -> list[str]:
-        """Parameters of bins with a positive yield and zero uncertainty."""
-        # Shape (B,): per-bin nominal yields and absolute uncertainties.
-        nominal_yields = np.asarray(sample_data.contents, dtype=np.float64)
-        uncertainties = np.asarray(self.data.vals, dtype=np.float64)
-        unconstrained = (nominal_yields > 0) & (uncertainties <= 0)
-        return [p for p, u in zip(self.parameters, unconstrained, strict=True) if u]
+    @model_validator(mode="after")
+    def _warn_deprecated_shapesys(self) -> ShapeFactorModifier:
+        if self.type == "shapesys":
+            # FutureWarning, not DeprecationWarning: the document's author,
+            # not a library developer, is the one who must change it.
+            warnings.warn(
+                f"Modifier '{self.name}' uses the type 'shapesys', which HS3 "
+                "deprecates; use 'shapefactor' instead",
+                FutureWarning,
+                stacklevel=2,
+            )
+        return self
 
 
-class StatErrorModifier(HasConstraint, ParametersModifier):
-    """Statistical uncertainty modifier (Barlow-Beeston method)."""
+class StatErrorModifier(ParametersModifier):
+    """Statistical uncertainty of the templates (Barlow-Beeston lite).
+
+    HS3 v0.3: "It is evaluated exactly like a ``shapefactor``", and its
+    ``constraints`` "are authoritative": an implementation "must not derive
+    the constraint of a gamma_i, or whether a gamma_i is fixed, from the
+    ``errors`` of the samples".
+    """
 
     type: Literal["staterror"] = "staterror"
-    application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
-    parameters: list[str] = Field(default_factory=list)
-    constraint: Literal["Gauss", "Poisson", "LogNormal"] = "Gauss"
-    data: StatErrorData | None = None
-
-    @property
-    def auxdata(self) -> list[float]:
-        """Auxiliary data values for staterror (list of 1.0)."""
-        # For staterror, each auxiliary measurement is typically 1.0 (or derived).
-        return [1.0] * len(self.parameters)
-
-    def apply(self, context: Context, rates: TensorVar) -> TensorVar:
-        """Apply staterror modifier (Barlow-Beeston statistical uncertainties)."""
-        return cast("TensorVar", rates * self.expression(context))
-
-    def _build_bin_constraint(
-        self, context: Context, sample_data: SampleData, data: StatErrorData
-    ) -> ConstraintPair | None:
-        """Construct a single vectorized constraint distribution over all bins.
-
-        Only used in BB-full mode. In BB-lite mode, constraints are built at
-        channel level. Stacks the per-bin nuisance parameters into one
-        length-B tensor and builds ONE distribution over vector-valued inputs
-        (see :func:`gamma_constraint`), instead of one scalar distribution per
-        bin (mirroring :meth:`ShapeSysModifier.constraint_distribution`).
-
-        Returns ``None`` when there is nothing to constrain: either
-        ``self.parameters`` is empty, or every bin was excluded. A bin with a
-        positive yield and zero uncertainty is excluded for every type; pyhf
-        and ROOT fix its parameter at 1 instead (``const`` in HS3). For
-        Poisson, every bin with ``nominal_yield <= 0`` is also excluded. Gauss
-        and LogNormal bins with
-        a nonpositive yield are NOT excluded -- they fall back to a relative
-        uncertainty of 1.0, matching the pre-vectorization per-bin Gauss
-        behavior exactly. Poisson needs tau = 1 / sigma**2, which such a bin
-        does not have.
-
-        Shared by :meth:`make_constraint` (product of per-bin probabilities)
-        and :meth:`log_constraint` (sum of per-bin log-probabilities) so the
-        parametrization is defined exactly once. ``data`` is taken as an
-        explicit argument (rather than reading ``self.data``) so callers
-        narrow the ``StatErrorData | None`` type by raising before calling,
-        instead of asserting it here.
-        """
-        # Truncate to the shortest of parameters/uncertainties, mirroring the
-        # zip(..., strict=False) pairing used before vectorization.
-        n = min(len(self.parameters), len(data.uncertainties))
-        if n == 0:
-            return None
-
-        # Shape (B,): concrete per-bin nominal yields and uncertainties.
-        nominal_yields = np.asarray(sample_data.contents[:n], dtype=np.float64)
-        uncertainties = np.asarray(data.uncertainties[:n], dtype=np.float64)
-        positive = nominal_yields > 0
-        # A zero uncertainty on a positive yield gives no constraint term: pyhf
-        # and ROOT fix that bin's parameter at 1 instead (``const`` in HS3).
-        unconstrained = positive & (uncertainties <= 0)
-
-        if self.constraint == "Poisson":
-            # Skip zero-yield bins: tau = (nu/sigma)^2 is undefined when nu <= 0.
-            keep = positive & ~unconstrained
-            # Shape (B',): relative uncertainty of the surviving bins.
-            sigma_rel = uncertainties[keep] / nominal_yields[keep]
-        else:  # "Gauss" or "LogNormal"
-            # Relative uncertainty = uncertainty / nominal_yield, falling back
-            # to 1.0 for nonpositive yields (bin kept, not skipped). Shape: (B',).
-            keep = ~unconstrained
-            sigma_rel = np.ones_like(nominal_yields)
-            sigma_rel[positive] = uncertainties[positive] / nominal_yields[positive]
-            sigma_rel = sigma_rel[keep]
-        parameters = [p for p, k in zip(self.parameters[:n], keep, strict=True) if k]
-        if not parameters:
-            return None
-
-        gamma = pt.stack([context[parameter] for parameter in parameters])
-        return gamma_constraint(
-            f"constraint_{self.name}", gamma, sigma_rel, self.constraint, context
-        )
-
-    def unconstrained_parameters(self, sample_data: SampleData) -> list[str]:
-        """Parameters of bins with a positive yield and zero uncertainty (BB-full only).
-
-        In BB-lite mode the channel finds them from its combined uncertainties.
-        """
-        if self.data is None:
-            return []
-        n = min(len(self.parameters), len(self.data.uncertainties))
-        # Shape (B,): concrete per-bin nominal yields and uncertainties.
-        nominal_yields = np.asarray(sample_data.contents[:n], dtype=np.float64)
-        uncertainties = np.asarray(self.data.uncertainties[:n], dtype=np.float64)
-        unconstrained = (nominal_yields > 0) & (uncertainties <= 0)
-        return [p for p, u in zip(self.parameters[:n], unconstrained, strict=True) if u]
-
-    def constraint_distribution(
-        self, context: Context, sample_data: SampleData
-    ) -> ConstraintPair | None:
-        """Construct the per-bin constraint distribution over the constrained bins.
-
-        Only used in BB-full mode. In BB-lite mode, constraints are built at channel level.
-        """
-        if self.data is None:
-            msg = "StatErrorModifier.data is required for BB-full mode"
-            raise ValueError(msg)
-        return self._build_bin_constraint(context, sample_data, self.data)
 
 
 # Discriminated union of all modifier types.
@@ -749,7 +375,6 @@ ModifierType = Annotated[
     | NormSysModifier
     | HistoSysModifier
     | ShapeFactorModifier
-    | ShapeSysModifier
     | StatErrorModifier,
     Field(discriminator="type"),
     custom_error_msg(

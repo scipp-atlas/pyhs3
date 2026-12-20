@@ -172,7 +172,7 @@ Modifiers themselves have simple names (e.g., ``"lumi"``), but when incorporated
     # Example: Two modifiers with the same name "lumi" in different samples
     {
         "name": "lumi",  # Simple modifier name
-        "parameter": "lumi",  # Shared parameter = correlated
+        "parameters": ["lumi"],  # Shared parameter = correlated
         "type": "normsys",
         # ...
     }
@@ -181,7 +181,7 @@ Modifiers themselves have simple names (e.g., ``"lumi"``), but when incorporated
 
     {
         "name": "lumi",  # Same modifier name (different sample)
-        "parameter": "lumi",  # Same parameter = correlated
+        "parameters": ["lumi"],  # Same parameter = correlated
         "type": "normsys",
         # ...
     }
@@ -210,7 +210,7 @@ Adding New Distributions
 
 1. Create class inheriting from ``Distribution`` in appropriate file
 2. Implement the ``likelihood()`` method (required)
-3. Optionally override ``extended_likelihood()`` for constraint/extended terms
+3. Optionally override ``extended_likelihood()`` for extended terms
 4. Add to distribution registry dictionary
 5. Write unit tests
 6. Update documentation

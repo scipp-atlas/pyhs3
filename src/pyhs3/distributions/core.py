@@ -219,15 +219,6 @@ class Distribution(Evaluable, ABC):
         lower_val = substitute_variable(expr, leaf, lower_t)
         return cast(TensorVar, upper_val - lower_val)
 
-    def unconstrained_parameters(self) -> list[str]:
-        """Parameters this distribution scales a positive yield with but does not constrain.
-
-        Such a parameter must be ``const`` in the parameter point an analysis
-        uses, or it floats unconstrained. Only HistFactory channels have any
-        (per-bin parameters of bins with zero uncertainty).
-        """
-        return []
-
     def _depends_on_observable(
         self, context: Context, observable_name: str, fields: Sequence[str]
     ) -> bool:
@@ -485,10 +476,9 @@ class Distribution(Evaluable, ABC):
 
         Returns additional likelihood terms for extended ML fitting.
         Override only when the extended terms belong in the distribution's
-        per-event density, like constraint terms (HistFactory).  Terms that
-        enter the likelihood once per channel (e.g. the Poisson yield term
-        of an extended MixtureDist, which involves the observed event count)
-        must not use this hook: ``_expression()`` multiplies the result into
+        per-event density.  Terms that enter the likelihood once per channel
+        (e.g. the Poisson yield term of an extended MixtureDist, which
+        involves the observed event count) must not use this hook: ``_expression()`` multiplies the result into
         the density, so ``Model.log_prob`` would count it once per event when
         summing over data.  Such terms are assembled once per channel by
         ``Model.log_prob``, which owns the channel-dataset pairing.

@@ -635,28 +635,31 @@ def test_inverse_hessian_matches_pyhf_covariance():
     )
 
 
+def per_bin(pyhf_name: str, nbins: int) -> dict[str, tuple[str, int]]:
+    """Constraint names of a per-bin modifier's bins, as ``from_hifa`` writes them."""
+    return {f"{pyhf_name}_bin_{i}_constraint": (pyhf_name, i) for i in range(nbins)}
+
+
 # Auxiliary data of the specs whose every constraint term pyhs3 keeps (no
 # bin pyhf fixes with a dummy term): each pyhs3 constraint name with the
-# name of pyhf's modifier, whose slice of pyhf's auxdata it matches.
+# name of pyhf's modifier and the index in its slice of pyhf's auxdata.
 AUXDATA_SPECS = {
-    "1bin_normsys": {"constraint_bkg_norm": "bkg_norm"},
-    "2bin_histosys": {"constraint_bkg_norm": "bkg_norm"},
+    "1bin_normsys": {"bkg_norm_constraint": ("bkg_norm", 0)},
+    "2bin_histosys": {"bkg_norm_constraint": ("bkg_norm", 0)},
     "2bin_2channel": {
-        "constraint_uncorr_bkguncrt_signal": "uncorr_bkguncrt_signal",
-        "constraint_uncorr_bkguncrt_control": "uncorr_bkguncrt_control",
+        **per_bin("uncorr_bkguncrt_signal", 2),
+        **per_bin("uncorr_bkguncrt_control", 2),
     },
-    "couplednorm": {"constraint_coupled_normsys": "coupled_normsys"},
-    "shared_nuispar_across_types": {"constraint_sharednuis": "sharednuis"},
-    "1bin_shapesys": {"constraint_uncorr_bkguncrt": "uncorr_bkguncrt"},
-    "staterror_multisample": {
-        "constraint_bblite_model_firstchannel": "stat_firstchannel"
-    },
+    "couplednorm": {"coupled_normsys_constraint": ("coupled_normsys", 0)},
+    "shared_nuispar_across_types": {"sharednuis_constraint": ("sharednuis", 0)},
+    "1bin_shapesys": per_bin("uncorr_bkguncrt", 1),
+    "staterror_multisample": per_bin("stat_firstchannel", 2),
     "lumi_two_channels": {
-        "constraint_bkg_norm": "bkg_norm",
-        "lumi_constraint_meas": "lumi",
+        "bkg_norm_constraint": ("bkg_norm", 0),
+        "lumi_constraint_meas": ("lumi", 0),
     },
-    "lumi_fixed": {"lumi_constraint_meas": "lumi"},
-    "simplemodel_uncorrelated": {"constraint_uncorr_bkguncrt": "uncorr_bkguncrt"},
+    "lumi_fixed": {"lumi_constraint_meas": ("lumi", 0)},
+    "simplemodel_uncorrelated": per_bin("uncorr_bkguncrt", 2),
 }
 N_AUX_TOYS = 20_000
 
@@ -681,24 +684,22 @@ def pyhf_auxdata_slices(pyhf_model) -> dict[str, slice]:
     return slices
 
 
-def to_pyhs3_auxdata(pyhf_model, model, mapping, auxdata) -> dict[str, np.ndarray]:
+def to_pyhs3_auxdata(pyhf_model, mapping, auxdata) -> dict[str, np.ndarray]:
     """pyhf auxiliary data (last axis ordered as pyhf's auxdata) keyed by pyhs3 name.
 
-    Each slice takes the shape of pyhs3's datum on its last axes: ``()`` for
-    a single-parameter constraint, ``(B,)`` for a per-bin one.
+    pyhs3 holds one scalar datum per constraint, so each entry has the shape
+    of ``auxdata`` without its last axis.
     """
     slices = pyhf_auxdata_slices(pyhf_model)
-    shapes = {name: values.shape for name, values in model.auxdata.items()}
-    converted = {}
-    for name, pyhf_name in mapping.items():
-        values = np.asarray(auxdata)[..., slices[pyhf_name]]
-        converted[name] = values.reshape(values.shape[:-1] + shapes[name])
-    return converted
+    return {
+        name: np.asarray(auxdata)[..., slices[pyhf_name].start + index]
+        for name, (pyhf_name, index) in mapping.items()
+    }
 
 
 def test_auxdata_match_pyhf(aux_models):
     pyhf_model, model, _, mapping = aux_models
-    expected = to_pyhs3_auxdata(pyhf_model, model, mapping, pyhf_model.config.auxdata)
+    expected = to_pyhs3_auxdata(pyhf_model, mapping, pyhf_model.config.auxdata)
 
     actual = model.auxdata
 
@@ -733,10 +734,10 @@ def test_auxdata_toys_match_pyhf_moments(aux_models, seed):
     """Means and variances of seeded toys agree within their sampling errors."""
     pyhf_model, model, ws, mapping = aux_models
     (point,) = random_points(ws, seed, n=1)
-    # (n, main + aux) -> {pyhs3 name: (n,) or (n, B)}.
+    # (n, main + aux) -> {pyhs3 name: (n,)}.
     (reference_toys,) = pyhf_toys(pyhf_model, [point], (N_AUX_TOYS,), seed)
     expected = to_pyhs3_auxdata(
-        pyhf_model, model, mapping, reference_toys[:, pyhf_model.config.nmaindata :]
+        pyhf_model, mapping, reference_toys[:, pyhf_model.config.nmaindata :]
     )
 
     toys = model.sample_data(
@@ -774,7 +775,7 @@ def test_nll_on_full_toys_matches_pyhf(aux_models, seed):
             f"model_{channel}": toy[:nmain][pyhf_model.config.channel_slices[channel]]
             for channel in pyhf_model.config.channels
         }
-        data.update(to_pyhs3_auxdata(pyhf_model, model, mapping, toy[nmain:]))
+        data.update(to_pyhs3_auxdata(pyhf_model, mapping, toy[nmain:]))
         x = nll.to_vector({name: point[name] for name in nll.parameter_names})
         assert -nll.value(x, data=data) == pytest.approx(
             pyhf_logpdf(pyhf_model, toy, point), rel=RTOL

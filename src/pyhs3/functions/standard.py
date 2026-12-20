@@ -24,6 +24,7 @@ from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.base import balanced_sum
 from pyhs3.context import Context
+from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histogram import HistogramData
 from pyhs3.functions.core import BatchableFunction, Function
@@ -834,6 +835,29 @@ class HistogramFunction(Function):
     )
 
 
+class HistFactoryFunction(HistFactoryPrediction, Function):
+    r"""
+    The HS3 ``histfactory`` function: the expected yield of each bin.
+
+    HS3 v0.3
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md):
+    "The function ``histfactory`` evaluates the expected bin yields
+    :math:`\lambda_i(\theta)`". It has the axes, samples and modifiers of a
+    ``histfactory_dist`` (see
+    :class:`~pyhs3.distributions.histfactory.HistFactoryPrediction`), without
+    its Poisson observation model.
+
+    Its value has shape ``(B,)``, ``B`` the total number of bins over all
+    axes, when every parameter is a scalar.
+    """
+
+    type: Literal["histfactory"] = Field(default="histfactory", repr=False)
+
+    def _expression(self, context: Context) -> TensorVar:
+        """The expected yield of each bin, all modifiers applied."""
+        return self._compute_expected_rates(context, self._get_total_bins())
+
+
 class RooRecursiveFractionFunction(Function):
     r"""
     ROOT RooRecursiveFraction function implementation.
@@ -913,4 +937,5 @@ functions: dict[str, type[Function]] = {
     "CMS::process_normalization": ProcessNormalizationFunction,
     "CMS::asympow": CMSAsymPowFunction,
     "roorecursivefraction_dist": RooRecursiveFractionFunction,
+    "histfactory": HistFactoryFunction,
 }

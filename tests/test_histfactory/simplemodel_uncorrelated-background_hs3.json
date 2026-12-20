@@ -67,17 +67,17 @@
           "modifiers": [
             {
               "name": "Lumi",
-              "parameter": "Lumi",
+              "parameters": ["Lumi"],
               "type": "normfactor"
             },
             {
-              "constraint": "Poisson",
-              "data": {
-                "vals": [3.0, 7.0]
-              },
+              "constraints": [
+                "uncorr_bkguncrt_0_constraint",
+                "uncorr_bkguncrt_1_constraint"
+              ],
               "name": "uncorr_bkguncrt",
-              "type": "shapesys",
-              "parameters": ["uncorr_bkguncrt_0", "uncorr_bkguncrt_1"]
+              "parameters": ["uncorr_bkguncrt_0", "uncorr_bkguncrt_1"],
+              "type": "shapefactor"
             }
           ],
           "name": "background"
@@ -90,12 +90,12 @@
           "modifiers": [
             {
               "name": "Lumi",
-              "parameter": "Lumi",
+              "parameters": ["Lumi"],
               "type": "normfactor"
             },
             {
               "name": "mu",
-              "parameter": "mu",
+              "parameters": ["mu"],
               "type": "normfactor"
             }
           ],
@@ -103,6 +103,18 @@
         }
       ],
       "type": "histfactory_dist"
+    },
+    {
+      "mean": "uncorr_bkguncrt_0_scaled",
+      "name": "uncorr_bkguncrt_0_constraint",
+      "type": "poisson_continuous_dist",
+      "x": 277.7777777777778
+    },
+    {
+      "mean": "uncorr_bkguncrt_1_scaled",
+      "name": "uncorr_bkguncrt_1_constraint",
+      "type": "poisson_continuous_dist",
+      "x": 55.183673469387756
     }
   ],
   "domains": [
@@ -187,16 +199,36 @@
       "type": "product_domain"
     }
   ],
+  "functions": [
+    {
+      "factors": ["uncorr_bkguncrt_0", 277.7777777777778],
+      "name": "uncorr_bkguncrt_0_scaled",
+      "type": "product"
+    },
+    {
+      "factors": ["uncorr_bkguncrt_1", 55.183673469387756],
+      "name": "uncorr_bkguncrt_1_scaled",
+      "type": "product"
+    }
+  ],
   "likelihoods": [
     {
       "data": ["asimovData_singlechannel"],
       "distributions": ["model_singlechannel"],
-      "name": "simPdf_asimovData"
+      "name": "simPdf_asimovData",
+      "aux_distributions": [
+        "uncorr_bkguncrt_0_constraint",
+        "uncorr_bkguncrt_1_constraint"
+      ]
     },
     {
       "data": ["obsData_singlechannel"],
       "distributions": ["model_singlechannel"],
-      "name": "simPdf_obsData"
+      "name": "simPdf_obsData",
+      "aux_distributions": [
+        "uncorr_bkguncrt_0_constraint",
+        "uncorr_bkguncrt_1_constraint"
+      ]
     }
   ],
   "metadata": {

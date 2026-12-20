@@ -1028,6 +1028,28 @@ class TestPoissonSumNormalization:
         expected = raw - np.log(stats.poisson.cdf(20, 4.0))
         np.testing.assert_allclose(log_pmf[:, 0], expected, rtol=1e-10)
 
+    @pytest.mark.parametrize("cls", [PoissonDist, PoissonContinuousDist])
+    def test_other_observable_defers_to_quadrature(self, cls):
+        """Over an observable other than x, the sum is not this distribution's integral.
+
+        The mean is built from a second observable y; normalizing over y is the
+        base class's quadrature, so the Poisson sum returns None.
+        """
+        x = pt.dvector("x")
+        y = pt.dvector("y")
+        context = Context(
+            parameters={"x": x, "y": y, "mean": 1.0 + 0.1 * y[None, :]},
+            observables={
+                "x": (pt.constant(0.0), pt.constant(5.0)),
+                "y": (pt.constant(0.0), pt.constant(2.0)),
+            },
+            views={"x": x[:, None], "y": y[None, :]},
+        )
+        dist = cls(name="p", x="x", mean="mean")
+        lower, upper = context.observables["y"]
+
+        assert dist._normalization_integral(context, "y", lower, upper) is None
+
     def test_mean_depending_on_the_observable_is_rejected(self):
         """A sum over x is not defined here when the mean itself is built from x."""
         x = pt.dvector("x")

@@ -19,8 +19,9 @@ grammar of HS3 v0.3 (spec section 3.1):
   ``pow``, ``min``, ``max``, ``sin``, ``cos``, ``tan``, ``asin``, ``acos``,
   ``atan`` and ``erf``, with no space between the name and ``(``.
 
-Any other name refers to a parameter or function of the workspace, so ``pi``
-and ``e`` are parameters, not constants. Anything outside the grammar fails
+The grammar is ``generic_expression.lark``, next to this module. Any other
+name refers to a parameter or function of the workspace, so ``pi`` and ``e``
+are parameters, not constants. Anything outside the grammar fails
 to parse with :class:`~pyhs3.exceptions.ExpressionParseError`, including the
 Python spellings ``**`` and ``x if c else y`` and the v0.2 ternary ``c ? x : y``.
 A comparison chain such as ``a < b < c`` also fails to parse; write
@@ -33,21 +34,18 @@ ifelse(gt(x, 0), x**2, 0)
 
 from __future__ import annotations
 
-import ast
-import keyword
 import logging
 import math
-import re
-from functools import lru_cache, reduce
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pytensor.tensor as pt
 import sympy as sp
+from lark import Lark, Token, Transformer, UnexpectedCharacters, UnexpectedToken, v_args
+from lark.lexer import PatternStr
 from pydantic import ConfigDict, Field, PrivateAttr, model_validator
 from pytensor.tensor.type import TensorType
-from sympy.parsing import sympy_parser
-from sympy.parsing.sympy_parser import auto_number, auto_symbol
 
 from pyhs3.exceptions import ExpressionEvaluationError, ExpressionParseError
 
@@ -57,16 +55,10 @@ if TYPE_CHECKING:
     from pyhs3.context import Context
     from pyhs3.typing.aliases import TensorVar
 
-_transformations = (auto_symbol, auto_number)
-
 log = logging.getLogger(__name__)
 
-# Controlled namespace for parse_expr. SymPy's default global namespace binds
-# special functions (``beta``, ``gamma``, ``zeta``, ...) as bare names, so a
-# variable sharing one of those names resolves to the function instead of a free
-# symbol (issue #117). Restricting the namespace to the constructors the
-# transformations emit, plus the constants and functions of the HS3 grammar
-# (spec section 3.1), lets ``auto_symbol`` turn every other name into a Symbol.
+# The constants and functions of the HS3 grammar (spec section 3.1); every
+# other name is a free symbol.
 # https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.1_generic_expressions.md
 #
 # The grammar's functions are SymPy functions that stay unevaluated, so that
@@ -94,66 +86,34 @@ _FUNCTIONS = {
         "ifelse": 3,
     }.items()
 }
-_global_dict = {
-    "Symbol": sp.Symbol,
-    "Integer": sp.Integer,
-    "Float": sp.Float,
-    "Rational": sp.Rational,
-    "PI": sp.pi,
-    "EULER": sp.E,
-    "TRUE": sp.true,
-    "FALSE": sp.false,
-    **_FUNCTIONS,
-}
+_CONSTANTS = {"PI": sp.pi, "EULER": sp.E, "TRUE": sp.true, "FALSE": sp.false}
 
-# Tokens of the grammar: numbers in the formats 1234, 123.4, 1.234e2 and
-# 1.234E2, names, and operators. A name directly followed by ``(`` is a call;
-# the spec forbids a space between a function name and its arguments. SymPy
-# joins adjacent operator tokens, so ``x * * 2`` would reach Python as the
-# power ``x ** 2``; the pairs that join into a Python operator are a token of
-# their own, which the grammar does not allow.
-_TOKEN = re.compile(
-    r"(?P<space>\s+)"
-    r"|(?P<number>[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
-    r"|(?P<call>[A-Za-z_][A-Za-z0-9_]*)(?=\()"
-    r"|(?P<spaced_call>[A-Za-z_][A-Za-z0-9_]*)(?=\s+\()"
-    r"|(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
-    r"|(?P<python_operator>\*\s*\*|/\s*/|<\s*<|>\s*>)"
-    r"|(?P<operator>===|!==|==|!=|<=|>=|&&|\|\||[-+*/^(),<>!])"
-)
+#: The names the grammar defines for itself, which are its constants,
+#: ``ifelse`` and its functions. An expression cannot refer to an object of
+#: the same name, so HS3 v0.3 forbids them as names of parameters, variables,
+#: functions and distributions (spec sections 1, "Identifiers", and 3.1).
+RESERVED_NAMES = frozenset(_FUNCTIONS) | frozenset(_CONSTANTS)
 
-# Grammar operators spelled differently in Python, each by a Python operator
-# with its precedence and associativity: ``**`` is right-associative and binds
-# tighter than a unary minus on its left, ``~`` is unary like ``!``, ``and``
-# binds tighter than ``or``, and comparisons bind tighter than both. ``is`` and
-# ``is not`` only stand in for ``===`` and ``!==``, see ``_OPERATORS``.
-_PYTHON_SPELLING = {
-    "^": "**",
-    "===": "is",
-    "!==": "is not",
-    "&&": "and",
-    "||": "or",
-    "!": "~",
-}
-
-# The comparison and logical operators, and the function that replaces each in
-# the syntax tree before SymPy evaluates it. As Python operators they would not
-# survive: Python evaluates ``==`` and ``and`` on SymPy objects to a bool at
-# parse time and has no approximate equality, and ``lambdify`` prints SymPy's
+# The comparison and logical operators, each an unevaluated SymPy function named
+# by the alias of its rule in the grammar. As SymPy relations and logic they
+# would not survive: SymPy has no approximate equality, and ``lambdify`` prints
 # relations and logic as Python operators that PyTensor does not overload. A
-# named function stays unevaluated and maps to its PyTensor op by name.
-_OPERATORS: dict[type[ast.AST], str] = {
-    ast.And: "and_",
-    ast.Or: "or_",
-    ast.Invert: "invert",
-    ast.Eq: "isclose",
-    ast.NotEq: "notclose",
-    ast.Is: "eq",
-    ast.IsNot: "neq",
-    ast.Lt: "lt",
-    ast.LtE: "le",
-    ast.Gt: "gt",
-    ast.GtE: "ge",
+# named function maps to its PyTensor op by name.
+_OPERATORS = {
+    name: sp.Function(name)
+    for name in (
+        "or_",
+        "and_",
+        "invert",
+        "isclose",
+        "notclose",
+        "eq",
+        "neq",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+    )
 }
 
 
@@ -207,6 +167,9 @@ def parse_expression(expr_str: str) -> sp.Expr:
 
     try:
         return _parse_expr_cached(expr_str)
+    except (UnexpectedCharacters, UnexpectedToken) as exc:
+        msg = f"Failed to parse expression '{expr_str}': {_syntax_error(exc)}"
+        raise ExpressionParseError(msg) from exc
     except Exception as exc:
         msg = f"Failed to parse expression '{expr_str}': {exc}"
         raise ExpressionParseError(msg) from exc
@@ -353,143 +316,85 @@ def sympy_to_pytensor(
         raise ExpressionEvaluationError(msg) from exc
 
 
-# Syntax-tree nodes allowed in the Python code that SymPy generates from an
-# expression before evaluating it. SymPy's parser ends in ``eval``, so the
-# transformed code is checked first: arithmetic, comparisons, calls and
-# literals pass, while attribute access, subscripts, comprehensions and the
-# like, through which an expression could reach Python internals (#449), do not.
-_ALLOWED_NODES: tuple[type[ast.AST], ...] = (
-    ast.Expression,
-    ast.BinOp,
-    ast.UnaryOp,
-    ast.BoolOp,
-    ast.Compare,
-    ast.Call,
-    ast.keyword,
-    ast.Name,
-    ast.Load,
-    ast.Constant,
-    ast.operator,
-    ast.unaryop,
-    ast.boolop,
-    ast.cmpop,
+@v_args(inline=True)
+class _ToSymPy(Transformer[Token, sp.Basic]):
+    """Build the SymPy expression of each rule of ``generic_expression.lark``."""
+
+    def number(self, token: Token) -> sp.Basic:
+        return sp.Integer(token) if token.isdigit() else sp.Float(token)
+
+    def name(self, token: Token) -> sp.Basic:
+        if token in _FUNCTIONS:
+            msg = f"'{token}' is a function and needs its arguments"
+            raise ExpressionParseError(msg)
+        return _CONSTANTS.get(token, sp.Symbol(token))
+
+    def call(self, token: Token, *args: sp.Basic) -> sp.Basic:
+        name = token[:-1]  # the token ends in "("
+        if name not in _FUNCTIONS:
+            msg = f"'{name}' is not a function of the HS3 expression grammar"
+            raise ExpressionParseError(msg)
+        return _FUNCTIONS[name](*args)
+
+    def add(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
+        return a + b
+
+    def sub(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
+        return a - b
+
+    def mul(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
+        return a * b
+
+    def div(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
+        return a / b
+
+    def neg(self, a: sp.Basic) -> sp.Basic:
+        return -a
+
+    def pow(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
+        return a**b
+
+    def __default__(self, data: str, children: list[Any], meta: Any) -> Any:
+        """Build a comparison or logical operator; Lark's own helper rules pass through."""
+        if data in _OPERATORS:
+            return _OPERATORS[data](*children)
+        return super().__default__(data, children, meta)  # type: ignore[no-untyped-call]
+
+
+# LALR, since the grammar has no conflicts; the transformer runs while parsing,
+# so no parse tree is built.
+_PARSER = Lark.open(
+    "generic_expression.lark",
+    rel_to=__file__,
+    start="expression",
+    parser="lalr",
+    transformer=_ToSymPy(),
 )
 
 
-def _check_transformed_code(code: str, expr_str: str) -> ast.Expression:
-    """Parse the transformed code and reject anything beyond the allowed nodes.
-
-    Returns:
-        The checked syntax tree, so that it is compiled without parsing again.
-
-    Raises:
-        ExpressionParseError: If the code contains a disallowed construct or a
-            name starting with an underscore.
-    """
-    tree = ast.parse(code, mode="eval")
-    for node in ast.walk(tree):
-        if not isinstance(node, _ALLOWED_NODES):
-            msg = f"'{type(node).__name__}' is not allowed in expression '{expr_str}'"
-            raise ExpressionParseError(msg)
-        name = node.id if isinstance(node, ast.Name) else getattr(node, "arg", None)
-        if isinstance(name, str) and name.startswith("_"):
-            msg = f"name '{name}' is not allowed in expression '{expr_str}'"
-            raise ExpressionParseError(msg)
-    return tree
+def _syntax_error(exc: UnexpectedCharacters | UnexpectedToken) -> str:
+    """Say where the expression stops matching the grammar and what could follow."""
+    where = f"at line {exc.line}, column {exc.column}"
+    if isinstance(exc, UnexpectedCharacters):
+        problem, expected = f"unexpected '{exc.char}' {where}", exc.allowed
+    elif exc.token.type == "$END":
+        problem, expected = "unexpected end of expression", exc.expected
+    else:
+        problem, expected = f"unexpected '{exc.token}' {where}", exc.expected
+    return f"{problem}, expected one of {', '.join(sorted(map(_describe, expected)))}"
 
 
-def _to_python(expr_str: str) -> str:
-    """Check ``expr_str`` token by token against the grammar and spell it in Python.
-
-    Returns:
-        The expression in Python syntax, with the tokens separated by spaces.
-
-    Raises:
-        ExpressionParseError: If a token is not part of the grammar: a character
-            outside it, a pair of operators that Python joins into one, a call
-            to a function it does not define, a space between a function name
-            and its arguments, or a function name or Python keyword used as a
-            name.
-    """
-    python_tokens = []
-    position = 0
-    while position < len(expr_str):
-        match = _TOKEN.match(expr_str, position)
-        if match is None:
-            msg = f"'{expr_str[position]}' is not allowed"
-            raise ExpressionParseError(msg)
-        token = match.group()
-        if match.lastgroup == "python_operator":
-            msg = f"'{token}' is not an operator of the HS3 expression grammar"
-            raise ExpressionParseError(msg)
-        if match.lastgroup == "spaced_call":
-            msg = f"a space between the function name '{token}' and '(' is not allowed"
-            raise ExpressionParseError(msg)
-        if match.lastgroup == "call" and token not in _FUNCTIONS:
-            msg = f"'{token}' is not a function of the HS3 expression grammar"
-            raise ExpressionParseError(msg)
-        if match.lastgroup == "name" and (
-            token in _FUNCTIONS or keyword.iskeyword(token)
-        ):
-            msg = f"name '{token}' is not allowed"
-            raise ExpressionParseError(msg)
-        if match.lastgroup != "space":
-            python_tokens.append(_PYTHON_SPELLING.get(token, token))
-        position = match.end()
-    return " ".join(python_tokens)
-
-
-class _GrammarOperators(ast.NodeTransformer):
-    """Replace each Python operator in ``_OPERATORS`` with a call to its function."""
-
-    @staticmethod
-    def _call(op: ast.AST, *args: ast.expr) -> ast.Call:
-        return ast.Call(
-            func=ast.Name(id=_OPERATORS[type(op)], ctx=ast.Load()),
-            args=list(args),
-            keywords=[],
-        )
-
-    def visit_BoolOp(self, node: ast.BoolOp) -> ast.expr:
-        """``a && b && c`` is one node with three values; fold it from the left."""
-        self.generic_visit(node)
-        return reduce(lambda left, right: self._call(node.op, left, right), node.values)
-
-    def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.expr:
-        """Replace ``~``, the Python spelling of ``!``; keep unary plus and minus."""
-        self.generic_visit(node)
-        if isinstance(node.op, ast.Invert):
-            return self._call(node.op, node.operand)
-        return node
-
-    def visit_Compare(self, node: ast.Compare) -> ast.expr:
-        """Replace a comparison; reject a chain, which C and Python read differently."""
-        self.generic_visit(node)
-        if len(node.ops) > 1:
-            msg = "chained comparisons such as 'a < b < c' are not allowed"
-            raise ExpressionParseError(msg)
-        return self._call(node.ops[0], node.left, node.comparators[0])
+def _describe(terminal: str) -> str:
+    """An operator as written, a name or number by the name of its terminal."""
+    if terminal == "$END":
+        return "the end"
+    pattern = _PARSER.get_terminal(terminal).pattern
+    return f"'{pattern.value}'" if isinstance(pattern, PatternStr) else terminal
 
 
 @lru_cache(maxsize=2048)
 def _parse_expr_cached(expr_str: str) -> sp.Expr:
-    # The two steps of sympy_parser.parse_expr, with a check in between; results
-    # are cached to avoid repeated work. Each evaluation gets a fresh namespace
-    # with no builtins, so ``eval`` cannot add them to ``_global_dict``.
-    code = sympy_parser.stringify_expr(
-        _to_python(expr_str), {}, _global_dict, _transformations
-    )
-    tree = _check_transformed_code(code, expr_str)
-    tree = ast.fix_missing_locations(_GrammarOperators().visit(tree))
-    namespace: dict[str, Any] = {
-        "__builtins__": {},
-        **_global_dict,
-        **{name: sp.Function(name) for name in _OPERATORS.values()},
-    }
-    return cast(
-        sp.Expr,
-        sympy_parser.eval_expr(compile(tree, "<expression>", "eval"), {}, namespace),
-    )
+    return cast(sp.Expr, _PARSER.parse(expr_str))
 
 
 class GenericExpressionMixin:

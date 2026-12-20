@@ -254,6 +254,7 @@ Parsing
    sympy_to_pytensor
    analyze_sympy_expr
    GenericExpressionMixin
+   RESERVED_NAMES
 
 Likelihoods
 -----------

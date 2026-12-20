@@ -1,0 +1,63 @@
+// The HS3 v0.3 generic expression grammar (spec section 3.1):
+// https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.1_generic_expressions.md
+//
+// One rule per precedence level, from the loosest binding to the tightest, as
+// in C. Each alias names the method of ``_ToSymPy`` in generic_parse.py that
+// builds the SymPy expression; the comparison and logical operators keep the
+// name of the PyTensor op that ``sympy_to_pytensor`` maps them to. The
+// constants and functions of the grammar are names here, which generic_parse.py
+// resolves.
+
+?expression: or_expr
+
+?or_expr: and_expr
+    | or_expr "||" and_expr -> or_
+
+?and_expr: equality
+    | and_expr "&&" equality -> and_
+
+// A comparison takes two operands, so ``a == b == c`` and ``a < b < c`` fail
+// to parse.
+?equality: relation
+    | relation "==" relation -> isclose
+    | relation "!=" relation -> notclose
+    | relation "===" relation -> eq
+    | relation "!==" relation -> neq
+
+?relation: sum
+    | sum "<" sum -> lt
+    | sum "<=" sum -> le
+    | sum ">" sum -> gt
+    | sum ">=" sum -> ge
+
+?sum: product
+    | sum "+" product -> add
+    | sum "-" product -> sub
+
+?product: unary
+    | product "*" unary -> mul
+    | product "/" unary -> div
+
+?unary: power
+    | "-" unary -> neg
+    | "+" unary
+    | "!" unary -> invert
+
+// ``^`` is right-associative and binds tighter than a unary operator on its
+// left, so ``-3^2`` is ``-(3^2)`` and ``2^-1`` is ``2^(-1)``.
+?power: atom
+    | atom "^" unary -> pow
+
+?atom: NUMBER -> number
+    | NAME -> name
+    | FUNCTION_CALL expression ("," expression)* ")" -> call
+    | "(" expression ")"
+
+// A function name directly followed by "(": the spec allows no space between
+// them, so ``exp (x)`` is a name followed by a bracket and fails to parse.
+FUNCTION_CALL.2: /[A-Za-z_][A-Za-z0-9_]*\(/
+NAME: /[A-Za-z_][A-Za-z0-9_]*/
+NUMBER: /[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?/
+
+%import common.WS
+%ignore WS

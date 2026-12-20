@@ -15,14 +15,12 @@ import pytest
 import sympy as sp
 from pydantic import ValidationError
 from pytensor import function
-from sympy.parsing import sympy_parser
 
 from pyhs3 import Workspace
 from pyhs3.exceptions import ExpressionEvaluationError, ExpressionParseError
 from pyhs3.generic_parse import (
-    _check_transformed_code,
-    _global_dict,
-    _transformations,
+    _FUNCTIONS,
+    RESERVED_NAMES,
     analyze_sympy_expr,
     parse_expression,
     sympy_to_pytensor,
@@ -659,7 +657,12 @@ class TestSymPyNamespaceClash:
 
 
 class TestExpressionCodeInjection:
-    """Expressions are data: parsing must never reach Python attributes or builtins (#449)."""
+    """Expressions are data: parsing must never reach Python attributes or builtins (#449).
+
+    The grammar has no attribute access, subscripts, strings, keyword arguments
+    or starred arguments, and nothing in an expression runs as Python code, so
+    each payload fails to parse.
+    """
 
     @pytest.mark.parametrize(
         "payload",
@@ -671,71 +674,31 @@ class TestExpressionCodeInjection:
             "Symbol('x').__class__.__mro__",
             "().__class__.__bases__[0].__subclasses__()",
             "(lambda: Symbol)().__init__",
-        ],
-    )
-    def test_injection_is_rejected(self, payload):
-        """A payload using attribute access or subscripts fails to parse."""
-        with pytest.raises(ExpressionParseError, match="Failed to parse expression"):
-            parse_expression(payload)
-
-    @pytest.mark.parametrize(
-        ("code", "message"),
-        [
-            pytest.param(
-                "Function('f')(_x=1)", "name '_x' is not allowed", id="keyword"
-            ),
-            pytest.param(
-                "__builtins__", "name '__builtins__' is not allowed", id="name"
-            ),
-            pytest.param(
-                "Symbol.__class__", "'Attribute' is not allowed", id="attribute"
-            ),
-            pytest.param(
-                "(Integer(1), Integer(2))", "'Tuple' is not allowed", id="tuple"
-            ),
-        ],
-    )
-    def test_transformed_code_check(self, code, message):
-        """The check of the transformed code stands behind the token check.
-
-        The token check keeps each of these out of the transformed code, so the
-        check is exercised on the code directly.
-        """
-        with pytest.raises(ExpressionParseError, match=message):
-            _check_transformed_code(code, code)
-
-    def test_starred_argument_fails_the_transformed_code_check(self):
-        """``exp(*x)`` passes the token check, and the check of the code rejects it."""
-        with pytest.raises(ExpressionParseError, match="'Starred' is not allowed"):
-            parse_expression("exp(*x)")
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
+            "Function('f')(_x=1)",
+            "(Integer(1), Integer(2))",
+            "exp(*x)",
+            "[x for x in (1, 2)]",
+            "__import__('os')",
+            "x\n__import__('os')",
             "x * * 2",
             "x / / 2",
             "x > > 2",
             "x < < 2",
-            "x\n__import__('os')",
             "\uff45\uff58\uff50(x)",
         ],
     )
-    def test_token_check_rejects(self, payload):
-        """Operators that Python would join, strings and non-ASCII names are rejected."""
-        with pytest.raises(ExpressionParseError, match="not"):
+    def test_payload_fails_to_parse(self, payload):
+        """Attribute access, subscripts, strings, keyword and starred arguments,
+        operators that Python would join, and non-ASCII names are syntax errors."""
+        with pytest.raises(ExpressionParseError, match="Failed to parse expression"):
             parse_expression(payload)
-
-    def test_comprehension_fails_to_parse(self):
-        """A comprehension never reaches evaluation."""
-        with pytest.raises(ExpressionParseError):
-            parse_expression("[x for x in (1, 2)]")
 
     def test_builtin_name_is_rejected(self):
         """A builtin's name is not a function of the grammar."""
         with pytest.raises(
             ExpressionParseError, match="'__import__' is not a function"
         ):
-            parse_expression("__import__('os')")
+            parse_expression("__import__(os)")
 
     def test_injection_is_not_executed(self, monkeypatch):
         """The payload of #449 is rejected before anything in it runs."""
@@ -774,13 +737,16 @@ class TestExpressionCodeInjection:
         ],
     )
     def test_valid_expressions_are_unchanged(self, expr_str):
-        """The checks change no arithmetic result of SymPy's own parser."""
-        unchecked = sympy_parser.parse_expr(
+        """The grammar builds the same expression as SymPy's own parser."""
+        expected = sp.parse_expr(
             expr_str.replace("^", "**"),
-            transformations=_transformations,
-            global_dict=dict(_global_dict),
+            local_dict={
+                **_FUNCTIONS,
+                "beta": sp.Symbol("beta"),
+                "gamma": sp.Symbol("gamma"),
+            },
         )
-        assert parse_expression(expr_str) == unchecked
+        assert parse_expression(expr_str) == expected
 
 
 def _evaluate(expr_str, **values):
@@ -988,6 +954,10 @@ class TestHS3ExpressionGrammar:
             pytest.param("EULER*e", {"e": 2.0}, 2.0 * math.e, id="EULER-and-e"),
             pytest.param("true*x", {"true": 2.0, "x": 3.0}, 6.0, id="true"),
             pytest.param("x < lt", {"x": 1.0, "lt": 2.0}, 1.0, id="lt"),
+            pytest.param("True*x", {"True": 2.0, "x": 3.0}, 6.0, id="python-True"),
+            pytest.param(
+                "x*lambda", {"x": 2.0, "lambda": 3.0}, 6.0, id="python-lambda"
+            ),
         ],
     )
     def test_other_names_are_parameters(self, expr_str, values, expected):
@@ -1018,7 +988,6 @@ class TestHS3ExpressionGrammar:
             pytest.param("x and y", id="python-and"),
             pytest.param("not x", id="python-not"),
             pytest.param("x is y", id="python-is"),
-            pytest.param("True", id="python-true"),
             pytest.param("lambda: 1", id="lambda"),
             pytest.param("(1, 2)", id="tuple"),
             pytest.param("x < y < z", id="chained-comparison"),
@@ -1039,6 +1008,70 @@ class TestHS3ExpressionGrammar:
         """Syntax that the grammar does not define fails to parse."""
         with pytest.raises(ExpressionParseError, match="Failed to parse expression"):
             parse_expression(expr_str)
+
+    @pytest.mark.parametrize(
+        ("expr_str", "message"),
+        [
+            pytest.param(
+                "x y",
+                r"unexpected 'y' at line 1, column 3, expected .*'\+'",
+                id="token",
+            ),
+            pytest.param(
+                "x + $",
+                r"unexpected '\$' at line 1, column 5, expected .*NUMBER",
+                id="character",
+            ),
+            pytest.param("x +", "unexpected end of expression", id="end"),
+            pytest.param(
+                "x\n+ $", "unexpected '\\$' at line 2, column 3", id="second-line"
+            ),
+            pytest.param(
+                "foo(x)",
+                "'foo' is not a function of the HS3 expression grammar",
+                id="call",
+            ),
+            pytest.param("exp + 1", "'exp' is a function", id="function-name"),
+        ],
+    )
+    def test_parse_error_message(self, expr_str, message):
+        """A parse error says where the expression stops matching and why."""
+        with pytest.raises(ExpressionParseError, match=message):
+            parse_expression(expr_str)
+
+    def test_reserved_names(self):
+        """The constants, ``ifelse`` and the functions of spec section 3.1."""
+        assert {
+            "PI",
+            "EULER",
+            "TRUE",
+            "FALSE",
+            "ifelse",
+            "exp",
+            "log",
+            "sqrt",
+            "abs",
+            "floor",
+            "ceil",
+            "pow",
+            "min",
+            "max",
+            "sin",
+            "cos",
+            "tan",
+            "asin",
+            "acos",
+            "atan",
+            "erf",
+        } == RESERVED_NAMES
+
+    @pytest.mark.parametrize(
+        "name", sorted(RESERVED_NAMES - {"PI", "EULER", "TRUE", "FALSE"})
+    )
+    def test_function_name_is_not_a_parameter(self, name):
+        """A function of the grammar can only be called, never used as a name."""
+        with pytest.raises(ExpressionParseError, match=f"'{name}' is a function"):
+            parse_expression(f"1 + {name}")
 
     @pytest.mark.parametrize(
         "expr_str",

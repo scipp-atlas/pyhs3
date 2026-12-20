@@ -1005,18 +1005,18 @@ class ArrayDist(Distribution, HasInternalNodes):
                     "default_parameters declares no default for it"
                 )
                 raise ValueError(msg)
-            # Validated under the array's name, an identifier; the factor's
-            # own name {array}[{x}] is no identifier, which keeps it apart
-            # from every name of the document.
-            factor = kind.model_validate(
-                {
-                    "name": self.name,
-                    "type": self.component_type,
-                    "x": component.x,
-                    **parameters,
-                }
+            # The name {array}[{x}] is no identifier, which keeps the factor
+            # apart from every name of the document.
+            factors.append(
+                kind.model_validate(
+                    {
+                        "name": f"{self.name}[{component.x}]",
+                        "type": self.component_type,
+                        "x": component.x,
+                        **parameters,
+                    }
+                )
             )
-            factors.append(factor.renamed_internal(f"{self.name}[{component.x}]"))
         self._factors = factors
         self._parameters = {
             f"components[{index}]": factor.name for index, factor in enumerate(factors)

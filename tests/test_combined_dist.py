@@ -204,15 +204,18 @@ class TestArrayDist:
         assert [(type(f), f.model_dump()) for f in dist.factors] == [
             (
                 GaussianDist,
-                GaussianDist(name="g", x="nom_a", mean="alpha_a", sigma=1.0)
-                .renamed_internal("constraints[nom_a]")
-                .model_dump(),
+                GaussianDist(
+                    name="constraints[nom_a]", x="nom_a", mean="alpha_a", sigma=1.0
+                ).model_dump(),
             ),
             (
                 GaussianDist,
-                GaussianDist(name="g", x="nom_b", mean="alpha_b", sigma="sigma_b")
-                .renamed_internal("constraints[nom_b]")
-                .model_dump(),
+                GaussianDist(
+                    name="constraints[nom_b]",
+                    x="nom_b",
+                    mean="alpha_b",
+                    sigma="sigma_b",
+                ).model_dump(),
             ),
         ]
 

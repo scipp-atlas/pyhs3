@@ -11,7 +11,7 @@ from functools import singledispatchmethod
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
@@ -34,6 +34,7 @@ from pyhs3.exceptions import (
     WorkspaceValidationError,
 )
 from pyhs3.functions import Functions
+from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata
 from pyhs3.model import Model
@@ -89,6 +90,22 @@ class Workspace(BaseModel):
     likelihoods: Likelihoods | None = Field(default_factory=lambda: Likelihoods([]))
     analyses: Analyses | None = Field(default_factory=lambda: Analyses([]))
     misc: dict[str, Any] | None = Field(default_factory=dict)
+
+    @field_validator("distributions", "functions")
+    @classmethod
+    def _require_identifier_names(
+        cls, collection: Distributions | Functions | None
+    ) -> Distributions | Functions | None:
+        """Require the names of the document's distributions and functions to be identifiers.
+
+        Generic expressions can refer to them (HS3 v0.3, "Identifiers",
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/1_introduction.md).
+        The rule applies to the names the document defines, not to internal
+        nodes such as the factors of an ``array_dist``.
+        """
+        for item in collection or []:
+            check_identifier(item.name)
+        return collection
 
     def model_post_init(self, __context: Any, /) -> None:
         """Check the global namespace, then resolve foreign key references."""

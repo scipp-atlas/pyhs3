@@ -4,20 +4,9 @@ import json
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 from skhep_testdata import data_path as skhep_testdata_path
 
 import pyhs3 as hs3
-
-# skhep_testdata downloads this file from the main branch of
-# scikit-hep-testdata, which holds its HS3 v0.3 export since
-# https://github.com/scikit-hep/scikit-hep-testdata/pull/248. pyhs3 reads
-# HS3 v0.2 until the v0.3 migration (#340) lands.
-pytestmark = pytest.mark.xfail(
-    raises=ValidationError,
-    strict=True,
-    reason="HS3 v0.3 workspace; pyhs3 does not read HS3 v0.3 yet (#340)",
-)
 
 
 @pytest.fixture

@@ -17,14 +17,10 @@ from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.data import Data, DataType
 from pyhs3.distributions import Distributions, DistributionType, HistFactoryDistChannel
-from pyhs3.distributions.histfactory.modifiers import (
-    ParameterModifier,
-    ParametersModifier,
-)
+from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
     MissingInitialValueError,
-    UnconstrainedParameterError,
     UnknownParameterOfInterestError,
     UnlistedParameterError,
     WorkspaceValidationError,
@@ -107,13 +103,11 @@ class Workspace(BaseModel):
                 except ValueError as exc:
                     errors.append(str(exc))
 
-        # Validate HFDC constraint consistency across channels
-        if self.likelihoods is not None:
-            for likelihood in self.likelihoods:
-                try:
-                    self._validate_hfdc_constraints(likelihood)
-                except ValueError as exc:
-                    errors.append(str(exc))
+        # Validate the constraints the HistFactory modifiers name
+        try:
+            self._validate_histfactory_constraints()
+        except ValueError as exc:
+            errors.append(str(exc))
 
         # Resolve Analysis fields
         if self.analyses is not None:
@@ -149,78 +143,72 @@ class Workspace(BaseModel):
                 resolved.append(ref)
         return resolved
 
-    @staticmethod
-    def _check_hfdc_modifier(
-        modifier: object,
-        where: str,
-        channel_name: str,
-        param_constraint: dict[str, tuple[str, str]],
-        shapesys_owners: dict[str, str],
-        staterror_owners: dict[str, str],
-    ) -> None:
-        """Check one modifier's constraint for type consistency and ownership."""
-        if not hasattr(modifier, "constraint") or modifier.constraint is None:
-            return
-        constraint = modifier.constraint
-        if isinstance(modifier, ParameterModifier):
-            param = modifier.parameter
-            prev = param_constraint.get(param)
-            if prev is not None and prev[0] != constraint:
-                msg = (
-                    f"Parameter '{param}' has conflicting constraint types: "
-                    f"'{prev[1]}' declared '{prev[0]}', "
-                    f"'{where}' declares '{constraint}'"
-                )
-                raise ValueError(msg)
-            param_constraint[param] = (constraint, where)
-        else:
-            multi_mod = cast(ParametersModifier, modifier)
-            owners = (
-                shapesys_owners if multi_mod.type == "shapesys" else staterror_owners
-            )
-            for param in multi_mod.parameters:
-                if param in owners and owners[param] != channel_name:
-                    kind = multi_mod.type
-                    msg = (
-                        f"{kind} parameter '{param}' appears in both "
-                        f"'{owners[param]}' and '{channel_name}'; "
-                        f"{kind} is per-channel and may not be shared."
-                    )
-                    raise ValueError(msg)
-                owners[param] = channel_name
+    def _validate_histfactory_constraints(self) -> None:
+        """Check the constraints the HistFactory modifiers name.
 
-    def _validate_hfdc_constraints(self, likelihood: Likelihood) -> None:
-        """Validate constraint consistency across HFDC channels in a likelihood.
+        HS3 v0.3
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md):
+        ``constraints`` "names one or more distributions defined in the
+        top-level component ``distributions``", and "Modifiers that share a
+        parameter [...] must name the same constraint term". A modifier
+        without ``constraints`` names none for each of its parameters.
 
-        Rules enforced:
-        - A nuisance parameter may not have conflicting constraint types (e.g.,
-          Gauss in one channel, LogNormal in another).
-        - shapesys parameters must not be shared across channels (per-channel by design).
-        - staterror parameters must not be shared across channels (same reason).
-
-        Called after FK resolution so likelihood.distributions contains objects.
+        Raises:
+            ValueError: For a constraint that is no distribution of the
+                workspace or is a ``histfactory_dist``, or modifiers naming
+                different constraints for one parameter.
         """
-        # param -> (constraint_literal, "channel/sample/modifier" description)
-        param_constraint: dict[str, tuple[str, str]] = {}
-        shapesys_owners: dict[str, str] = {}
-        staterror_owners: dict[str, str] = {}
-
-        for dist_obj in likelihood.distributions:
-            if isinstance(dist_obj, str) or not isinstance(
-                dist_obj, HistFactoryDistChannel
-            ):
+        distributions = self.distributions or Distributions()
+        # parameter -> (constraint, "prediction/sample/modifier") of its first use
+        first_use: dict[str, tuple[str | None, str]] = {}
+        for prediction in [*(self.functions or []), *distributions]:
+            if not isinstance(prediction, HistFactoryPrediction):
                 continue
-            for sample in dist_obj.samples:
+            for sample in prediction.samples:
                 for modifier in sample.modifiers:
-                    where = f"{dist_obj.name}/{sample.name}/{modifier.name}"
-                    self._check_hfdc_modifier(
-                        modifier,
-                        where,
-                        dist_obj.name,
-                        param_constraint,
-                        shapesys_owners,
-                        staterror_owners,
+                    where = f"{prediction.name}/{sample.name}/{modifier.name}"
+                    constraints = modifier.constraints or [None] * len(
+                        modifier.parameters
                     )
+                    for parameter, constraint in zip(
+                        modifier.parameters, constraints, strict=True
+                    ):
+                        if constraint is not None:
+                            self._check_constraint_target(
+                                distributions, constraint, where
+                            )
+                        first, first_where = first_use.setdefault(
+                            parameter, (constraint, where)
+                        )
+                        if first != constraint:
+                            msg = (
+                                f"Parameter '{parameter}' is constrained by "
+                                f"{first!r} in '{first_where}' but by "
+                                f"{constraint!r} in '{where}'; modifiers sharing a "
+                                "parameter must name the same constraint"
+                            )
+                            raise ValueError(msg)
+
+    @staticmethod
+    def _check_constraint_target(
+        distributions: Distributions, constraint: str, where: str
+    ) -> None:
+        """Require ``constraint`` to name a distribution that is not a channel."""
+        target = distributions.get(constraint)
+        if target is None:
+            msg = (
+                f"Modifier '{where}' names unknown constraint distribution "
+                f"'{constraint}'"
+            )
+            raise ValueError(msg)
+        if isinstance(target, HistFactoryDistChannel):
+            msg = (
+                f"Modifier '{where}': constraint '{constraint}' is a "
+                "histfactory_dist, not a constraint term"
+            )
+            # A reference error, collected with the other ValueErrors of
+            # _resolve_foreign_keys.
+            raise ValueError(msg)  # noqa: TRY004
 
     def _resolve_likelihood_fields(
         self, likelihood: Likelihood, errors: list[str]
@@ -559,43 +547,6 @@ class Workspace(BaseModel):
         )
         raise UnknownParameterOfInterestError(msg, unknown)
 
-    def _check_unconstrained_parameters(
-        self,
-        analysis: Analysis,
-        likelihood: Likelihood,
-        context: ParameterContext,
-    ) -> None:
-        """Require ``const`` for parameters a distribution leaves unconstrained.
-
-        See :meth:`~pyhs3.distributions.core.Distribution.unconstrained_parameters`.
-        A fixed axis of the domains makes a parameter ``const`` too.
-
-        Raises:
-            UnconstrainedParameterError: naming those parameters that are free
-                in ``context``.
-        """
-        parameterset = context.parameter_set
-        distributions = self.distributions or Distributions()
-        const = context.const
-        free = sorted(
-            {
-                name
-                for dist_name in likelihood.distribution_names()
-                if dist_name in distributions
-                for name in distributions[dist_name].unconstrained_parameters()
-            }
-            - const
-        )
-        if not free:
-            return
-        msg = (
-            f"Analysis '{analysis.name}': parameter(s) {', '.join(free)} get no "
-            f"constraint term (their bins have a positive yield and zero "
-            f"uncertainty), so they must be const in the parameter point "
-            f"'{parameterset.name}', as pyhf and ROOT fix them."
-        )
-        raise UnconstrainedParameterError(msg, free)
-
     def _check_analysis_parameters(
         self,
         analysis: Analysis,
@@ -768,8 +719,6 @@ class Workspace(BaseModel):
                 no starting value in the parameter point.
             UnknownParameterOfInterestError: If an analysis names a parameter
                 of interest that its likelihood does not use.
-            UnconstrainedParameterError: If a parameter that gets no
-                constraint term is not ``const`` in the parameter point.
             ValueError: If an analysis references an unknown ``init``, if
                 ``domain`` is given for an analysis, if an override is
                 requested from a workspace without parameter points or domains,
@@ -835,7 +784,6 @@ class Workspace(BaseModel):
         )
         self._check_initial_values(target, likelihood_obj, context)
         self._check_parameters_of_interest(target, likelihood_obj, parameterset)
-        self._check_unconstrained_parameters(target, likelihood_obj, context)
 
         return context
 

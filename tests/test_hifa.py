@@ -105,6 +105,15 @@ def modifiers_of(
     return [m.model_dump() for m in dist.samples[sample].modifiers]
 
 
+def constraint_of(ws: pyhs3.Workspace, name: str) -> dict[str, Any]:
+    """Serialized constraint distribution ``name``, with its ``product`` mean if any."""
+    dumped = ws.distributions[name].model_dump()
+    mean = dumped.get("mean")
+    if isinstance(mean, str) and ws.functions is not None and mean in ws.functions:
+        dumped["mean"] = ws.functions[mean].model_dump()
+    return dumped
+
+
 def points_of(ws: pyhs3.Workspace, name: str = "meas") -> dict[str, dict[str, Any]]:
     """Parameter point ``name`` as {parameter: {value, const}}."""
     return {
@@ -187,7 +196,11 @@ class TestStructure:
         )
         spec["observations"].append({"name": "CR", "data": [101.0, 108.0, 125.0]})
         ws = from_hifa(spec)
-        assert ws.likelihoods["meas"].distribution_names() == ["model_SR", "model_CR"]
+        assert ws.likelihoods["meas"].distribution_names() == [
+            "model_SR",
+            "model_CR",
+            "bkg_norm_constraint",
+        ]
         assert ws.distributions["model_CR"].axes[0].nbins == 3
         assert ws.data["obsData_CR"].axes[0].max == 3
 
@@ -209,7 +222,7 @@ class TestNormFactor:
     def test_modifier(self):
         ws = from_hifa(make_spec())
         assert modifiers_of(ws, "signal") == [
-            {"name": "mu", "type": "normfactor", "parameter": "mu", "constraint": None}
+            {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
         ]
 
     def test_defaults(self):
@@ -227,11 +240,25 @@ class TestNormSys:
             {
                 "name": "bkg_norm",
                 "type": "normsys",
+                "parameters": ["bkg_norm"],
+                "constraints": ["bkg_norm_constraint"],
                 "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                "parameter": "bkg_norm",
-                "constraint": "Gauss",
                 "data": {"hi": 1.1, "lo": 0.9},
             }
+        ]
+
+    def test_constraint(self):
+        """pyhf's Gauss(0 | alpha, 1), listed in the likelihood."""
+        ws = from_hifa(make_spec([NORMSYS]))
+        assert constraint_of(ws, "bkg_norm_constraint") == {
+            "name": "bkg_norm_constraint",
+            "type": "gaussian_dist",
+            "x": 0.0,
+            "mean": "bkg_norm",
+            "sigma": 1.0,
+        }
+        assert ws.likelihoods["meas"].model_dump()["aux_distributions"] == [
+            "bkg_norm_constraint"
         ]
 
     def test_defaults(self):
@@ -259,9 +286,9 @@ class TestHistoSys:
             {
                 "name": "bkg_shape",
                 "type": "histosys",
+                "parameters": ["bkg_shape"],
+                "constraints": ["bkg_shape_constraint"],
                 "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-                "parameter": "bkg_shape",
-                "constraint": "Gauss",
                 "data": {
                     "hi": {"contents": [55.0, 62.0]},
                     "lo": {"contents": [45.0, 58.0]},
@@ -301,9 +328,12 @@ class TestHistoSys:
         """pyhf correlates a normsys and a histosys of the same name."""
         shared = {**HISTOSYS, "name": "bkg_norm"}
         ws = from_hifa(make_spec([NORMSYS, shared]))
-        assert [m["parameter"] for m in modifiers_of(ws, "background")] == [
-            "bkg_norm",
-            "bkg_norm",
+        modifiers = modifiers_of(ws, "background")
+        assert [m["parameters"] for m in modifiers] == [["bkg_norm"], ["bkg_norm"]]
+        # Both name the one constraint, which the likelihood lists once.
+        assert [m["constraints"] for m in modifiers] == [["bkg_norm_constraint"]] * 2
+        assert ws.likelihoods["meas"].model_dump()["aux_distributions"] == [
+            "bkg_norm_constraint"
         ]
         assert points_of(ws)["bkg_norm"] == {"value": 0.0, "const": False}
 
@@ -354,19 +384,45 @@ class TestShapeFactor:
 
 
 class TestShapeSys:
-    """``shapesys``: per-bin, Poisson-constrained, init 1, bounds [1e-10, 10]."""
+    """``shapesys``: a Poisson-constrained ``shapefactor``, init 1, bounds [1e-10, 10]."""
 
     def test_modifier(self):
         ws = from_hifa(make_spec([SHAPESYS]))
         assert modifiers_of(ws, "background") == [
             {
                 "name": "bkg_unc",
-                "type": "shapesys",
+                "type": "shapefactor",
                 "parameters": ["bkg_unc_bin_0", "bkg_unc_bin_1"],
-                "constraint": "Poisson",
-                "data": {"vals": [5.0, 6.0]},
+                "constraints": ["bkg_unc_bin_0_constraint", "bkg_unc_bin_1_constraint"],
             }
         ]
+
+    def test_constraint(self):
+        """pyhf's Pois(tau | gamma * tau) with tau = (nu / delta)**2."""
+        ws = from_hifa(make_spec([SHAPESYS]))
+        # Bin 1: (60 / 6)**2 = 100.
+        assert constraint_of(ws, "bkg_unc_bin_1_constraint") == {
+            "name": "bkg_unc_bin_1_constraint",
+            "type": "poisson_continuous_dist",
+            "x": 100.0,
+            "mean": {
+                "name": "bkg_unc_bin_1_scaled",
+                "type": "product",
+                "factors": ["bkg_unc_bin_1", 100.0],
+            },
+        }
+        assert ws.likelihoods["meas"].model_dump()["aux_distributions"] == [
+            "bkg_unc_bin_0_constraint",
+            "bkg_unc_bin_1_constraint",
+        ]
+
+    def test_zero_uncertainty_bin_has_no_constraint(self):
+        ws = from_hifa(make_spec([{**SHAPESYS, "data": [5.0, 0.0]}]))
+        assert modifiers_of(ws, "background")[0]["constraints"] == [
+            "bkg_unc_bin_0_constraint",
+            None,
+        ]
+        assert "bkg_unc_bin_1_constraint" not in ws.distributions
 
     def test_defaults(self):
         ws = from_hifa(make_spec([SHAPESYS]))
@@ -415,17 +471,33 @@ class TestStatError:
     def test_modifier(self):
         ws = from_hifa(make_spec([STATERROR]))
         dist = ws.distributions["model_SR"]
-        assert dist.barlow_beeston_method == "lite"
         assert modifiers_of(ws, "background") == [
             {
                 "name": "staterror_SR",
                 "type": "staterror",
                 "parameters": ["staterror_SR_bin_0", "staterror_SR_bin_1"],
-                "constraint": "Gauss",
-                "data": None,
+                "constraints": [
+                    "staterror_SR_bin_0_constraint",
+                    "staterror_SR_bin_1_constraint",
+                ],
             }
         ]
         assert dist.samples["background"].data.errors == [2.0, 3.0]
+
+    def test_constraint(self):
+        """pyhf's Gauss(1 | gamma, sqrt(sum delta**2) / sum nu)."""
+        spec = make_spec([STATERROR])
+        add_signal_modifiers(spec, {**STATERROR, "data": [1.5, 4.0]})
+        ws = from_hifa(spec)
+        # Bin 1: sqrt(3**2 + 4**2) / (60 + 10) = 5 / 70.
+        constraint = constraint_of(ws, "staterror_SR_bin_1_constraint")
+        assert constraint == {
+            "name": "staterror_SR_bin_1_constraint",
+            "type": "gaussian_dist",
+            "x": 1.0,
+            "mean": "staterror_SR_bin_1",
+            "sigma": pytest.approx(5.0 / 70.0, rel=1e-12),
+        }
 
     def test_sample_without_staterror_has_no_errors(self):
         ws = from_hifa(make_spec([STATERROR]))
@@ -494,12 +566,12 @@ class TestStatError:
         assert points["staterror_SR_bin_0"] == {"value": 1.0, "const": False}
         assert points["staterror_SR_bin_1"] == {"value": 1.0, "const": True}
 
-    def test_extra_single_sample_group_becomes_gauss_shapesys(self):
-        """A second staterror group on one sample is a Gauss shapesys.
+    def test_extra_single_sample_group_becomes_gauss_shapefactor(self):
+        """A second staterror group on one sample is a Gauss-constrained shapefactor.
 
-        pyhs3's lite mode holds one staterror group per channel; a group on a
-        single sample has relative uncertainty delta / nominal, which a Gauss
-        shapesys with absolute ``vals`` = delta reproduces exactly.
+        A sample holds one set of ``errors``, those of the channel's
+        staterror group; a group on a single sample has width delta / nominal,
+        which the shapefactor's Gauss constraints carry instead.
         """
         extra = {"name": "stat_extra", "type": "staterror", "data": [4.0, 0.0]}
         spec = make_spec([STATERROR, extra])
@@ -507,11 +579,14 @@ class TestStatError:
         ws = from_hifa(spec)
         assert modifiers_of(ws, "background")[1] == {
             "name": "stat_extra",
-            "type": "shapesys",
+            "type": "shapefactor",
             "parameters": ["stat_extra_bin_0", "stat_extra_bin_1"],
-            "constraint": "Gauss",
-            "data": {"vals": [4.0, 0.0]},
+            "constraints": ["stat_extra_bin_0_constraint", None],
         }
+        # 4 / 50.
+        assert constraint_of(ws, "stat_extra_bin_0_constraint")["sigma"] == (
+            pytest.approx(0.08, rel=1e-12)
+        )
         # The sample's errors stay those of the lite group.
         dist = ws.distributions["model_SR"]
         assert dist.samples["background"].data.errors == [2.0, 3.0]
@@ -526,7 +601,13 @@ class TestStatError:
         spec = make_spec([STATERROR, extra])
         add_signal_modifiers(spec, {**STATERROR, "data": [1.0, 1.5]})
         ws = from_hifa(spec)
-        assert modifiers_of(ws, "background")[1]["data"] == {"vals": [4.0, 3.0]}
+        # 4 / 50 and 3 / 60.
+        assert constraint_of(ws, "stat_extra_bin_0_constraint")["sigma"] == (
+            pytest.approx(0.08, rel=1e-12)
+        )
+        assert constraint_of(ws, "stat_extra_bin_1_constraint")["sigma"] == (
+            pytest.approx(0.05, rel=1e-12)
+        )
 
     def test_two_single_sample_groups(self):
         """The first group to appear stays the lite group."""
@@ -534,7 +615,7 @@ class TestStatError:
         add_signal_modifiers(spec, {**STATERROR, "name": "stat_sig"})
         ws = from_hifa(spec)
         assert modifiers_of(ws, "signal")[1]["type"] == "staterror"
-        assert modifiers_of(ws, "background")[0]["type"] == "shapesys"
+        assert modifiers_of(ws, "background")[0]["type"] == "shapefactor"
         dist = ws.distributions["model_SR"]
         assert dist.samples["signal"].data.errors == [2.0, 3.0]
         assert dist.samples["background"].data.model_dump() == {
@@ -548,7 +629,7 @@ class TestStatError:
         add_signal_modifiers(spec, STATERROR)
         ws = from_hifa(spec)
         assert [m["type"] for m in modifiers_of(ws, "background")] == [
-            "shapesys",
+            "shapefactor",
             "staterror",
         ]
 
@@ -568,7 +649,7 @@ class TestStatError:
         add_signal_modifiers(spec, {**STATERROR, "data": [1.0, 1.5]})
         add_channel(spec, "CR", 2, extra)
         ws = from_hifa(spec)
-        assert modifiers_of(ws, "background")[1]["type"] == "shapesys"
+        assert modifiers_of(ws, "background")[1]["type"] == "shapefactor"
         cr = modifiers_of(ws, "background", "CR")[0]
         assert cr["type"] == "staterror"
         # CR sorts before SR, so it takes the first global indices.
@@ -890,8 +971,7 @@ class TestLumi:
             {
                 "name": "lumi",
                 "type": "normfactor",
-                "parameter": "lumi",
-                "constraint": None,
+                "parameters": ["lumi"],
             }
         ]
 
@@ -910,8 +990,8 @@ class TestLumi:
         ]
         assert likelihood.distribution_names() == ["model_SR", "lumi_constraint_meas"]
 
-    def test_no_lumi_no_aux_distributions(self):
-        ws = from_hifa(make_spec([NORMSYS]))
+    def test_no_constraint_no_aux_distributions(self):
+        ws = from_hifa(make_spec([SHAPEFACTOR]))
         assert ws.likelihoods["meas"].aux_distributions is None
 
     def test_inits_bounds(self):
@@ -933,7 +1013,7 @@ class TestLumi:
             ("background", "SR"),
             ("background", "CR"),
         ]:
-            assert modifiers_of(ws, sample, channel)[-1]["parameter"] == "lumi"
+            assert modifiers_of(ws, sample, channel)[-1]["parameters"] == ["lumi"]
         assert [d.name for d in ws.likelihoods["meas"].aux_distributions] == [
             "lumi_constraint_meas"
         ]

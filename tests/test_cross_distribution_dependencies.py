@@ -47,17 +47,16 @@ def test_cross_distribution_parameter_sharing():
                         "modifiers": [
                             {
                                 "name": "Lumi",
-                                "parameter": "mean2",  # Shared parameter!
+                                "parameters": ["mean2"],  # Shared parameter!
                                 "type": "normfactor",
                             },
                             {
                                 "name": "uncorr_bkguncrt",
-                                "type": "shapesys",
+                                "type": "shapefactor",
                                 "parameters": [
                                     "uncorr_bkguncrt_0",
                                     "uncorr_bkguncrt_1",
                                 ],
-                                "data": {"vals": [7.0, 7.2]},
                             },
                         ],
                     },
@@ -65,7 +64,7 @@ def test_cross_distribution_parameter_sharing():
                         "name": "signal",
                         "data": {"contents": [12.0, 11.0], "errors": [3.5, 3.3]},
                         "modifiers": [
-                            {"name": "mu", "parameter": "mu", "type": "normfactor"}
+                            {"name": "mu", "parameters": ["mu"], "type": "normfactor"}
                         ],
                     },
                 ],
@@ -118,7 +117,9 @@ def test_cross_distribution_parameter_sharing():
     # Verify other modifiers are also properly named
     assert "model_singlechannel/signal/normfactor/mu" in model.modifiers
     assert "mu" in model.parameters
-    assert "model_singlechannel/background/shapesys/uncorr_bkguncrt" in model.modifiers
+    assert (
+        "model_singlechannel/background/shapefactor/uncorr_bkguncrt" in model.modifiers
+    )
     assert "uncorr_bkguncrt_0" in model.parameters
     assert "uncorr_bkguncrt_1" in model.parameters
 
@@ -146,7 +147,7 @@ def test_histfactory_modifier_unique_naming():
                         "modifiers": [
                             {
                                 "name": "Lumi",
-                                "parameter": "Lumi",  # Same name as parameter
+                                "parameters": ["Lumi"],  # Same name as parameter
                                 "type": "normfactor",
                             }
                         ],
@@ -157,12 +158,12 @@ def test_histfactory_modifier_unique_naming():
                         "modifiers": [
                             {
                                 "name": "Lumi",  # Same modifier name (correlated)
-                                "parameter": "Lumi",
+                                "parameters": ["Lumi"],
                                 "type": "normfactor",
                             },
                             {
                                 "name": "mu",
-                                "parameter": "mu",  # Same name as parameter
+                                "parameters": ["mu"],  # Same name as parameter
                                 "type": "normfactor",
                             },
                         ],

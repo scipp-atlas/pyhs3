@@ -164,12 +164,8 @@ class TestBasicMapping:
         assert result["channels"][0]["samples"][1]["modifiers"] == [HISTOSYS]
 
     def test_modifier_name_is_the_parameter(self):
-        hs3 = hs3_of(make_spec([NORMSYS]))
-        modifier = sample(hs3, "background")["modifiers"][0]
-        modifier["name"] = "renamed"
-        modifier["parameter"] = "alpha_bkg"
-        point(hs3, "bkg_norm")["name"] = "alpha_bkg"
-        axis(hs3, "bkg_norm")["name"] = "alpha_bkg"
+        hs3 = renamed(hs3_of(make_spec([NORMSYS])), {"bkg_norm": "alpha_bkg"})
+        sample(hs3, "background")["modifiers"][0]["name"] = "renamed"
         result = convert(hs3)
         assert result["channels"][0]["samples"][1]["modifiers"] == [
             {**NORMSYS, "name": "alpha_bkg"}
@@ -225,18 +221,67 @@ class TestPerBinModifiers:
         result = convert(hs3_of(make_spec([SHAPESYS])))
         assert result["channels"][0]["samples"][1]["modifiers"] == [SHAPESYS]
 
-    def test_gauss_shapesys_is_a_single_sample_staterror(self):
+    def test_gauss_shapefactor_is_a_single_sample_staterror(self):
+        """Gauss(1 | gamma, sigma) on a shapefactor bin has delta = sigma * nu."""
         hs3 = hs3_of(make_spec([SHAPESYS]))
-        sample(hs3, "background")["modifiers"][0]["constraint"] = "Gauss"
+        for i in range(2):
+            constraint = dist(hs3, f"bkg_unc_bin_{i}_constraint")
+            constraint.clear()
+            constraint.update(
+                {
+                    "name": f"bkg_unc_bin_{i}_constraint",
+                    "type": "gaussian_dist",
+                    "x": 1.0,
+                    "mean": f"bkg_unc_bin_{i}",
+                    "sigma": 0.1,
+                }
+            )
         result = convert(hs3)
         assert result["channels"][0]["samples"][1]["modifiers"] == [
             {"name": "bkg_unc", "type": "staterror", "data": [5.0, 6.0]}
         ]
 
-    def test_lognormal_shapesys_raises(self):
+    def test_shapefactor_bin_without_constraint_has_no_uncertainty(self):
         hs3 = hs3_of(make_spec([SHAPESYS]))
-        sample(hs3, "background")["modifiers"][0]["constraint"] = "LogNormal"
-        with pytest.raises(ValueError, match=r"LogNormal shapesys 'bkg_unc'"):
+        sample(hs3, "background")["modifiers"][0]["constraints"][1] = None
+        hs3["likelihoods"][0]["aux_distributions"].remove("bkg_unc_bin_1_constraint")
+        result = convert(hs3)
+        assert result["channels"][0]["samples"][1]["modifiers"] == [
+            {**SHAPESYS, "data": [5.0, 0.0]}
+        ]
+
+    @pytest.mark.parametrize(
+        ("index", "edit", "match"),
+        [
+            (
+                0,
+                {
+                    "type": "gaussian_dist",
+                    "x": 0.0,
+                    "mean": "bkg_unc_bin_0",
+                    "sigma": 0.1,
+                },
+                "not pyhf's Gauss",
+            ),
+            (
+                1,
+                {
+                    "type": "gaussian_dist",
+                    "x": 1.0,
+                    "mean": "bkg_unc_bin_1",
+                    "sigma": 1,
+                },
+                "neither pyhf's Gauss nor its Poisson",
+            ),
+            (0, {"mean": "bkg_unc_bin_0"}, "neither pyhf's Gauss nor its Poisson"),
+            (0, {"type": "poisson_dist"}, "neither pyhf's Gauss nor its Poisson"),
+        ],
+        ids=["gauss-x-0", "gauss-beside-poisson", "mean-not-product", "poisson_dist"],
+    )
+    def test_other_shapefactor_constraint_raises(self, index, edit, match):
+        hs3 = hs3_of(make_spec([SHAPESYS]))
+        dist(hs3, f"bkg_unc_bin_{index}_constraint").update(edit)
+        with pytest.raises(ValueError, match=rf"shapefactor 'bkg_unc'.*{match}"):
             convert(hs3)
 
     def test_lite_staterror_takes_the_sample_errors(self):
@@ -262,10 +307,14 @@ class TestPerBinModifiers:
     def test_staterror_off_the_global_index_raises(self):
         spec = make_spec([STATERROR])
         add_channel(spec, "AA", 3, STATERROR_AA)
-        hs3 = hs3_of(spec)
         # pyhf numbers staterror_SR over AA (bins 0-2), then SR (bins 3-4).
-        modifier = sample(hs3, "background")["modifiers"][0]
-        modifier["parameters"] = ["staterror_SR_bin_5", "staterror_SR_bin_6"]
+        hs3 = renamed(
+            hs3_of(spec),
+            {
+                "staterror_SR_bin_3": "staterror_SR_bin_5",
+                "staterror_SR_bin_4": "staterror_SR_bin_6",
+            },
+        )
         with pytest.raises(
             ValueError, match=r"starts at bin 5, but pyhf numbers its bins from 3"
         ):
@@ -308,8 +357,7 @@ class TestPerBinModifiers:
         assert result["channels"][0]["samples"][1]["modifiers"] == [SHAPESYS]
         assert config(result)["parameters"] == parameters
 
-    def test_pyhs3_default_staterror_names(self):
-        # A staterror listing no parameters gets staterror_<channel>_bin<i>.
+    def test_bin_names_without_underscore(self):
         hs3 = renamed(
             hs3_of(make_spec([STATERROR], signal_modifiers=[STATERROR])),
             {
@@ -317,10 +365,6 @@ class TestPerBinModifiers:
                 "staterror_SR_bin_1": "staterror_model_SR_bin1",
             },
         )
-        for name in ("signal", "background"):
-            for modifier in sample(hs3, name)["modifiers"]:
-                if modifier["type"] == "staterror":
-                    del modifier["parameters"]
         point(hs3, "staterror_model_SR_bin0")["const"] = True
         point(hs3, "staterror_model_SR_bin1")["const"] = True
         result = convert(hs3)
@@ -377,8 +421,11 @@ class TestPerBinModifiers:
     def test_name_shared_by_types_with_different_defaults_raises(self):
         hs3 = hs3_of(make_spec([NORMSYS]))
         sample(hs3, "signal")["modifiers"].append(
-            {"name": "n", "type": "normfactor", "parameter": "bkg_norm"}
+            {"name": "n", "type": "normfactor", "parameters": ["bkg_norm"]}
         )
+        # Unconstrained, so that both modifiers name the same (no) constraint.
+        del sample(hs3, "background")["modifiers"][0]["constraints"]
+        del hs3["likelihoods"][0]["aux_distributions"]
         with pytest.raises(ValueError, match=r"'bkg_norm' .* normfactor and normsys"):
             convert(hs3)
 
@@ -392,36 +439,60 @@ class TestPerBinModifiers:
 
     def test_non_gauss_staterror_raises(self):
         hs3 = hs3_of(make_spec([STATERROR]))
-        sample(hs3, "background")["modifiers"][0]["constraint"] = "Poisson"
-        with pytest.raises(ValueError, match=r"Poisson staterror"):
+        dist(hs3, "staterror_SR_bin_0_constraint")["x"] = 0.0
+        with pytest.raises(ValueError, match=r"staterror 'staterror_SR'.*Gauss"):
             convert(hs3)
 
-    def test_barlow_beeston_full_raises(self):
+    @pytest.mark.parametrize(
+        ("sigma", "constraints"),
+        [
+            (0.06, ["staterror_SR_bin_0_constraint", "staterror_SR_bin_1_constraint"]),
+            (None, ["staterror_SR_bin_0_constraint", None]),
+        ],
+        ids=["width", "missing"],
+    )
+    def test_staterror_width_not_from_the_errors_raises(self, sigma, constraints):
+        """pyhf derives each bin's width from the errors: 2 / 50 and 3 / 60."""
         hs3 = hs3_of(make_spec([STATERROR]))
-        dist(hs3)["barlow_beeston_method"] = "full"
-        modifier = sample(hs3, "background")["modifiers"][0]
-        modifier["data"] = {"uncertainties": [2.0, 3.0]}
-        with pytest.raises(ValueError, match=r"Barlow-Beeston full"):
+        if sigma is not None:
+            dist(hs3, "staterror_SR_bin_1_constraint")["sigma"] = sigma
+        sample(hs3, "background")["modifiers"][0]["constraints"] = constraints
+        hs3["likelihoods"][0]["aux_distributions"] = [c for c in constraints if c]
+        with pytest.raises(ValueError, match=r"but pyhf derives \[0.04, 0.05\]"):
             convert(hs3)
 
-    def test_gauss_shapesys_beside_a_lite_group_of_its_name_raises(self):
-        hs3 = hs3_of(make_spec([STATERROR], signal_modifiers=[SHAPESYS]))
-        signal = sample(hs3, "signal")["modifiers"][1]
-        signal["constraint"] = "Gauss"
-        signal["parameters"] = ["staterror_SR_bin_0", "staterror_SR_bin_1"]
+    def test_gauss_shapefactor_beside_a_staterror_of_its_name_raises(self):
+        hs3 = hs3_of(make_spec([STATERROR], signal_modifiers=[SHAPEFACTOR]))
+        staterror = sample(hs3, "background")["modifiers"][0]
+        shapefactor = sample(hs3, "signal")["modifiers"][1]
+        shapefactor["parameters"] = staterror["parameters"]
+        shapefactor["constraints"] = staterror["constraints"]
         with pytest.raises(ValueError, match=r"staterror 'staterror_SR' shares"):
             convert(hs3)
 
 
 class TestConstraints:
-    @pytest.mark.parametrize("constraint", ["Poisson", "LogNormal"])
+    @pytest.mark.parametrize(
+        "constraint", [{"sigma": 2.0}, {"x": 0.5}, {"type": "poisson_dist"}]
+    )
     @pytest.mark.parametrize("modifier", [NORMSYS, HISTOSYS])
     def test_non_gauss_normsys_and_histosys_raise(self, modifier, constraint):
         hs3 = hs3_of(make_spec([modifier]))
-        sample(hs3, "background")["modifiers"][0]["constraint"] = constraint
+        dist(hs3, f"{modifier['name']}_constraint").update(constraint)
         with pytest.raises(
-            ValueError, match=rf"{constraint} {modifier['type']} '{modifier['name']}'"
+            ValueError,
+            match=rf"{modifier['type']} '{modifier['name']}' in channel 'SR'",
         ):
+            convert(hs3)
+
+    def test_constrained_normfactor_raises(self):
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        hs3["distributions"].append(
+            {**dist(hs3, "bkg_norm_constraint"), "name": "mu_constraint", "mean": "mu"}
+        )
+        hs3["likelihoods"][0]["aux_distributions"].append("mu_constraint")
+        sample(hs3, "signal")["modifiers"][0]["constraints"] = ["mu_constraint"]
+        with pytest.raises(ValueError, match=r"normfactor 'mu'.*'mu_constraint'"):
             convert(hs3)
 
 
@@ -460,8 +531,8 @@ class TestLumi:
         hs3 = hs3_of(self.spec())
         for s in dist(hs3)["samples"]:
             for m in s["modifiers"]:
-                if m.get("parameter") == "lumi":
-                    m["parameter"] = "Lumi"
+                if m["parameters"] == ["lumi"]:
+                    m["parameters"] = ["Lumi"]
         hs3["distributions"][-1]["mean"] = "Lumi"
         point(hs3, "lumi")["name"] = "Lumi"
         axis(hs3, "lumi")["name"] = "Lumi"
@@ -475,7 +546,7 @@ class TestLumi:
                 "name": "x",
                 "type": "normsys",
                 "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                "parameter": "lumi",
+                "parameters": ["lumi"],
                 "data": {"hi": 1.1, "lo": 0.9},
             }
         )
@@ -513,7 +584,7 @@ class TestLumi:
     def test_lumi_constraint_without_a_lumi_normfactor_raises(self):
         hs3 = hs3_of(self.spec())
         for s in dist(hs3)["samples"]:
-            s["modifiers"] = [m for m in s["modifiers"] if m["parameter"] != "lumi"]
+            s["modifiers"] = [m for m in s["modifiers"] if m["parameters"] != ["lumi"]]
         with pytest.raises(ValueError, match=r"no normfactor uses it"):
             convert(hs3)
 

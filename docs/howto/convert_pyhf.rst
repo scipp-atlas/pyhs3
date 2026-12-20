@@ -66,12 +66,14 @@ Channel ``SR`` becomes the ``histfactory_dist`` ``model_SR`` with observed
 data ``obsData_SR``, and measurement ``meas`` becomes a likelihood, an
 analysis, a domain and a parameter point, all named ``meas``. A per-bin
 modifier such as ``bkg_unc`` gets one parameter per bin, ``bkg_unc_bin_<i>``
-for pyhf's ``bkg_unc[i]``:
+for pyhf's ``bkg_unc[i]``. Each constrained parameter ``p`` gets its
+constraint distribution ``p_constraint``, which the modifier names in its
+``constraints`` and the likelihood lists in its ``aux_distributions``:
 
 .. doctest::
 
     >>> [d.name for d in ws.distributions], [d.name for d in ws.data]
-    (['model_SR'], ['obsData_SR'])
+    (['model_SR', 'bkg_norm_constraint', 'bkg_unc_bin_0_constraint', 'bkg_unc_bin_1_constraint'], ['obsData_SR'])
     >>> [p.name for p in ws.parameter_points["meas"]]
     ['bkg_norm', 'bkg_unc_bin_0', 'bkg_unc_bin_1', 'mu']
 
@@ -216,10 +218,7 @@ modifier's parameters into one pyhf modifier ``x`` when every name in its
 list is ``x`` followed by the same bin suffix, with indices counting up by one:
 
 - ``x_bin_<i>``, as ``from_hifa`` writes them;
-- ``x_bin<i>``, as pyhs3 names the parameters of a ``staterror`` that lists
-  none: ``staterror_<channel>_bin<i>``, where ``<channel>`` is the
-  ``histfactory_dist`` name, so pyhf gets a ``staterror`` named
-  ``staterror_<channel>``;
+- ``x_bin<i>``;
 - ``x_<i>``, as ROOT writes them.
 
 Any other parameter list raises a ``ValueError``.

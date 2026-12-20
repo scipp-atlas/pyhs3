@@ -135,7 +135,7 @@ Check the result
 Don't rely on ``result.success`` alone. If a trial step lands where the NLL
 is infinite, L-BFGS-B can fall back to its starting point and still report
 success. For example, a lower bound of 0 on a HistFactory ``staterror`` or
-``shapesys`` parameter (a gamma) sets that bin's expected yield to 0. After
+``shapefactor`` parameter (a gamma) sets that bin's expected yield to 0. After
 the fit, check that the NLL is finite and that the gradient is close to zero
 for every parameter not at one of the bounds you passed:
 
@@ -379,12 +379,12 @@ constraint has one global observable:
     ... )
     >>> model = ws.model(ws.analyses["meas"], progress=False)
     >>> model.auxdata  # Gauss(0 | bkg_norm, 1): one scalar global observable
-    {'constraint_bkg_norm': array(0.)}
+    {'bkg_norm_constraint': array(0.)}
     >>> nll = model.compile_nll(data_inputs=True, auxdata_inputs=True)
     >>> toys = model.sample_data(
     ...     3, rng=np.random.default_rng(0), include_auxdata=True, mu=1.0, bkg_norm=0.0
     ... )
-    >>> toys["model_SR"].shape, toys["constraint_bkg_norm"].shape  # (n, B) and (n,)
+    >>> toys["model_SR"].shape, toys["bkg_norm_constraint"].shape  # (n, B) and (n,)
     ((3, 2), (3,))
     >>> fits = []
     >>> for i in range(3):

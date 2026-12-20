@@ -33,10 +33,6 @@ from pyhs3.context import Context
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions, HistFactoryDistChannel
 from pyhs3.distributions.core import BatchableDistribution, SampleableDistribution
-from pyhs3.distributions.histfactory.modifiers import (
-    ConstraintPair,
-    constraint_log_probability,
-)
 from pyhs3.functions import Functions
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.graph_viz import (
@@ -114,22 +110,12 @@ class Model:
     free inputs -- :meth:`pars` is therefore valid for both :meth:`pdf` and
     :meth:`logpdf` by construction.
 
-    **HFDC constraint storage.** For ``HistFactoryDistChannel`` distributions,
-    ``self.log_distributions[name]`` stores the full per-channel log
-    expression (summed Poisson log-pmf plus summed log-constraints) so that
-    ``logpdf(name, **params)`` matches pyhf/cabinetry semantics for callers
-    asking about a single channel's probability; ``self.distributions[name]``
-    is ``pt.exp`` of that.  ``self._hfdc_log_poisson[name]`` stores only the
-    log-space Poisson term; ``log_prob`` uses it to assemble the joint NLL
-    without double-counting constraint factors when multiple channels share a
-    nuisance parameter.  Log-space constraint expressions are appended to
-    ``self._hfdc_log_constraints`` exactly once per unique dedup key across
-    all channels: single-parameter modifiers (``normsys``, ``histosys``) are
-    deduped by parameter name using ``self._hfdc_constraint_params_seen``;
-    multi-parameter modifiers (``shapesys``, ``staterror``) are channel-local
-    by workspace validation and always emitted as-is.  ``log_prob`` sums
-    ``self._hfdc_log_constraints`` directly, so it stays finite where a
-    probability-space constraint would underflow to 0.0.
+    **HistFactory channels.** For ``HistFactoryDistChannel`` distributions,
+    ``self.log_distributions[name]`` stores the summed per-bin Poisson
+    log-pmf, and ``self._hfdc_log_poisson[name]`` the same term, which
+    ``log_prob`` pairs with the channel's binned data.  A channel adds no
+    constraint term: HS3 v0.3 has the likelihood list the constraint
+    distributions its modifiers name, e.g. in ``aux_distributions``.
 
     HS3 Reference:
         Models are computational representations of :external+hs3:ref:`HS3 workspaces <hs3.file-format>`.
@@ -233,17 +219,11 @@ class Model:
         # leaf[None, :] for non-observable vector overrides.  Distributions see
         # these via Context; model.parameters[name] always holds the leaf.
         self._views: dict[str, TensorVar] = {}
-        # Pre-built HFDC log-space constraint expressions, collected during
-        # graph construction. ParameterModifier constraints are deduped by
-        # parameter name across channels; ParametersModifier constraints
-        # (shapesys/staterror) are emitted per-channel.
-        self._hfdc_log_constraints: list[TensorVar] = []
-        self._hfdc_constraint_params_seen: set[str] = set()
         # Entity type of every user-facing name, for entity_type().  Family
         # nodes are excluded: their names are generated, not user-defined.
         self._entity_types: dict[str, EntityType] = {}
-        # Log-space Poisson-only (no constraint sum) expression for each HFDC
-        # channel: the summed per-bin Poisson log-pmf. log_prob uses this
+        # Log-space Poisson expression for each HFDC channel: the summed
+        # per-bin Poisson log-pmf. log_prob uses this
         # instead of log(exp(...)) so the joint NLL stays finite where the
         # probability-space product would underflow.
         self._hfdc_log_poisson: dict[str, TensorVar] = {}
@@ -256,8 +236,8 @@ class Model:
         # constant, keyed by constraint name in the order they enter log_prob;
         # log_prob keeps each observable distinct from equal constants, so
         # that compile_nll(auxdata_inputs=True) can replace exactly these.
-        # HistFactory constraints are collected while the graph is built,
-        # auxiliary and ProductDist constraint distributions when log_prob is.
+        # Auxiliary and ProductDist constraint distributions are collected
+        # when log_prob is built.
         self._auxdata_terms: dict[str, _AuxdataTerm] = {}
         # Constraint terms with no global observable a toy can draw, mapped to
         # the distribution type, for sample_data's NotImplementedError.
@@ -1113,13 +1093,6 @@ class Model:
                 aux_name, self.log_distributions[aux_name]
             )
 
-        # HFDC constraint terms: collected once per unique nuisance parameter
-        # across all channels during graph construction. These are log-space
-        # terms built directly (not pt.log() of a probability-space product),
-        # so this stays finite where a probability-space constraint would
-        # underflow to 0.0.
-        terms.extend(self._hfdc_log_constraints)
-
         if not terms:
             return pt.constant(np.float64(0.0))
         terms = [_drop_view_axis(term) for term in terms]
@@ -1330,23 +1303,10 @@ class Model:
     ) -> TensorVar:
         """Build a HistFactory channel node directly in log space.
 
-        The full expression is assembled in log space and stored in
-        ``self.log_distributions`` so that :meth:`logpdf` continues to work as
-        before.  In addition, the Poisson-only log term is stored in
-        ``self._hfdc_log_poisson`` and the deduplicated log-constraint terms
-        are appended to ``self._hfdc_log_constraints`` so that
-        :attr:`log_prob` can combine them without double-counting when
-        multiple channels share a nuisance parameter.
+        The summed Poisson log-pmf is stored in ``self.log_distributions``
+        and ``self._hfdc_log_poisson``, and the channel's expected rates in
+        ``self._hfdc_expected_rates`` for :meth:`expected_data`.
         """
-        # Build the log-space Poisson term and each log-space constraint
-        # factor exactly once, then assemble the model-level deduped
-        # constraint list and the full per-channel log expression from those
-        # shared pieces.  This mirrors HistFactoryDistChannel.log_expression/
-        # log_extended_likelihood without rebuilding the Poisson subgraph or
-        # re-running log_constraint a second time.  The probability-space
-        # Poisson term and per-modifier make_constraint() are never called
-        # here: the probability-space channel expression is derived below as
-        # pt.exp() of the log expression instead.
         try:
             log_poisson = dist.log_likelihood(context)
             # Reuses the expected-rates subgraph log_likelihood just built.
@@ -1357,127 +1317,7 @@ class Model:
             # therefore the complete model graph).
             dist._clear_expression_cache()  # pylint: disable=protected-access
         self._hfdc_log_poisson[node_name] = log_poisson
-
-        channel_log_constraints = self._collect_histfactory_log_constraints(
-            node_name, dist, context
-        )
-
-        # Assemble the full per-channel log expression: summed Poisson log-pmf
-        # plus summed log-constraints (mirrors HistFactoryDistChannel.log_expression
-        # and log_extended_likelihood, reusing the pieces built above instead of
-        # calling dist.log_expression(context), which would rebuild log_poisson
-        # and re-run log_constraint for every spec).
-        if not channel_log_constraints:
-            log_extended: TensorVar = cast(TensorVar, pt.constant(0.0))
-        else:
-            log_extended = cast(
-                TensorVar,
-                pt.sum(pt.stack(channel_log_constraints)),  # type: ignore[no-untyped-call]
-            )
-        log_full = cast(TensorVar, log_poisson + log_extended)
-        self.log_distributions[node_name] = log_full
-
-        # Probability-space per-channel expression, derived rather than
-        # rebuilt from the (unused) probability-space Poisson/constraint terms.
-        full = cast(TensorVar, pt.exp(log_full))
-        full.name = dist.name  # Evaluable.expression sets the name
-        return full
-
-    def _collect_histfactory_log_constraints(
-        self, node_name: str, dist: HistFactoryDistChannel, context: Context
-    ) -> list[TensorVar]:
-        """Build a channel's log-constraint terms, each exactly once.
-
-        Returns the channel's own (per-channel deduplicated) log-constraint
-        terms for its full log expression.  When the channel is part of the
-        active likelihood, the terms not already contributed by another
-        channel are also appended to ``self._hfdc_log_constraints`` for
-        :attr:`log_prob`.
-        """
-        # Whether this channel participates in the active likelihood; only then
-        # do its constraints feed the joint log_prob. Legacy models build all
-        # channels, while likelihood-rooted models build only the active
-        # dependency closure selected in _build_dependency_graph.
-        in_likelihood = self._in_likelihood(node_name)
-
-        # Single pass over constraint specs builds each log-constraint factor
-        # exactly once.
-        # - channel_seen dedups by parameter for the per-channel sum (matches
-        #   log_extended_likelihood's local dedup),
-        # - self._hfdc_constraint_params_seen dedups across channels for log_prob.
-        channel_seen: set[str] = set()
-        channel_log_constraints: list[TensorVar] = []
-        for dedup_key, modifier, sample_data in dist.constraint_specs():
-            pair = modifier.constraint_distribution(context, sample_data)
-            log_constraint = constraint_log_probability(pair)
-
-            if dedup_key is None or dedup_key not in channel_seen:
-                if dedup_key is not None:
-                    channel_seen.add(dedup_key)
-                channel_log_constraints.append(log_constraint)
-
-            if in_likelihood:
-                self._add_global_histfactory_constraint(dedup_key, log_constraint, pair)
-
-        # BB-lite mode's channel-level constraint (shared gamma parameters
-        # combining all samples' statistical uncertainties) is not a
-        # per-modifier spec, so constraint_specs() cannot yield it -- mirror
-        # log_extended_likelihood's channel-level addition here.  It is
-        # channel-local (like shapesys/staterror dedup_key=None specs above),
-        # so it is always appended, with no cross-channel dedup key.
-        if dist.barlow_beeston_method == "lite":
-            lite_pair = dist._build_barlow_beeston_lite_dist(context)  # pylint: disable=protected-access
-            if lite_pair is not None:
-                lite_log_constraint = constraint_log_probability(lite_pair)
-                channel_log_constraints.append(lite_log_constraint)
-                if in_likelihood:
-                    self._add_global_histfactory_constraint(
-                        None, lite_log_constraint, lite_pair
-                    )
-
-        return channel_log_constraints
-
-    def _in_likelihood(self, node_name: str) -> bool:
-        """Whether a distribution is paired with data in the active likelihood.
-
-        Models built without a likelihood treat every distribution as active.
-        """
-        return self._likelihood is None or any(
-            (d if isinstance(d, str) else d.name) == node_name
-            for d in self._likelihood.distributions
-        )
-
-    def _add_global_histfactory_constraint(
-        self,
-        dedup_key: str | None,
-        log_constraint: TensorVar,
-        pair: ConstraintPair | None,
-    ) -> None:
-        """Contribute a HistFactory log-constraint to log_prob at most once.
-
-        Constraints keyed by a nuisance parameter (``dedup_key``) are added the
-        first time any channel builds them; channel-local constraints
-        (``dedup_key is None``) are always added.  The global observable of
-        an added constraint, the ``x`` of its distribution ``pair``, is
-        registered as auxiliary data.  Its name is the distribution's,
-        followed by ``_1``, ``_2``, ... if a workspace distribution or an
-        earlier constraint already has that name.
-        """
-        if dedup_key is not None:
-            if dedup_key in self._hfdc_constraint_params_seen:
-                return
-            self._hfdc_constraint_params_seen.add(dedup_key)
-        self._hfdc_log_constraints.append(log_constraint)
-        if pair is not None:
-            dist, context = pair
-            taken = set(self._auxdata_terms) | {
-                other.name for other in self._distribution_objects
-            }
-            name, suffix = dist.name, 0
-            while name in taken:
-                suffix += 1
-                name = f"{dist.name}_{suffix}"
-            self._register_auxdata_term(name, dist, context, log_constraint)
+        return self._register_log_expression(node_name, log_poisson)
 
     def _register_auxdata_term(
         self, name: str, dist: Distribution, context: Context, log_term: TensorVar

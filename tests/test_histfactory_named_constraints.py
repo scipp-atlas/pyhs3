@@ -1,0 +1,432 @@
+"""HistFactory modifiers per HS3 v0.3: ``parameters`` and named ``constraints``.
+
+The HistFactory chapter of HS3 v0.3
+(https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md)
+has each modifier list its ``parameters`` and name its constraint
+distributions in ``constraints``, one entry per parameter. A modifier's
+``constraints`` adds no term to the likelihood: the likelihood lists the
+constraint distributions it contains.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytensor
+import pytest
+from pydantic import ValidationError
+from scipy.stats import norm
+
+from pyhs3 import Workspace
+from pyhs3.distributions import HistFactoryDistChannel
+from pyhs3.distributions.histfactory.modifiers import (
+    HistoSysModifier,
+    NormFactorModifier,
+    NormSysModifier,
+    ShapeFactorModifier,
+    StatErrorModifier,
+)
+from pyhs3.exceptions import WorkspaceValidationError
+
+CODE4 = {"type": "mult", "in": "poly6", "out": "exp"}
+NORMSYS_DATA = {"hi": 1.1, "lo": 0.9}
+HISTOSYS_DATA = {"hi": {"contents": [55.0, 66.0]}, "lo": {"contents": [45.0, 54.0]}}
+
+
+def _channel(modifiers: list[dict], name: str = "SR") -> dict:
+    """A two-bin ``histfactory_dist`` with one sample of yields 50 and 60."""
+    return {
+        "type": "histfactory_dist",
+        "name": name,
+        "axes": [{"name": f"x_{name}", "min": 0.0, "max": 2.0, "nbins": 2}],
+        "default_interpolation": CODE4,
+        "samples": [
+            {
+                "name": "bkg",
+                "data": {"contents": [50.0, 60.0]},
+                "modifiers": modifiers,
+            }
+        ],
+    }
+
+
+def _workspace(
+    channels: list[dict],
+    constraints: list[dict],
+    aux: list[str],
+    values: dict[str, float],
+    functions: list[dict] | None = None,
+) -> Workspace:
+    """A workspace pairing each channel with data equal to its nominal yields."""
+    return Workspace(
+        metadata={"hs3_version": "0.3"},
+        distributions=[*channels, *constraints],
+        functions=functions or [],
+        data=[
+            {
+                "type": "binned",
+                "name": f"obs_{c['name']}",
+                "axes": c["axes"],
+                "contents": [50.0, 60.0],
+            }
+            for c in channels
+        ],
+        likelihoods=[
+            {
+                "name": "L",
+                "distributions": [c["name"] for c in channels],
+                "data": [f"obs_{c['name']}" for c in channels],
+                "aux_distributions": aux,
+            }
+        ],
+        parameter_points=[
+            {
+                "name": "pp",
+                "parameters": [
+                    {"name": name, "value": value} for name, value in values.items()
+                ],
+            }
+        ],
+        domains=[{"name": "dom", "type": "product_domain", "axes": []}],
+    )
+
+
+def _log_prob(ws: Workspace) -> float:
+    """log_prob of the workspace's likelihood at its parameter point."""
+    model = ws.model(ws.likelihoods["L"], parameter_set="pp", progress=False)
+    lp = model.log_prob
+    inputs = {
+        v.name: v
+        for v in pytensor.graph.traversal.explicit_graph_inputs([lp])
+        if v.name
+    }
+    fn = pytensor.function(list(inputs.values()), lp)
+    return float(fn(**model.data, **model.nominal_params))
+
+
+def _poisson_log(observed: list[float], expected: list[float]) -> float:
+    """Sum of continuous Poisson log-probabilities."""
+    return sum(
+        n * math.log(lam) - lam - math.lgamma(n + 1)
+        for n, lam in zip(observed, expected, strict=True)
+    )
+
+
+class TestModifierFields:
+    """The ``parameters`` and ``constraints`` of a modifier."""
+
+    def test_single_parameter_modifier_names_its_parameter(self):
+        """normsys holds its one parameter and its one constraint in lists."""
+        modifier = NormSysModifier(
+            name="n",
+            parameters=["alpha"],
+            constraints=["alpha_constraint"],
+            data=NORMSYS_DATA,
+        )
+        assert modifier.parameter == "alpha"
+        assert modifier.constraints == ["alpha_constraint"]
+        assert modifier.dependencies == {"alpha"}
+
+    @pytest.mark.parametrize(
+        ("cls", "extra"),
+        [
+            (NormFactorModifier, {}),
+            (NormSysModifier, {"data": NORMSYS_DATA}),
+            (HistoSysModifier, {"data": HISTOSYS_DATA}),
+        ],
+    )
+    def test_single_parameter_modifier_rejects_two_parameters(self, cls, extra):
+        """HS3: normfactor, normsys and histosys hold a single parameter."""
+        with pytest.raises(ValidationError, match="parameters"):
+            cls(name="m", parameters=["a", "b"], **extra)
+
+    @pytest.mark.parametrize(
+        ("cls", "parameters", "constraints"),
+        [
+            (NormFactorModifier, ["mu"], ["c1", "c2"]),
+            (ShapeFactorModifier, ["g0", "g1"], ["c0"]),
+            (StatErrorModifier, ["g0", "g1"], ["c0", "c1", "c2"]),
+        ],
+    )
+    def test_constraints_need_one_entry_per_parameter(
+        self, cls, parameters, constraints
+    ):
+        """HS3: ``constraints`` has one entry for each parameter."""
+        with pytest.raises(ValidationError, match="one entry per parameter"):
+            cls(name="m", parameters=parameters, constraints=constraints)
+
+    def test_null_constraint_leaves_parameter_unconstrained(self):
+        """Individual ``constraints`` entries may be null."""
+        modifier = ShapeFactorModifier(
+            name="sf", parameters=["g0", "g1"], constraints=["c0", None]
+        )
+        assert modifier.constraints == ["c0", None]
+
+    @pytest.mark.parametrize(
+        "modifier",
+        [
+            # HS3 v0.2's singular parameter and constraint type
+            {"name": "n", "type": "normsys", "parameter": "a", "data": NORMSYS_DATA},
+            {
+                "name": "n",
+                "type": "normsys",
+                "parameters": ["a"],
+                "constraint": "Gauss",
+                "data": NORMSYS_DATA,
+            },
+            # shapesys is a deprecated alias that v0.3 documents do not use
+            {
+                "name": "s",
+                "type": "shapesys",
+                "parameters": ["g0", "g1"],
+                "data": {"vals": [1.0, 1.0]},
+            },
+            # staterror has no data of its own; its constraints are named
+            {
+                "name": "st",
+                "type": "staterror",
+                "parameters": ["g0", "g1"],
+                "data": {"uncertainties": [1.0, 1.0]},
+            },
+            # parameters is required
+            {"name": "st", "type": "staterror"},
+        ],
+        ids=["parameter", "constraint", "shapesys", "staterror-data", "no-parameters"],
+    )
+    def test_v02_modifier_layouts_are_rejected(self, modifier):
+        """Modifiers in the HS3 v0.2 layout do not parse."""
+        with pytest.raises(ValidationError):
+            HistFactoryDistChannel(**_channel([modifier]))
+
+    @pytest.mark.parametrize("modifier_type", ["shapefactor", "staterror"])
+    def test_per_bin_modifier_needs_one_parameter_per_bin(self, modifier_type):
+        """HS3: a bin-wise modifier holds one parameter for each bin."""
+        modifier = {"name": "m", "type": modifier_type, "parameters": ["g0"]}
+        with pytest.raises(ValidationError, match="1 parameters for 2 bins"):
+            HistFactoryDistChannel(**_channel([modifier]))
+
+    def test_round_trip(self):
+        """A channel dumps back to its input."""
+        spec = _channel(
+            [
+                {"name": "mu", "type": "normfactor", "parameters": ["mu"]},
+                {
+                    "name": "n",
+                    "type": "normsys",
+                    "parameters": ["alpha"],
+                    "constraints": ["alpha_constraint"],
+                    "data": NORMSYS_DATA,
+                },
+                {
+                    "name": "st",
+                    "type": "staterror",
+                    "parameters": ["g0", "g1"],
+                    "constraints": ["stat", None],
+                },
+            ]
+        )
+        assert HistFactoryDistChannel(**spec).model_dump() == spec
+
+
+GAUSS_ALPHA = {
+    "type": "gaussian_dist",
+    "name": "alpha_constraint",
+    "x": 0.0,
+    "mean": "alpha",
+    "sigma": 1.0,
+}
+
+
+class TestLikelihoodTerms:
+    """Constraint terms come from the likelihood, never from the modifiers."""
+
+    def test_channel_is_the_poisson_observation_model_only(self):
+        """The channel's own log-probability has no constraint term."""
+        ws = _workspace(
+            [
+                _channel(
+                    [
+                        {
+                            "name": "n",
+                            "type": "normsys",
+                            "parameters": ["alpha"],
+                            "constraints": ["alpha_constraint"],
+                            "data": NORMSYS_DATA,
+                        }
+                    ]
+                )
+            ],
+            [GAUSS_ALPHA],
+            aux=[],
+            values={"alpha": 0.5},
+        )
+        model = ws.model(ws.likelihoods["L"], parameter_set="pp", progress=False)
+        # Shape (2,): the mean of each bin, scaled by the normsys at alpha = 0.5.
+        rates = model.expected_data(alpha=0.5)["SR"]
+        poisson = _poisson_log([50.0, 60.0], list(rates))
+        # The likelihood does not list the constraint, so it adds nothing.
+        np.testing.assert_allclose(_log_prob(ws), poisson, rtol=1e-12)
+        np.testing.assert_allclose(
+            model.logpdf("SR", alpha=np.array(0.5)), poisson, rtol=1e-12
+        )
+
+    def test_constraint_named_by_two_modifiers_counts_once(self):
+        """A constraint listed in aux_distributions contributes exactly once."""
+        modifiers = [
+            {
+                "name": f"n{i}",
+                "type": "normsys",
+                "parameters": ["alpha"],
+                "constraints": ["alpha_constraint"],
+                "data": NORMSYS_DATA,
+            }
+            for i in range(2)
+        ]
+        ws = _workspace(
+            [_channel(modifiers, "SR"), _channel(modifiers[:1], "CR")],
+            [GAUSS_ALPHA],
+            aux=["alpha_constraint"],
+            values={"alpha": 0.0},
+        )
+        expected = 2 * _poisson_log([50.0, 60.0], [50.0, 60.0]) + norm.logpdf(0.0)
+        np.testing.assert_allclose(_log_prob(ws), expected, rtol=1e-12)
+
+    def test_root_gaussian_constraint(self):
+        """Gauss(0 | alpha = 0.5, 1) = 0.352066, as ROOT 6.40 evaluates it (#385)."""
+        ws = _workspace(
+            [
+                _channel(
+                    [
+                        {
+                            "name": "n",
+                            "type": "normsys",
+                            "parameters": ["alpha"],
+                            "constraints": ["alpha_constraint"],
+                            "data": {"hi": 1.0, "lo": 1.0},
+                        }
+                    ]
+                )
+            ],
+            [GAUSS_ALPHA],
+            aux=["alpha_constraint"],
+            values={"alpha": 0.5},
+        )
+        poisson = _poisson_log([50.0, 60.0], [50.0, 60.0])
+        constraint = math.exp(_log_prob(ws) - poisson)
+        np.testing.assert_allclose(constraint, norm.pdf(0.5), rtol=1e-12)
+        # #385 quotes ROOT's value to 6 digits, normalized over alpha in [-5, 5].
+        np.testing.assert_allclose(constraint, 0.352066, rtol=2e-6)
+
+    def test_root_poisson_staterror_constraint(self):
+        """staterror with ROOT's Barlow-Beeston-lite constraint, Pois(tau | gamma * tau).
+
+        ROOT 6.40 evaluates RooPoisson(100 | 1.05 * 100) = 0.0353188 and
+        RooPoisson(44.44 | 0.9 * 44.44) = 0.0470672 (#385). The staterror
+        scales the yields exactly like a shapefactor.
+        """
+        taus = [100.0, 1.0 / (9.0 / 60.0) ** 2]
+        constraints = [
+            {
+                "type": "poisson_continuous_dist",
+                "name": f"gamma_{i}_constraint",
+                "x": tau,
+                "mean": f"gamma_{i}_scaled",
+            }
+            for i, tau in enumerate(taus)
+        ]
+        functions = [
+            {
+                "type": "product",
+                "name": f"gamma_{i}_scaled",
+                "factors": [f"gamma_{i}", tau],
+            }
+            for i, tau in enumerate(taus)
+        ]
+        ws = _workspace(
+            [
+                _channel(
+                    [
+                        {
+                            "name": "st",
+                            "type": "staterror",
+                            "parameters": ["gamma_0", "gamma_1"],
+                            "constraints": ["gamma_0_constraint", "gamma_1_constraint"],
+                        }
+                    ]
+                )
+            ],
+            constraints,
+            aux=["gamma_0_constraint", "gamma_1_constraint"],
+            values={"gamma_0": 1.05, "gamma_1": 0.9},
+            functions=functions,
+        )
+        poisson = _poisson_log([50.0, 60.0], [50.0 * 1.05, 60.0 * 0.9])
+        np.testing.assert_allclose(
+            math.exp(_log_prob(ws) - poisson), 0.0353188 * 0.0470672, rtol=1e-5
+        )
+
+
+class TestWorkspaceValidation:
+    """Workspace checks of the named constraints."""
+
+    @staticmethod
+    def _normsys(constraint: str, parameter: str = "alpha") -> dict:
+        return {
+            "name": f"n_{constraint}",
+            "type": "normsys",
+            "parameters": [parameter],
+            "constraints": [constraint],
+            "data": NORMSYS_DATA,
+        }
+
+    def test_unknown_constraint(self):
+        """A constraint names a distribution of the workspace."""
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"'SR/bkg/n_missing' names unknown constraint distribution 'missing'",
+        ):
+            _workspace([_channel([self._normsys("missing")])], [], [], {"alpha": 0.0})
+
+    def test_constraint_is_not_a_histfactory_dist(self):
+        """A HistFactory channel is not a constraint term."""
+        with pytest.raises(
+            WorkspaceValidationError, match=r"constraint 'CR' is a histfactory_dist"
+        ):
+            _workspace(
+                [_channel([self._normsys("CR")]), _channel([], "CR")],
+                [],
+                [],
+                {"alpha": 0.0},
+            )
+
+    def test_shared_parameter_names_one_constraint(self):
+        """HS3: modifiers sharing a parameter name the same constraint term."""
+        other = {**GAUSS_ALPHA, "name": "other"}
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Parameter 'alpha' is constrained by 'alpha_constraint' in "
+            r"'SR/bkg/n_alpha_constraint' but by 'other' in 'SR/bkg/n_other'",
+        ):
+            _workspace(
+                [_channel([self._normsys("alpha_constraint"), self._normsys("other")])],
+                [GAUSS_ALPHA, other],
+                [],
+                {"alpha": 0.0},
+            )
+
+    def test_shared_parameter_without_constraint(self):
+        """A modifier leaving a shared parameter unconstrained names a different term."""
+        free = {
+            "name": "free",
+            "type": "normsys",
+            "parameters": ["alpha"],
+            "data": NORMSYS_DATA,
+        }
+        with pytest.raises(WorkspaceValidationError, match=r"but by None in"):
+            _workspace(
+                [_channel([self._normsys("alpha_constraint"), free])],
+                [GAUSS_ALPHA],
+                [],
+                {"alpha": 0.0},
+            )

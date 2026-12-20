@@ -336,7 +336,7 @@ Distributions in pyhs3 separate the main probability model from extended likelih
            # Implement your PDF here
            # Example: Gaussian PDF, Poisson PMF, etc.
 
-2. **extended_likelihood(context, data)**: Additional constraint/extended terms (optional - override when needed)
+2. **extended_likelihood(context, data)**: Additional extended terms (optional - override when needed)
 
    .. code-block:: python
 
@@ -346,7 +346,7 @@ Distributions in pyhs3 separate the main probability model from extended likelih
            """Extended likelihood contribution in normal space.
 
            Default: returns 1.0 (no additional terms).
-           Override for: constraint terms (HistFactory), extended ML terms (MixtureDist).
+           Override for: extended terms that belong in the per-event density.
            """
            return pt.constant(1.0)  # Default behavior
 
@@ -362,8 +362,8 @@ Distributions in pyhs3 separate the main probability model from extended likelih
 
 Override ``extended_likelihood()`` only when your distribution needs additional terms beyond the main PDF that are computable from the context alone:
 
-- **HistFactory distributions**: Constraint terms for nuisance parameters (Gaussian/Poisson constraints)
 - **Most distributions**: Do not override (use default ``1.0``)
+- **Constraint terms**: Do not belong here either. A likelihood lists its constraint distributions in ``aux_distributions``, and ``Model.log_prob`` adds each once
 
 Dataset-level terms cannot use this hook, for two reasons. First, ``expression()`` multiplies ``extended_likelihood()`` into the per-event density, so a term meant to enter the likelihood once per channel — like the extended Poisson yield term, which involves the observed event count — would be counted once per event when ``Model.log_prob`` sums over the data. Second, while the observable tensors are present in the ``Context``, a ``MixtureDist`` cannot identify them: its declared dependencies are its coefficients and summand distributions, not the random variable. Such terms are instead declared via ``log_prob_terms()`` (below) and assembled by ``Model.log_prob``, which owns the channel-dataset pairing.
 
@@ -376,33 +376,6 @@ Not every term a distribution contributes to the joint log-likelihood is a per-e
 - ``constraints``: log-terms keyed by factor name, added exactly once globally so constraints shared across channels are not double-counted
 
 The default implementation returns a single per-event ``log(PDF)`` term, which is correct for most distributions. ``ProductDist`` overrides it to split its factors into observable-dependent shape factors (delegating to each factor's own ``log_prob_terms``, so composition nests) and scalar-only constraint factors. ``MixtureDist`` overrides it to contribute the extended yield term. ``Model.log_prob`` calls this hook for each channel and owns the assembly — event weighting, summing, and global constraint deduplication — so new distribution types with channel-level terms only need to override ``log_prob_terms()``, never ``Model.log_prob`` itself.
-
-**Example with Extended Likelihood:**
-
-.. code-block:: python
-
-    class HistFactoryDistChannel(Distribution):
-        type: Literal["histfactory_dist"] = "histfactory_dist"
-        # ... fields ...
-
-        def likelihood(self, context: Context) -> TensorVar:
-            """Main Poisson likelihood for observed bin counts."""
-            # Poisson probability for data
-            return poisson_prob(observed_data, expected_rates)
-
-        def extended_likelihood(
-            self, context: Context, data: TensorVar | None = None
-        ) -> TensorVar:
-            """Constraint terms for nuisance parameters."""
-            constraint_probs = []
-            for modifier in self.modifiers:
-                if hasattr(modifier, "make_constraint"):
-                    constraint_probs.append(modifier.make_constraint(context))
-            return (
-                pt.prod(pt.stack(constraint_probs))
-                if constraint_probs
-                else pt.constant(1.0)
-            )
 
 **Key Points:**
 

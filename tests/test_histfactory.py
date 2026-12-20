@@ -7,7 +7,6 @@ Test the HistFactoryDist class with various modifiers and configurations.
 from __future__ import annotations
 
 import json
-import math
 import platform
 import warnings
 
@@ -29,13 +28,11 @@ import pyhs3
 from pyhs3.axes import BinnedAxes
 from pyhs3.context import Context
 from pyhs3.distributions import HistFactoryDistChannel
-from pyhs3.distributions.basic import GaussianDist, PoissonDist
 from pyhs3.distributions.histfactory.modifiers import (
     HistoSysModifier,
     NormFactorModifier,
     NormSysModifier,
     ShapeFactorModifier,
-    ShapeSysModifier,
     StatErrorModifier,
 )
 
@@ -72,7 +69,7 @@ class TestHistFactoryDist:
                     {
                         "name": "mu_signal",
                         "type": "normfactor",
-                        "parameter": "mu_signal",
+                        "parameters": ["mu_signal"],
                     }
                 ],
             }
@@ -97,8 +94,7 @@ class TestHistFactoryDist:
                         "name": "bkg_norm_sys",
                         "type": "normsys",
                         "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "bkg_norm_sys",
-                        "constraint": "Gauss",
+                        "parameters": ["bkg_norm_sys"],
                         "data": {"hi": 1.1, "lo": 0.9},
                     }
                 ],
@@ -111,7 +107,6 @@ class TestHistFactoryDist:
         assert dist.name == "test_channel"
         modifier = dist.samples[0].modifiers[0]
         assert modifier.type == "normsys"
-        assert modifier.constraint == "Gauss"
         assert modifier.data.hi == 1.1
         assert modifier.data.lo == 0.9
 
@@ -127,8 +122,7 @@ class TestHistFactoryDist:
                         "name": "signal_shape_sys",
                         "type": "histosys",
                         "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-                        "parameter": "signal_shape_sys",
-                        "constraint": "Gauss",
+                        "parameters": ["signal_shape_sys"],
                         "data": {
                             "hi": {"contents": [0.5, 0.3]},
                             "lo": {"contents": [-0.4, -0.2]},
@@ -144,7 +138,6 @@ class TestHistFactoryDist:
         assert dist.name == "test_channel"
         modifier = dist.samples[0].modifiers[0]
         assert modifier.type == "histosys"
-        assert modifier.constraint == "Gauss"
         assert len(modifier.data.hi.contents) == 2
         assert len(modifier.data.lo.contents) == 2
 
@@ -159,14 +152,13 @@ class TestHistFactoryDist:
                     {
                         "name": "mu_signal",
                         "type": "normfactor",
-                        "parameter": "mu_signal",
+                        "parameters": ["mu_signal"],
                     },
                     {
                         "name": "lumi_sys",
                         "type": "normsys",
                         "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "lumi_sys",
-                        "constraint": "Gauss",
+                        "parameters": ["lumi_sys"],
                         "data": {"hi": 1.05, "lo": 0.95},
                     },
                 ],
@@ -192,7 +184,7 @@ class TestHistFactoryDist:
                     {
                         "name": "mu_signal",
                         "type": "normfactor",
-                        "parameter": "mu_signal",
+                        "parameters": ["mu_signal"],
                     }
                 ],
             },
@@ -204,8 +196,7 @@ class TestHistFactoryDist:
                         "name": "bkg_norm_sys",
                         "type": "normsys",
                         "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "bkg_norm_sys",
-                        "constraint": "Gauss",
+                        "parameters": ["bkg_norm_sys"],
                         "data": {"hi": 1.1, "lo": 0.9},
                     }
                 ],
@@ -296,7 +287,7 @@ class TestHistFactoryExpression:
                     {
                         "name": "mu_signal",
                         "type": "normfactor",
-                        "parameter": "mu_signal",
+                        "parameters": ["mu_signal"],
                     }
                 ],
             }
@@ -331,10 +322,15 @@ class TestHistFactoryExpression:
 
 @pytest.mark.skipif(not HAS_PYHF, reason="pyhf not available")
 class TestPyhfPrecisionValidation:
-    """Test precision validation against pyhf to prevent regressions."""
+    """Test precision validation against pyhf to prevent regressions.
+
+    A channel holds its Poisson term only, so its log-probability matches
+    pyhf's main-model logpdf; ``tests/test_hifa_pyhf.py`` compares the full
+    likelihood, constraint terms included.
+    """
 
     def test_normsys_precision_vs_pyhf(self):
-        """Test that normsys constraint achieves perfect precision vs pyhf."""
+        """Test that normsys achieves perfect precision vs pyhf."""
 
         # Test parameters that previously achieved 0.0 difference
         mu = 1.0
@@ -372,10 +368,10 @@ class TestPyhfPrecisionValidation:
 
         pyhf_model = pyhf.Model(pyhf_spec)
         pyhf_params = [mu, bkg_norm]
-        pyhf_data = [int(observed), *pyhf_model.config.auxdata]
-
         pyhf_expected = pyhf_model.expected_actualdata(pyhf_params)
-        pyhf_logpdf = pyhf_model.logpdf(pyhf_params, pyhf_data).item()
+        pyhf_logpdf = pyhf_model.mainlogpdf(
+            np.array([observed]), np.asarray(pyhf_params, dtype=float)
+        ).item()
 
         # pyhs3 model
         axes = [{"name": "observable", "min": 0.0, "max": 1.0, "nbins": 1}]
@@ -383,7 +379,9 @@ class TestPyhfPrecisionValidation:
             {
                 "name": "signal",
                 "data": {"contents": [10.0], "errors": [1.0]},
-                "modifiers": [{"name": "mu", "type": "normfactor", "parameter": "mu"}],
+                "modifiers": [
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+                ],
             },
             {
                 "name": "background",
@@ -393,8 +391,7 @@ class TestPyhfPrecisionValidation:
                         "name": "bkg_norm",
                         "type": "normsys",
                         "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "bkg_norm",
-                        "constraint": "Gauss",
+                        "parameters": ["bkg_norm"],
                         "data": {"hi": 1.1, "lo": 0.9},
                     }
                 ],
@@ -476,10 +473,10 @@ class TestPyhfPrecisionValidation:
         pyhf_model = pyhf.Model(pyhf_spec)
         # pyhf parameter order is ['alpha', 'mu'], not ['mu', 'alpha']
         pyhf_params = [alpha, mu]  # Correct order: [alpha, mu]
-        pyhf_data = [int(observed), *pyhf_model.config.auxdata]
-
         pyhf_expected = pyhf_model.expected_actualdata(pyhf_params)
-        pyhf_logpdf = pyhf_model.logpdf(pyhf_params, pyhf_data).item()
+        pyhf_logpdf = pyhf_model.mainlogpdf(
+            np.array([observed]), np.asarray(pyhf_params, dtype=float)
+        ).item()
 
         # pyhs3 model with histosys
         axes = [{"name": "observable", "min": 0.0, "max": 1.0, "nbins": 1}]
@@ -487,7 +484,9 @@ class TestPyhfPrecisionValidation:
             {
                 "name": "signal",
                 "data": {"contents": [10.0], "errors": [1.0]},
-                "modifiers": [{"name": "mu", "type": "normfactor", "parameter": "mu"}],
+                "modifiers": [
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+                ],
             },
             {
                 "name": "background",
@@ -497,8 +496,7 @@ class TestPyhfPrecisionValidation:
                         "name": "alpha",
                         "type": "histosys",
                         "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-                        "parameter": "alpha",
-                        "constraint": "Gauss",
+                        "parameters": ["alpha"],
                         "data": {
                             "hi": {"contents": [25.0]},
                             "lo": {"contents": [15.0]},
@@ -542,7 +540,7 @@ class TestPyhfPrecisionValidation:
         )
 
     def test_staterror_precision_vs_pyhf(self):
-        """Test that staterror constraint achieves perfect precision vs pyhf."""
+        """Test that staterror achieves perfect precision vs pyhf."""
 
         # Test parameters that should achieve high precision (use less extreme values)
         mu = 1.0
@@ -580,10 +578,10 @@ class TestPyhfPrecisionValidation:
 
         pyhf_model = pyhf.Model(pyhf_spec)
         pyhf_params = [mu, staterror_bin_0]
-        pyhf_data = [int(observed), *pyhf_model.config.auxdata]
-
         pyhf_expected = pyhf_model.expected_actualdata(pyhf_params)
-        pyhf_logpdf = pyhf_model.logpdf(pyhf_params, pyhf_data).item()
+        pyhf_logpdf = pyhf_model.mainlogpdf(
+            np.array([observed]), np.asarray(pyhf_params, dtype=float)
+        ).item()
 
         # pyhs3 model with staterror
         axes = [{"name": "observable", "min": 0.0, "max": 1.0, "nbins": 1}]
@@ -591,7 +589,9 @@ class TestPyhfPrecisionValidation:
             {
                 "name": "signal",
                 "data": {"contents": [10.0], "errors": [1.0]},
-                "modifiers": [{"name": "mu", "type": "normfactor", "parameter": "mu"}],
+                "modifiers": [
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+                ],
             },
             {
                 "name": "background",
@@ -601,8 +601,6 @@ class TestPyhfPrecisionValidation:
                         "name": "staterror_bin_0",
                         "type": "staterror",
                         "parameters": ["staterror_bin_0"],
-                        "constraint": "Gauss",
-                        "data": {"uncertainties": [0.1]},
                     }
                 ],
             },
@@ -612,7 +610,6 @@ class TestPyhfPrecisionValidation:
             name="singlechannel",
             axes=axes,
             samples=samples,
-            barlow_beeston_method="full",
         )
 
         # Create context
@@ -649,12 +646,11 @@ class TestPyhfPrecisionValidation:
         )
 
     def test_staterror_lite_precision_vs_pyhf(self):
-        """Test that BB-lite staterror (multi-sample, shared gamma) achieves perfect
+        """Test that a staterror shared by two samples (one gamma) achieves perfect
         precision vs pyhf.
 
-        pyhf's staterror is itself Barlow-Beeston lite with a shared Gaussian constraint
-        over samples with the same modifier name.  pyhs3 lite mode with matching errors
-        must produce identical logpdf and expected rates.
+        pyhf scales every sample carrying a staterror of one name by the same
+        gamma; pyhs3 must produce identical expected rates and Poisson term.
         """
         mu = 1.0
         gamma = 1.0  # staterror gamma at nominal
@@ -703,10 +699,10 @@ class TestPyhfPrecisionValidation:
 
         pyhf_model = pyhf.Model(pyhf_spec)
         pyhf_params = [mu, gamma]
-        pyhf_data = [int(observed), *pyhf_model.config.auxdata]
-
         pyhf_expected = pyhf_model.expected_actualdata(pyhf_params)
-        pyhf_logpdf = pyhf_model.logpdf(pyhf_params, pyhf_data).item()
+        pyhf_logpdf = pyhf_model.mainlogpdf(
+            np.array([observed]), np.asarray(pyhf_params, dtype=float)
+        ).item()
 
         # pyhs3 lite mode: signal + 2 backgrounds with shared staterror parameters
         # errors match pyhf staterror data so sigma_combined = sqrt(3^2+4^2) = 5
@@ -715,7 +711,9 @@ class TestPyhfPrecisionValidation:
             {
                 "name": "signal",
                 "data": {"contents": [10.0], "errors": [1.0]},
-                "modifiers": [{"name": "mu", "type": "normfactor", "parameter": "mu"}],
+                "modifiers": [
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+                ],
             },
             {
                 "name": "background1",
@@ -725,7 +723,6 @@ class TestPyhfPrecisionValidation:
                         "name": "stat_error",
                         "type": "staterror",
                         "parameters": ["stat_error"],
-                        "constraint": "Gauss",
                     }
                 ],
             },
@@ -737,7 +734,6 @@ class TestPyhfPrecisionValidation:
                         "name": "stat_error",
                         "type": "staterror",
                         "parameters": ["stat_error"],
-                        "constraint": "Gauss",
                     }
                 ],
             },
@@ -747,7 +743,6 @@ class TestPyhfPrecisionValidation:
             name="singlechannel",
             axes=axes,
             samples=samples,
-            barlow_beeston_method="lite",
         )
 
         # Create symbolic context
@@ -780,7 +775,7 @@ class TestPyhfPrecisionValidation:
         )
 
     def test_shapesys_precision_vs_pyhf(self):
-        """Test that shapesys constraint achieves perfect precision vs pyhf."""
+        """Test that a shapefactor matches pyhf's shapesys yields and Poisson term."""
 
         # Test parameters that should achieve high precision
         mu = 1.0
@@ -814,10 +809,10 @@ class TestPyhfPrecisionValidation:
 
         pyhf_model = pyhf.Model(pyhf_spec)
         pyhf_params = [mu, gamma_0]
-        pyhf_data = [int(observed), *pyhf_model.config.auxdata]
-
         pyhf_expected = pyhf_model.expected_actualdata(pyhf_params)
-        pyhf_logpdf = pyhf_model.logpdf(pyhf_params, pyhf_data).item()
+        pyhf_logpdf = pyhf_model.mainlogpdf(
+            np.array([observed]), np.asarray(pyhf_params, dtype=float)
+        ).item()
 
         # pyhs3 model with shapesys
         axes = [{"name": "observable", "min": 0.0, "max": 1.0, "nbins": 1}]
@@ -825,7 +820,9 @@ class TestPyhfPrecisionValidation:
             {
                 "name": "signal",
                 "data": {"contents": [10.0], "errors": [1.0]},
-                "modifiers": [{"name": "mu", "type": "normfactor", "parameter": "mu"}],
+                "modifiers": [
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+                ],
             },
             {
                 "name": "background",
@@ -833,10 +830,8 @@ class TestPyhfPrecisionValidation:
                 "modifiers": [
                     {
                         "name": "shape_bkg",
-                        "type": "shapesys",
+                        "type": "shapefactor",
                         "parameters": ["gamma_0"],
-                        "constraint": "Poisson",
-                        "data": {"vals": [25]},
                     }
                 ],
             },
@@ -875,59 +870,6 @@ class TestPyhfPrecisionValidation:
             f"Log PDF differs: pyhf={pyhf_logpdf}, pyhs3={float(pyhs3_logpdf)}"
         )
 
-    def test_expression_with_constraints(self):
-        """Test HistFactory expression with constrained modifiers."""
-
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "background",
-                "data": {"contents": [10.0, 8.0], "errors": [2.0, 2.0]},
-                "modifiers": [
-                    {
-                        "name": "bkg_norm_sys",
-                        "type": "normsys",
-                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "bkg_norm_sys",
-                        "constraint": "Gauss",
-                        "data": {"hi": 1.1, "lo": 0.9},
-                    }
-                ],
-            }
-        ]
-
-        dist = HistFactoryDistChannel(name="test_channel", axes=axes, samples=samples)
-
-        # Create context with parameters
-        bkg_norm_sys = pt.dscalar("bkg_norm_sys")
-        observed_data = pt.dvector("observed_data")
-
-        context = Context(
-            {"bkg_norm_sys": bkg_norm_sys, "test_channel_observed": observed_data}
-        )
-
-        # Get the expression
-        expr = dist.expression(context)
-
-        # Compile function
-        f = function([bkg_norm_sys, observed_data], expr)
-
-        # Test evaluation
-        norm_sys_val = 0.5  # 0.5 sigma systematic variation
-        obs_val = np.array([11.0, 9.0])  # Observed counts
-
-        result = f(norm_sys_val, obs_val)
-
-        # Should return a finite log probability that includes constraint penalty
-        assert np.isfinite(result)
-
-        # Check that constraint penalty affects result
-        result_nominal = f(0.0, obs_val)  # No systematic variation
-        result_varied = f(1.0, obs_val)  # 1 sigma systematic variation
-
-        # With constraint, moving away from nominal should reduce likelihood
-        assert result_nominal > result_varied  # Higher log prob at nominal
-
     def test_multiple_samples_expression(self):
         """Test HistFactory with multiple samples."""
 
@@ -940,7 +882,7 @@ class TestPyhfPrecisionValidation:
                     {
                         "name": "mu_signal",
                         "type": "normfactor",
-                        "parameter": "mu_signal",
+                        "parameters": ["mu_signal"],
                     }
                 ],
             },
@@ -1040,7 +982,9 @@ def test_simplemodel_uncorrelated_pyhf(pars, datadir):
         "Lumi": np.array(1.0),
     }
 
-    pyhf_result = model_pyhf.pdf(pars, data_pyhf)
+    # The channel holds the Poisson term only: pyhf's main model.
+    main_pyhf = np.asarray(data_pyhf[: model_pyhf.config.nmaindata])
+    pyhf_result = np.exp(model_pyhf.mainlogpdf(main_pyhf, np.asarray(pars)))
     pyhs3_result = model_pyhs3.pdf("model_singlechannel", **pyhs3_params)
 
     # Compare PDF values - extract scalar from arrays if needed
@@ -1058,7 +1002,7 @@ def test_simplemodel_uncorrelated_pyhf(pars, datadir):
     assert pyhs3_scalar == pytest.approx(pyhf_scalar)
 
     # Test logpdf (suppress warnings for log(0) = -inf)
-    pyhf_logresult = model_pyhf.logpdf(pars, data_pyhf)
+    pyhf_logresult = model_pyhf.mainlogpdf(main_pyhf, np.asarray(pars))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         pyhs3_logresult = model_pyhs3.logpdf("model_singlechannel", **pyhs3_params)
@@ -1130,7 +1074,9 @@ def test_simplemodel_correlated_pyhf(pars, datadir):
 
     # pyhf expects parameters in a specific order
     pyhf_pars = [pars[1], pars[0]]  # [correlated_bkg_uncertainty, mu]
-    pyhf_result = model_pyhf.pdf(pyhf_pars, data_pyhf)
+    # The channel holds the Poisson term only: pyhf's main model.
+    main_pyhf = np.asarray(data_pyhf[: model_pyhf.config.nmaindata])
+    pyhf_result = np.exp(model_pyhf.mainlogpdf(main_pyhf, np.asarray(pyhf_pars)))
     pyhs3_result = model_pyhs3.pdf("model_singlechannel", **pyhs3_params)
 
     # Compare PDF values - extract scalar from arrays if needed
@@ -1148,7 +1094,7 @@ def test_simplemodel_correlated_pyhf(pars, datadir):
     assert pyhs3_scalar == pytest.approx(pyhf_scalar)
 
     # Test logpdf (suppress warnings for log(0) = -inf)
-    pyhf_logresult = model_pyhf.logpdf(pyhf_pars, data_pyhf)
+    pyhf_logresult = model_pyhf.mainlogpdf(main_pyhf, np.asarray(pyhf_pars))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         pyhs3_logresult = model_pyhs3.logpdf("model_singlechannel", **pyhs3_params)
@@ -1183,8 +1129,7 @@ class TestHistFactoryAdditiveModifierPath:
                         "name": "shape_sys",
                         "type": "histosys",
                         "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-                        "parameter": "alpha_shape",
-                        "constraint": "Gauss",
+                        "parameters": ["alpha_shape"],
                         "data": {
                             "hi": {"contents": [55.0, 45.0]},
                             "lo": {"contents": [45.0, 55.0]},
@@ -1235,7 +1180,7 @@ class TestModifierExpressions:
 
         modifier = NormSysModifier(
             name="test_normsys",
-            parameter="alpha_test",
+            parameters=["alpha_test"],
             data={"hi": 1.1, "lo": 0.9},
             interpolation={"type": "mult", "in": "poly6", "out": "exp"},
         )
@@ -1260,7 +1205,7 @@ class TestModifierExpressions:
 
         modifier = HistoSysModifier(
             name="test_histosys",
-            parameter="alpha_shape",
+            parameters=["alpha_shape"],
             data={
                 "hi": {"contents": [6.0, 4.0]},
                 "lo": {"contents": [4.0, 6.0]},
@@ -1317,7 +1262,6 @@ class TestModifierExpressions:
         modifier = StatErrorModifier(
             name="test_staterror",
             parameters=["staterror_bin_0", "staterror_bin_1"],
-            data={"uncertainties": [0.1, 0.15]},
         )
 
         # Create context with parameters
@@ -1348,7 +1292,7 @@ class TestModifierExpressions:
 
     def test_normfactor_apply_equals_rates_times_expression(self):
         """apply(ctx, rates) must equal rates * expression(ctx) for NormFactorModifier."""
-        modifier = NormFactorModifier(name="mu", parameter="mu")
+        modifier = NormFactorModifier(name="mu", parameters=["mu"])
 
         mu_var = pt.dscalar("mu")
         rates_var = pt.dvector("rates")
@@ -1371,7 +1315,7 @@ class TestModifierExpressions:
         """apply(ctx, rates) must equal rates * expression(ctx) for NormSysModifier."""
         modifier = NormSysModifier(
             name="alpha",
-            parameter="alpha",
+            parameters=["alpha"],
             data={"hi": 1.2, "lo": 0.8},
             interpolation={"type": "mult", "in": "poly6", "out": "exp"},
         )
@@ -1414,90 +1358,6 @@ class TestModifierExpressions:
         np.testing.assert_allclose(
             f_apply(1.2, 0.8, [10.0, 20.0]), f_product(1.2, 0.8, [10.0, 20.0])
         )
-
-    def test_shapesys_apply_equals_rates_times_expression(self):
-        """apply(ctx, rates) must equal rates * expression(ctx) for ShapeSysModifier."""
-        modifier = ShapeSysModifier(
-            name="staterr",
-            parameters=["gamma_0", "gamma_1"],
-            data={"vals": [0.1, 0.15]},
-        )
-
-        g0 = pt.dscalar("gamma_0")
-        g1 = pt.dscalar("gamma_1")
-        rates_var = pt.dvector("rates")
-        context = Context({"gamma_0": g0, "gamma_1": g1})
-
-        expr_apply = modifier.apply(context, rates_var)
-        expr_product = rates_var * modifier.expression(context)
-
-        f_apply = function([g0, g1, rates_var], expr_apply)
-        f_product = function([g0, g1, rates_var], expr_product)
-
-        np.testing.assert_allclose(
-            f_apply(1.1, 0.9, [10.0, 20.0]), f_product(1.1, 0.9, [10.0, 20.0])
-        )
-
-
-class TestExtendedLikelihoodConstraintDedup:
-    """Test that extended_likelihood dedupes constraints by parameter name."""
-
-    def test_shared_normsys_parameter_emits_one_constraint(self):
-        """Two normsys modifiers on different samples sharing one parameter
-        must emit exactly ONE Gaussian factor, not one per modifier.
-
-        At alpha=1 the ratio extended_likelihood(alpha=1) / extended_likelihood(alpha=0)
-        equals exp(-0.5) for one Gaussian factor or exp(-1) for two.
-        """
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [5.0, 3.0], "errors": [1.0, 1.0]},
-                "modifiers": [
-                    {
-                        "name": "lumi",
-                        "type": "normsys",
-                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "alpha_lumi",
-                        "data": {"hi": 1.1, "lo": 0.9},
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-            {
-                "name": "background",
-                "data": {"contents": [10.0, 8.0], "errors": [1.0, 1.0]},
-                "modifiers": [
-                    {
-                        "name": "lumi",
-                        "type": "normsys",
-                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "alpha_lumi",
-                        "data": {"hi": 1.1, "lo": 0.9},
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-        ]
-
-        channel = HistFactoryDistChannel(name="ch", axes=axes, samples=samples)
-
-        alpha = pt.dscalar("alpha_lumi")
-        obs = pt.dvector("ch_observed")
-        context = Context({"alpha_lumi": alpha, "ch_observed": obs})
-
-        el_expr = channel.extended_likelihood(context)
-        f = function([alpha], el_expr)
-
-        val_at_0 = f(0.0)
-        val_at_1 = f(1.0)
-
-        # Ratio for ONE Gaussian factor N(alpha | 0, 1) at x=0:
-        #   exp(-0.5 * 1^2) / exp(0) = exp(-0.5)
-        # Ratio for TWO factors (the bug): exp(-1.0)
-        ratio = val_at_1 / val_at_0
-        assert ratio == pytest.approx(np.exp(-0.5), rel=1e-6)
 
 
 class TestHistFactoryChannelHistConversion:
@@ -1792,13 +1652,12 @@ class TestHistoSysNominalRates:
         # normfactor listed first — this is the ordering that exposes the bug
         dist = self._make_channel(
             [
-                {"name": "mu", "type": "normfactor", "parameter": "mu"},
+                {"name": "mu", "type": "normfactor", "parameters": ["mu"]},
                 {
                     "name": "alpha",
                     "type": "histosys",
                     "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-                    "parameter": "alpha",
-                    "constraint": "Gauss",
+                    "parameters": ["alpha"],
                     "data": {
                         "hi": {"contents": [15.0, 25.0]},
                         "lo": {"contents": [5.0, 15.0]},
@@ -1838,8 +1697,7 @@ class TestHistoSysNominalRates:
                         "name": "alpha1",
                         "type": "histosys",
                         "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-                        "parameter": "alpha1",
-                        "constraint": "Gauss",
+                        "parameters": ["alpha1"],
                         "data": {
                             "hi": {"contents": [15.0]},
                             "lo": {"contents": [5.0]},
@@ -1849,8 +1707,7 @@ class TestHistoSysNominalRates:
                         "name": "alpha2",
                         "type": "histosys",
                         "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-                        "parameter": "alpha2",
-                        "constraint": "Gauss",
+                        "parameters": ["alpha2"],
                         "data": {
                             "hi": {"contents": [12.0]},
                             "lo": {"contents": [8.0]},
@@ -1882,20 +1739,18 @@ class TestHistoSysNominalRates:
             "name": "alpha",
             "type": "histosys",
             "interpolation": {"type": "add", "in": "poly6", "out": "poly1"},
-            "parameter": "alpha",
-            "constraint": "Gauss",
+            "parameters": ["alpha"],
             "data": {
                 "hi": {"contents": [15.0, 25.0]},
                 "lo": {"contents": [5.0, 15.0]},
             },
         }
-        normfactor_spec = {"name": "mu", "type": "normfactor", "parameter": "mu"}
+        normfactor_spec = {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
         normsys_spec = {
             "name": "mu",
             "type": "normsys",
             "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-            "parameter": "mu",
-            "constraint": "Gauss",
+            "parameters": ["mu"],
             "data": {"hi": 1.2, "lo": 0.8},
         }
 
@@ -1934,898 +1789,6 @@ class TestHistoSysNominalRates:
         np.testing.assert_allclose(result_ns, result_sn, rtol=1e-12)
 
 
-class TestBarlowBeestonLite:
-    """Test Barlow-Beeston lite implementation for staterror modifier."""
-
-    def test_staterror_modifier_without_data(self):
-        """Test that StatErrorModifier accepts data=None for lite mode."""
-        modifier = StatErrorModifier(
-            name="stat_error",
-            type="staterror",
-            parameters=["gamma_bin0", "gamma_bin1"],
-            constraint="Gauss",
-            data=None,
-        )
-        assert modifier.data is None
-        assert modifier.parameters == ["gamma_bin0", "gamma_bin1"]
-
-    def test_staterror_modifier_poisson_constraint(self):
-        """Test that StatErrorModifier accepts constraint='Poisson'."""
-        modifier = StatErrorModifier(
-            name="stat_error",
-            type="staterror",
-            parameters=["gamma_bin0", "gamma_bin1"],
-            constraint="Poisson",
-            data=None,
-        )
-        assert modifier.constraint == "Poisson"
-
-    def test_lite_field_accepted(self):
-        """Test that HistFactoryDistChannel accepts barlow_beeston_method='lite'."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [5.0, 3.0], "errors": [1.0, 1.0]},
-                "modifiers": [],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-        assert channel.barlow_beeston_method == "lite"
-
-    def test_lite_default(self):
-        """Test that barlow_beeston_method defaults to 'lite'."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [5.0, 3.0], "errors": [1.0, 1.0]},
-                "modifiers": [],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-        )
-        assert channel.barlow_beeston_method == "lite"
-
-    def test_lite_combined_uncertainties(self):
-        """Test that BB-lite computes combined uncertainties correctly.
-
-        Combined uncertainty should be: sigma = sqrt(sum(errors^2))
-        Relative error should be: relerr = sigma / total_nominal
-        """
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [3.0, 4.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-            {
-                "name": "background",
-                "data": {"contents": [20.0, 30.0], "errors": [4.0, 5.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        # Expected combined values:
-        # total_nominal = [10+20, 20+30] = [30, 50]
-        # total_sigma = [sqrt(9+16), sqrt(16+25)] = [5, sqrt(41)]
-        # relerr = [5/30, sqrt(41)/50] = [0.1667, 0.1281]
-
-        # At gamma=1.0 the exponent is 0: N(1|1, relerr) = 1/(relerr * sqrt(2*pi))
-        context = Context(
-            {"gamma_bin0": pt.constant(1.0), "gamma_bin1": pt.constant(1.0)}
-        )
-        constraint = channel._make_barlow_beeston_lite_constraint(context)
-        assert constraint is not None
-        constraint_val = float(constraint.eval())
-
-        total_nominal = np.array([30.0, 50.0])
-        total_sigma = np.array([5.0, np.sqrt(41.0)])
-        relerr = total_sigma / total_nominal
-        expected = float(np.prod(1.0 / (relerr * np.sqrt(2 * np.pi))))
-        np.testing.assert_allclose(constraint_val, expected, rtol=1e-6)
-
-    def test_lite_poisson_constraint(self):
-        """Test BB-lite Poisson constraint with tau = (nu/sigma)^2."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [100.0, 200.0], "errors": [10.0, 14.14]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Poisson",
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        # For Poisson: tau = (nu/sigma)^2
-        # Bin 0: tau = (100/10)^2 = 100
-        # Bin 1: tau = (200/14.14)^2 ≈ 200.06
-
-        # At gamma=1.0: Poisson(tau | gamma*tau=tau) = exp(tau*log(tau) - tau - lgamma(tau+1))
-        context = Context(
-            {"gamma_bin0": pt.constant(1.0), "gamma_bin1": pt.constant(1.0)}
-        )
-        constraint = channel._make_barlow_beeston_lite_constraint(context)
-        assert constraint is not None
-        constraint_val = float(constraint.eval())
-
-        nu = np.array([100.0, 200.0])
-        sigma = np.array([10.0, 14.14])
-        tau = (nu / sigma) ** 2
-        # Generalized Poisson PMF: exp(x*log(mu) - mu - lgamma(x+1)) with x=mu=tau
-        log_factors = (
-            tau * np.log(tau)
-            - tau
-            - np.array([math.lgamma(float(t) + 1.0) for t in tau])
-        )
-        expected = float(np.exp(np.sum(log_factors)))
-        # PyTensor stores integer-valued tau (100.0) as float32, which reduces gammaln
-        # precision slightly compared to the float64 math.lgamma reference.  rtol=1e-4
-        # covers this implementation detail while still catching formula errors.
-        np.testing.assert_allclose(constraint_val, expected, rtol=1e-4)
-
-    def test_lite_gaussian_constraint(self):
-        """Test BB-lite Gaussian constraint with relerr = sigma/nu."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [100.0, 200.0], "errors": [10.0, 20.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        # For Gaussian: relerr = sigma/nu
-        # Bin 0: relerr = 10/100 = 0.1
-        # Bin 1: relerr = 20/200 = 0.1
-
-        # At off-nominal gamma=[0.9, 1.1], the Gaussian exponent is non-trivial:
-        # N(1.0 | gamma, relerr) = exp(-0.5*((1.0-gamma)/relerr)^2) / (relerr*sqrt(2*pi))
-        context = Context(
-            {"gamma_bin0": pt.constant(0.9), "gamma_bin1": pt.constant(1.1)}
-        )
-        constraint = channel._make_barlow_beeston_lite_constraint(context)
-        assert constraint is not None
-        constraint_val = float(constraint.eval())
-
-        relerr = 0.1
-        gamma_vals = np.array([0.9, 1.1])
-        factors = np.exp(-0.5 * ((1.0 - gamma_vals) / relerr) ** 2) / (
-            relerr * np.sqrt(2 * np.pi)
-        )
-        expected = float(np.prod(factors))
-        np.testing.assert_allclose(constraint_val, expected, rtol=1e-6)
-
-    def test_lite_gamma_modifies_rates(self):
-        """Test that shared gamma parameters scale all sample rates in BB-lite."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [3.0, 4.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-            {
-                "name": "background",
-                "data": {"contents": [20.0, 30.0], "errors": [4.0, 5.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        # With gamma_bin0 = 1.2, both samples should be scaled by 1.2 in bin 0
-        context = Context({"gamma_bin0": 1.2, "gamma_bin1": 1.0})
-        total_bins = channel._get_total_bins()
-        rates = channel._compute_expected_rates(context, total_bins)
-
-        # Expected: signal[0] = 10 * 1.2 = 12, background[0] = 20 * 1.2 = 24
-        # Total rate in bin 0 should be 12 + 24 = 36
-        # Total rate in bin 1 should be 20 + 30 = 50 (gamma_bin1 = 1.0)
-        rates_eval = rates.eval()
-        assert np.isclose(rates_eval[0], 36.0), f"Expected 36.0, got {rates_eval[0]}"
-        assert np.isclose(rates_eval[1], 50.0), f"Expected 50.0, got {rates_eval[1]}"
-
-    def test_lite_skips_per_sample_constraint(self):
-        """Test that per-sample make_constraint() is not called in lite mode."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [3.0, 4.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        # In lite mode, make_constraint() must NOT be called on the data=None modifier —
-        # that would raise ValueError.  Success proves the per-sample path was skipped.
-        context = Context(
-            {
-                "gamma_bin0": pt.constant(1.0),
-                "gamma_bin1": pt.constant(1.0),
-            }
-        )
-
-        # extended_likelihood must complete without raising ValueError
-        result = channel.extended_likelihood(context)
-        result_val = float(result.eval())
-
-        # The result must equal the lite channel-level constraint (no per-sample term)
-        lite_constraint = channel._make_barlow_beeston_lite_constraint(context)
-        assert lite_constraint is not None
-        np.testing.assert_allclose(
-            result_val, float(lite_constraint.eval()), rtol=1e-10
-        )
-
-    def test_full_mode_backward_compatible(self):
-        """Test that barlow_beeston_method='full' uses original behavior."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [3.0, 4.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                        "data": {
-                            "uncertainties": [0.3, 0.2],  # relative uncertainties
-                        },
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="full",
-        )
-
-        # Full mode should use per-sample constraints as before
-        assert channel.barlow_beeston_method == "full"
-
-    def test_lite_with_other_modifiers(self):
-        """Test that BB-lite works alongside normsys and normfactor modifiers."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [3.0, 4.0]},
-                "modifiers": [
-                    {
-                        "name": "mu",
-                        "type": "normfactor",
-                        "parameter": "mu",
-                    },
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    },
-                ],
-            },
-            {
-                "name": "background",
-                "data": {"contents": [20.0, 30.0], "errors": [4.0, 5.0]},
-                "modifiers": [
-                    {
-                        "name": "bkg_norm",
-                        "type": "normsys",
-                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
-                        "parameter": "bkg_norm",
-                        "constraint": "Gauss",
-                        "data": {"hi": 1.1, "lo": 0.9},
-                    },
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    },
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        # In lite mode: extended_likelihood = normsys_constraint * lite_staterror_constraint
-        # Crucially, make_constraint() is NOT called on the data=None staterror modifiers —
-        # that would raise ValueError.  The test succeeds only if the staterror was skipped.
-        context = Context(
-            {
-                "mu": pt.constant(1.0),
-                "bkg_norm": pt.constant(0.0),
-                "gamma_bin0": pt.constant(1.0),
-                "gamma_bin1": pt.constant(1.0),
-            }
-        )
-        result_val = float(channel.extended_likelihood(context).eval())
-
-        # normsys at alpha=0: N(0 | 0, 1) = 1/sqrt(2*pi)
-        normsys_val = 1.0 / np.sqrt(2 * np.pi)
-
-        # lite staterror (both samples have staterror):
-        # total_nominal=[10+20, 20+30]=[30,50], total_sigma=[sqrt(9+16), sqrt(16+25)]=[5,sqrt(41)]
-        total_sigma = np.array([5.0, np.sqrt(41.0)])
-        total_nominal = np.array([30.0, 50.0])
-        relerr = total_sigma / total_nominal
-        lite_val = float(np.prod(1.0 / (relerr * np.sqrt(2 * np.pi))))
-
-        expected = normsys_val * lite_val
-        np.testing.assert_allclose(result_val, expected, rtol=1e-6)
-
-    def test_lite_zero_yield_bin(self):
-        """Test that bins with nu=0 or sigma=0 are skipped gracefully."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 3}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {
-                    "contents": [10.0, 0.0, 20.0],  # bin 1 has zero yield
-                    "errors": [3.0, 0.0, 4.0],
-                },
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1", "gamma_bin2"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        # Bin 1 (nu=0, sigma=0) must be skipped; only bins 0 and 2 contribute.
-        context = Context(
-            {
-                "gamma_bin0": pt.constant(1.0),
-                "gamma_bin1": pt.constant(1.0),  # skipped — not used
-                "gamma_bin2": pt.constant(1.0),
-            }
-        )
-        constraint = channel._make_barlow_beeston_lite_constraint(context)
-        assert constraint is not None  # bins 0 and 2 are still valid
-
-        constraint_val = float(constraint.eval())
-
-        # relerr_0 = 3/10 = 0.3, relerr_2 = 4/20 = 0.2; exponent=0 at gamma=1
-        expected = float(
-            (1.0 / (0.3 * np.sqrt(2 * np.pi))) * (1.0 / (0.2 * np.sqrt(2 * np.pi)))
-        )
-        np.testing.assert_allclose(constraint_val, expected, rtol=1e-6)
-
-    def test_lite_constraint_none_without_staterror(self):
-        """_make_barlow_beeston_lite_constraint returns None when no staterror modifier
-        is present; extended_likelihood falls back to pt.constant(1.0)."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [5.0, 3.0], "errors": [1.0, 1.0]},
-                "modifiers": [{"name": "mu", "type": "normfactor", "parameter": "mu"}],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        context = Context({"mu": pt.constant(1.0)})
-
-        # No staterror modifier in any sample
-        assert channel._find_staterror_modifier() is None
-        # The private method returns None — staterror_mod is None guard fires
-        assert channel._make_barlow_beeston_lite_constraint(context) is None
-
-        # With no constraints at all, extended_likelihood returns constant 1.0
-        result_val = float(channel.extended_likelihood(context).eval())
-        assert result_val == pytest.approx(1.0)
-
-    def test_lite_constraint_none_all_bins_skipped(self):
-        """_make_barlow_beeston_lite_constraint returns None when every bin satisfies
-        the nu<=0 or sigma<=0 skip condition (the 'if not dists: return None' branch)."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                # All contents are zero → total_nominal=0 for every bin → all skipped
-                "data": {"contents": [0.0, 0.0], "errors": [1.0, 1.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        context = Context(
-            {
-                "gamma_bin0": pt.constant(1.0),
-                "gamma_bin1": pt.constant(1.0),
-            }
-        )
-
-        # All bins have nu=0; every bin is skipped → method returns None
-        assert channel._make_barlow_beeston_lite_constraint(context) is None
-
-        # extended_likelihood with no valid constraints returns constant 1.0
-        result_val = float(channel.extended_likelihood(context).eval())
-        assert result_val == pytest.approx(1.0)
-
-    def test_lite_excludes_non_staterror_samples(self):
-        """BB-lite only accumulates uncertainty from samples carrying a staterror
-        modifier; samples without staterror are excluded from the combined sigma."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 1}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0], "errors": [2.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-            {
-                "name": "background",
-                # errors=[5.0] would change the combined sigma if included
-                "data": {"contents": [20.0], "errors": [5.0]},
-                "modifiers": [],  # no staterror — must NOT contribute
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        context = Context({"gamma_bin0": pt.constant(1.0)})
-        constraint = channel._make_barlow_beeston_lite_constraint(context)
-        assert constraint is not None
-        constraint_val = float(constraint.eval())
-
-        # Only signal contributes: nu=10, sigma=2, relerr=0.2
-        # N(1|1, 0.2) = 1 / (0.2 * sqrt(2*pi))
-        expected = 1.0 / (0.2 * np.sqrt(2 * np.pi))
-        np.testing.assert_allclose(constraint_val, expected, rtol=1e-6)
-
-        # Verify: if background (errors=5) were included, the result would differ.
-        # total_nominal would be 10+20=30 (both samples), total_sigma=sqrt(4+25)=sqrt(29)
-        relerr_if_included = np.sqrt(2.0**2 + 5.0**2) / (10.0 + 20.0)
-        wrong_expected = 1.0 / (relerr_if_included * np.sqrt(2 * np.pi))
-        assert not np.isclose(constraint_val, wrong_expected, rtol=1e-3)
-
-    def test_find_staterror_modifier_none(self):
-        """_find_staterror_modifier() returns None when no sample carries a staterror
-        modifier, and returns the modifier when one is present."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 1}]
-
-        # Channel without staterror
-        channel_no_stat = HistFactoryDistChannel(
-            name="no_stat",
-            axes=axes,
-            samples=[
-                {
-                    "name": "signal",
-                    "data": {"contents": [10.0], "errors": [1.0]},
-                    "modifiers": [
-                        {"name": "mu", "type": "normfactor", "parameter": "mu"}
-                    ],
-                }
-            ],
-        )
-        assert channel_no_stat._find_staterror_modifier() is None
-
-        # Channel with staterror
-        channel_with_stat = HistFactoryDistChannel(
-            name="with_stat",
-            axes=axes,
-            samples=[
-                {
-                    "name": "signal",
-                    "data": {"contents": [10.0], "errors": [2.0]},
-                    "modifiers": [
-                        {
-                            "name": "stat_error",
-                            "type": "staterror",
-                            "parameters": ["gamma_bin0"],
-                            "constraint": "Gauss",
-                        }
-                    ],
-                }
-            ],
-        )
-        found = channel_with_stat._find_staterror_modifier()
-        assert found is not None
-        assert found.type == "staterror"
-        assert found.parameters == ["gamma_bin0"]
-
-    def test_extended_likelihood_full_mode(self):
-        """In full mode, extended_likelihood calls per-sample make_constraint on each
-        staterror modifier (not the channel-level lite path)."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 1}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [100.0], "errors": [2.0]},
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0"],
-                        "constraint": "Gauss",
-                        "data": {"uncertainties": [2.0]},  # required for full mode
-                    }
-                ],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="full",
-        )
-
-        context = Context({"gamma_bin0": pt.constant(1.0)})
-        result_val = float(channel.extended_likelihood(context).eval())
-
-        # Full mode: N(1.0 | gamma=1.0, sigma_value) where sigma_value = unc/nominal
-        # sigma_value = 2.0 / 100.0 = 0.02; at gamma=1 the exponent is 0
-        sigma_value = 2.0 / 100.0
-        expected = 1.0 / (sigma_value * np.sqrt(2 * np.pi))
-        np.testing.assert_allclose(result_val, expected, rtol=1e-6)
-
-    def test_lite_positive_yield_zero_sigma_skipped(self):
-        """A bin with nu > 0 and sigma = 0 has no relative uncertainty, so it gets no constraint.
-
-        pyhf and ROOT fix such a bin's gamma at 1 instead of constraining it; in
-        HS3 the parameter point marks it ``const``. A Gauss term with sigma = 0
-        would make the log-constraint NaN.
-        """
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 1}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0], "errors": [0.0]},  # nu=10, sigma=0
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-
-        context = Context({"gamma_bin0": pt.constant(1.0)})
-
-        # The only bin is unconstrained, so the channel has no BB-lite constraint.
-        assert channel._make_barlow_beeston_lite_constraint(context) is None
-
-    def test_full_mode_default_parameter_names(self):
-        """BB-full: omitting 'parameters' defaults to staterror_{channel}_bin{i}."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [1.0, 2.0]},
-                "modifiers": [
-                    {
-                        "name": "staterror",
-                        "type": "staterror",
-                        "constraint": "Gauss",
-                        "data": {"uncertainties": [0.1, 0.2]},
-                    }
-                ],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="full",
-        )
-        mod = channel._find_staterror_modifier()
-        assert mod is not None
-        assert mod.parameters == [
-            "staterror_test_channel_bin0",
-            "staterror_test_channel_bin1",
-        ]
-
-    def test_full_mode_missing_data_raises(self):
-        """BB-full: a staterror with no modifier 'data' is an invalid spec."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [1.0, 2.0]},
-                "modifiers": [
-                    {
-                        "name": "staterror",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                    }
-                ],
-            }
-        ]
-        with pytest.raises(ValidationError, match="requires 'data'"):
-            HistFactoryDistChannel(
-                name="test_channel",
-                axes=axes,
-                samples=samples,
-                barlow_beeston_method="full",
-            )
-
-    def test_lite_mode_default_parameter_names(self):
-        """BB-lite: omitting 'parameters' defaults to staterror_{channel}_bin{i}."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [1.0, 2.0]},
-                "modifiers": [
-                    {
-                        "name": "staterror",
-                        "type": "staterror",
-                        "constraint": "Gauss",
-                    }
-                ],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-        )
-        mod = channel._find_staterror_modifier()
-        assert mod is not None
-        assert mod.parameters == [
-            "staterror_test_channel_bin0",
-            "staterror_test_channel_bin1",
-        ]
-
-    def test_lite_mode_with_data_raises(self):
-        """BB-lite: a staterror with modifier 'data' is an invalid spec."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [1.0, 2.0]},
-                "modifiers": [
-                    {
-                        "name": "staterror",
-                        "type": "staterror",
-                        "parameters": ["gamma_bin0", "gamma_bin1"],
-                        "constraint": "Gauss",
-                        "data": {"uncertainties": [0.1, 0.2]},
-                    }
-                ],
-            }
-        ]
-        with pytest.raises(ValidationError, match="must not specify 'data'"):
-            HistFactoryDistChannel(
-                name="test_channel",
-                axes=axes,
-                samples=samples,
-            )
-
-    def test_lite_default_names_shared_across_samples(self):
-        """BB-lite: bare staterror in two samples gets same channel-scoped parameter names."""
-        axes = [{"name": "x", "min": 0.0, "max": 10.0, "nbins": 2}]
-        samples = [
-            {
-                "name": "signal",
-                "data": {"contents": [10.0, 20.0], "errors": [1.0, 2.0]},
-                "modifiers": [
-                    {
-                        "name": "staterror",
-                        "type": "staterror",
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-            {
-                "name": "background",
-                "data": {"contents": [5.0, 8.0], "errors": [0.5, 0.8]},
-                "modifiers": [
-                    {
-                        "name": "staterror",
-                        "type": "staterror",
-                        "constraint": "Gauss",
-                    }
-                ],
-            },
-        ]
-        channel = HistFactoryDistChannel(
-            name="SR",
-            axes=axes,
-            samples=samples,
-        )
-        expected = ["staterror_SR_bin0", "staterror_SR_bin1"]
-        for sample in channel.samples:
-            for mod in sample.modifiers:
-                if isinstance(mod, StatErrorModifier):
-                    assert mod.parameters == expected
-
-
-class TestBarlowBeestonLiteVectorizedConstraint:
-    """The channel-level BB-lite constraint builds ONE constraint distribution
-    per channel call (vectorized over bins), not one scalar distribution per
-    bin.  Structural regression test for the #230 review perf item."""
-
-    N_BINS = 8
-
-    @pytest.mark.parametrize("constraint_type", ["Gauss", "Poisson"])
-    def test_builds_one_dist_per_call(self, monkeypatch, constraint_type):
-        dist_cls = GaussianDist if constraint_type == "Gauss" else PoissonDist
-        calls = {"count": 0}
-        original_init = dist_cls.__init__
-
-        def wrapped(self, *args, **kwargs):
-            calls["count"] += 1
-            original_init(self, *args, **kwargs)
-
-        monkeypatch.setattr(dist_cls, "__init__", wrapped)
-
-        params = [f"gamma_bin{i}" for i in range(self.N_BINS)]
-        axes = [
-            {"name": "x", "min": 0.0, "max": float(self.N_BINS), "nbins": self.N_BINS}
-        ]
-        samples = [
-            {
-                "name": "signal",
-                "data": {
-                    "contents": [10.0 + i for i in range(self.N_BINS)],
-                    "errors": [1.0 + 0.1 * i for i in range(self.N_BINS)],
-                },
-                "modifiers": [
-                    {
-                        "name": "stat_error",
-                        "type": "staterror",
-                        "parameters": params,
-                        "constraint": constraint_type,
-                    }
-                ],
-            }
-        ]
-        channel = HistFactoryDistChannel(
-            name="test_channel",
-            axes=axes,
-            samples=samples,
-            barlow_beeston_method="lite",
-        )
-        context = Context({p: pt.constant(1.0, dtype="float64") for p in params})
-
-        channel._make_barlow_beeston_lite_constraint(context)
-        assert calls["count"] == 1
-
-        calls["count"] = 0
-        channel._make_barlow_beeston_lite_log_constraint(context)
-        assert calls["count"] == 1
-
-
 MULT_POLY6_EXP = {"type": "mult", "in": "poly6", "out": "exp"}
 ADD_POLY6_POLY1 = {"type": "add", "in": "poly6", "out": "poly1"}
 ADD_POLY1 = {"type": "add", "in": "poly1", "out": None}
@@ -2839,13 +1802,13 @@ class TestChannelDefaultInterpolation:
         normsys = {
             "name": "ns",
             "type": "normsys",
-            "parameter": "alpha_ns",
+            "parameters": ["alpha_ns"],
             "data": {"hi": 1.2, "lo": 0.7},
         }
         histosys = {
             "name": "hs",
             "type": "histosys",
-            "parameter": "alpha_hs",
+            "parameters": ["alpha_hs"],
             "data": {
                 "hi": {"contents": [12.0, 21.0]},
                 "lo": {"contents": [9.0, 18.5]},

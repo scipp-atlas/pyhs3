@@ -140,12 +140,12 @@ HistFactory
    :toctree: _generated/
    :nosignatures:
 
+   HistFactoryPrediction
    samples.Sample
    samples.Samples
    data.SampleData
    modifiers.Modifier
    modifiers.ModifierData
-   modifiers.HasConstraint
    modifiers.ParameterModifier
    modifiers.InterpolatedModifier
    modifiers.ParametersModifier
@@ -153,15 +153,11 @@ HistFactory
    modifiers.NormSysModifier
    modifiers.HistoSysModifier
    modifiers.ShapeFactorModifier
-   modifiers.ShapeSysModifier
    modifiers.StatErrorModifier
    modifiers.NormSysData
    modifiers.HistoSysData
    modifiers.HistoSysDataContents
-   modifiers.ShapeSysData
-   modifiers.StatErrorData
    modifiers.Modifiers
-   modifiers.gamma_constraint
    interpolations.Interpolation
 
 Axes
@@ -299,7 +295,6 @@ Exceptions
    AnalysisParameterError
    MissingInitialValueError
    UnknownParameterOfInterestError
-   UnconstrainedParameterError
    DuplicateEntityError
    custom_error_msg
 

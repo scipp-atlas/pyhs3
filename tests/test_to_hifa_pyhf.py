@@ -66,10 +66,22 @@ def normalized(spec: dict[str, Any]) -> dict[str, Any]:
     bin, ``fixed: false``, and, except for ``lumi``, ``auxdata``, ``sigmas``
     and ``factors`` (``from_hifa`` accepts only the values pyhf derives, so
     they hold no information). Entries naming no parameter of the model, and
-    entries left with only a name, are dropped.
+    entries left with only a name, are dropped. A ``shapesys`` bin pyhf fixes
+    (no positive yield or uncertainty) has uncertainty 0: HS3 gives it no
+    constraint, so its uncertainty holds no information.
     """
     types = modifier_types(spec)
     result = copy.deepcopy(spec)
+    for channel in result["channels"]:
+        for sample in channel["samples"]:
+            for modifier in sample["modifiers"]:
+                if modifier["type"] == "shapesys":
+                    modifier["data"] = [
+                        delta if nu > 0 and delta > 0 else 0.0
+                        for nu, delta in zip(
+                            sample["data"], modifier["data"], strict=True
+                        )
+                    ]
     for measurement in result["measurements"]:
         entries: dict[str, dict[str, Any]] = {}
         for entry in measurement["config"]["parameters"]:

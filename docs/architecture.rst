@@ -150,7 +150,12 @@ Expression Parsing
 
 ``src/pyhs3/generic_parse.py`` turns the expression strings of generic
 functions and distributions into PyTensor ops. This allows users to specify
-custom mathematical expressions in HS3 JSON.
+custom mathematical expressions in HS3 JSON. The module checks each expression
+token by token against the HS3 grammar and rewrites the grammar's C-style
+operators (``^``, ``&&``, ``===``, ...) as Python operators of the same
+precedence. SymPy's parser then builds the expression, after a check of the code
+it generates and a rewrite of the comparison and logical operators into named
+functions. ``sympy.lambdify`` maps those functions to PyTensor ops.
 
 HistFactory Support
 -------------------

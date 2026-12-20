@@ -231,6 +231,27 @@ class TestInputShapeValidation:
 
         assert value == pytest.approx(expected, rel=1e-12)
 
+    @pytest.mark.parametrize("method", ["pdf_unsafe", "logpdf_unsafe"])
+    def test_unsafe_variants_promote_a_float_for_a_vector_parameter(
+        self, simple_workspace, method
+    ):
+        """A float for a vector input evaluates as a length-1 vector.
+
+        Passing a 0-d array to the vector input of a ``trust_input`` function
+        made the C backend read a 0-d buffer as a vector and crash the
+        interpreter (https://github.com/scipp-atlas/pyhs3/issues/445).
+        """
+        simple_workspace.parameter_points[0]["x"].kind = pt.vector
+        with pytest.warns(UserWarning, match="kind override vector"):
+            model = simple_workspace.model(0)
+        unsafe = getattr(model, method)
+
+        value = unsafe("gauss", x=1.5, mu=0.0, sigma=1.0)
+
+        np.testing.assert_allclose(
+            value, unsafe("gauss", x=[1.5], mu=0.0, sigma=1.0), rtol=1e-12
+        )
+
     def test_scalar_for_a_vector_parameter_raises(self, simple_workspace):
         simple_workspace.parameter_points[0]["x"].kind = pt.vector
         with pytest.warns(UserWarning, match="kind override vector"):

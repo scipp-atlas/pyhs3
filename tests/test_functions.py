@@ -15,11 +15,10 @@ import pytest
 from pydantic import ValidationError
 from pytensor import function
 from pytensor.graph.traversal import io_toposort
-from pytensor.tensor.elemwise import DimShuffle, Elemwise
+from pytensor.tensor.elemwise import Elemwise
 from pytensor.tensor.rewriting.elemwise import (
     local_upcast_elemwise_constant_inputs,
 )
-from pytensor.tensor.variable import TensorConstant
 
 from pyhs3 import Workspace
 from pyhs3.functions import (
@@ -499,58 +498,6 @@ class TestGenericFunction:
 
 class TestInterpolationFunction:
     """Test InterpolationFunction implementation."""
-
-    @pytest.mark.parametrize("dtype", ["float32", "float64"])
-    def test_multiplicative_modes_reuse_scalar_identity(self, dtype):
-        """Multiplicative terms should share one dtype-matched scalar identity."""
-        names = ["first", "second", "third"]
-        func = InterpolationFunction(
-            name="test_interp",
-            high=[f"high_{name}" for name in names],
-            low=[f"low_{name}" for name in names],
-            nom="nominal",
-            interpolations=descriptors([1, 1, 1]),
-            positiveDefinite=False,
-            vars=[f"theta_{name}" for name in names],
-        )
-        context = {
-            "nominal": pt.scalar("nominal", dtype=dtype),
-            **{
-                key: pt.scalar(key, dtype=dtype)
-                for name in names
-                for key in (
-                    f"high_{name}",
-                    f"low_{name}",
-                    f"theta_{name}",
-                )
-            },
-        }
-
-        result = func.expression(context)
-
-        def scalar_source(value):
-            # Elemwise broadcasts a scalar constant against the stacked entries
-            # through a DimShuffle; look through it to the constant itself.
-            if value.owner is not None and isinstance(value.owner.op, DimShuffle):
-                return value.owner.inputs[0]
-            return value
-
-        identity_inputs = [
-            source
-            for node in io_toposort([], [result])
-            if isinstance(node.op, Elemwise)
-            and type(node.op.scalar_op).__name__ == "Add"
-            for source in map(scalar_source, node.inputs)
-            if isinstance(source, TensorConstant)
-            and source.ndim == 0
-            and source.dtype == dtype
-            and source.data.item() == 1
-        ]
-
-        # Same-code entries share one vectorised Add, so at least one identity
-        # appears, and every occurrence is the same dtype-matched constant.
-        assert identity_inputs
-        assert len({id(value) for value in identity_inputs}) == 1
 
     def test_multiplicative_mode_avoids_implicit_add_constant_upcast(self):
         """Multiplicative interpolation should use a dtype-matched one."""

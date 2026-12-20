@@ -1088,6 +1088,31 @@ class TestHS3ExpressionGrammar:
             _evaluate(expr_str, x=1.0)
 
     @pytest.mark.parametrize(
+        "expr_str",
+        [
+            pytest.param("!x", id="not"),
+            pytest.param("x && TRUE", id="and"),
+            pytest.param("x || TRUE", id="or"),
+        ],
+    )
+    def test_logical_operator_on_integer_is_rejected(self, expr_str):
+        """PyTensor's bitwise ops accept integers; the grammar's logical operators do not."""
+        variable = pt.lscalar("x")
+        with pytest.raises(
+            ExpressionEvaluationError, match="must be boolean, not int64"
+        ):
+            sympy_to_pytensor(parse_expression(expr_str), [variable])
+
+    @pytest.mark.parametrize(
+        ("expr_str", "expected"), [("TRUE", True), ("FALSE", False)]
+    )
+    def test_boolean_literal_alone_stays_boolean(self, expr_str, expected):
+        """A bare ``TRUE`` stays boolean, so a function defined as ``TRUE`` can be a condition."""
+        result = sympy_to_pytensor(parse_expression(expr_str), [])
+        assert result.dtype == "bool"
+        assert result.eval() == expected
+
+    @pytest.mark.parametrize(
         ("expr_str", "expected"),
         [
             pytest.param("ifelse(x > 0, 1, 2)", 1.0, id="comparison"),

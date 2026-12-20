@@ -209,19 +209,36 @@ def _isclose(a: Any, b: Any) -> Any:
     return pt.math.isclose(a, b, rtol=4 * np.finfo(np.float64).eps, atol=0.0)  # type: ignore[no-untyped-call]
 
 
-def _ifelse(condition: Any, if_true: Any, if_false: Any) -> Any:
-    """The grammar's ``ifelse``, elementwise and evaluating both branches.
+def _require_boolean(what: str, *operands: Any) -> None:
+    """Require every operand to be a boolean tensor.
 
-    The condition must be boolean, as the operands of ``!``, ``&&`` and ``||``
-    are; PyTensor's ``switch`` alone would take a nonzero number as true.
+    PyTensor's ``switch`` takes a nonzero number as true, and its ``and_``,
+    ``or_`` and ``invert`` are bitwise, so they accept integers too; the
+    grammar's ``ifelse``, ``&&``, ``||`` and ``!`` take booleans only.
 
     Raises:
-        TypeError: If the condition is not boolean.
+        TypeError: If an operand is not boolean.
     """
-    if condition.dtype != "bool":
-        msg = f"the condition of ifelse must be boolean, not {condition.dtype}"
-        raise TypeError(msg)
+    for operand in operands:
+        if operand.dtype != "bool":
+            msg = f"{what} must be boolean, not {operand.dtype}"
+            raise TypeError(msg)
+
+
+def _ifelse(condition: Any, if_true: Any, if_false: Any) -> Any:
+    """The grammar's ``ifelse``, elementwise and evaluating both branches."""
+    _require_boolean("the condition of ifelse", condition)
     return pt.switch(condition, if_true, if_false)
+
+
+def _logical(symbol: str, op: Callable[..., Any]) -> Callable[..., Any]:
+    """The grammar's logical operator ``symbol``, as PyTensor's ``op`` on booleans."""
+
+    def apply(*operands: Any) -> Any:
+        _require_boolean(f"the operands of {symbol}", *operands)
+        return op(*operands)
+
+    return apply
 
 
 def sympy_to_pytensor(
@@ -261,9 +278,9 @@ def sympy_to_pytensor(
             "acos": pt.math.arccos,
             "atan": pt.math.arctan,
             "ifelse": _ifelse,
-            "and_": pt.math.and_,
-            "or_": pt.math.or_,
-            "invert": pt.math.invert,
+            "and_": _logical("&&", pt.math.and_),
+            "or_": _logical("||", pt.math.or_),
+            "invert": _logical("!", pt.math.invert),
             "isclose": _isclose,
             "notclose": lambda a, b: pt.math.invert(_isclose(a, b)),
             "eq": pt.math.eq,
@@ -305,9 +322,12 @@ def sympy_to_pytensor(
 
         # Handle case where result is a constant (not a PyTensor variable);
         # float64 explicitly, since PyTensor infers float32 or int8 for a
-        # number those represent exactly (1.5, 3)
+        # number those represent exactly (1.5, 3). A bare TRUE or FALSE stays
+        # boolean, so that a function defined by it can be a condition.
         if not isinstance(result, pt.variable.TensorVariable):
-            result = pt.constant(result, dtype="float64")
+            result = pt.constant(
+                result, dtype="bool" if isinstance(result, bool) else "float64"
+            )
 
         return cast(pt.variable.TensorVariable[TensorType, Any], result)
 

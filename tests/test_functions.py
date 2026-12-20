@@ -887,7 +887,7 @@ class TestInterpolationFunction:
 
     def test_interpolation_function_undefined_descriptor(self):
         """A descriptor the spec leaves undefined fails validation."""
-        with pytest.raises(ValidationError, match="not defined by HS3"):
+        with pytest.raises(ValidationError, match="not supported"):
             InterpolationFunction(
                 name="bad_interp",
                 high=["high1", "high2"],
@@ -902,8 +902,8 @@ class TestInterpolationFunction:
             )
 
     def test_interpolation_function_unimplemented_descriptor(self):
-        """A valid descriptor pyhs3 cannot evaluate raises NotImplementedError."""
-        with pytest.raises(NotImplementedError, match="does not implement"):
+        """A valid descriptor pyhs3 cannot evaluate fails validation."""
+        with pytest.raises(ValidationError, match="not supported"):
             InterpolationFunction(
                 name="bad_interp",
                 high=["high_var"],

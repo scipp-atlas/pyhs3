@@ -321,8 +321,13 @@ InterpolationShape = Literal["poly1", "poly2", "poly6", "exp"]
 
 #: The combinations of ``(type, in, out)`` pyhs3 evaluates, each with the
 #: helper that gives ``nom + I`` (``add``) or ``nom * I`` (``mult``).  They are
-#: the six worked examples of the HS3 v0.3 HistFactory chapter.  For ``mult``
-#: the helper is evaluated in ratio space (nominal 1), where ``nom * I = I``.
+#: the six worked examples of the HS3 v0.3 HistFactory chapter, and the two
+#: ``out`` functions of the same kind as a two-piece ``in`` function: by steps
+#: 3 and 5 of the chapter's rule, continuity of the value and of the first
+#: derivative at :math:`\pm 1` fixes both parameters of such an ``out``
+#: function to the ``in`` piece continued, the response of ``out: null``.  For
+#: ``mult`` the helper is evaluated in ratio space (nominal 1), where
+#: ``nom * I = I``.
 _RESPONSES: dict[
     tuple[str, str, str | None],
     Callable[[TensorVar, TensorVar, TensorVar, TensorVar], TensorVar],
@@ -333,32 +338,9 @@ _RESPONSES: dict[
     ("add", "poly6", "poly1"): interpolate_poly6,
     ("mult", "poly6", "exp"): interpolate_code4,
     ("mult", "poly6", "poly1"): interpolate_poly6,
+    ("add", "poly1", "poly1"): interpolate_lin,
+    ("mult", "exp", "exp"): interpolate_exp,
 }
-
-
-def _undefined_reason(type_: str, in_: str, out: str | None) -> str | None:
-    """Why the spec's rule leaves ``(type, in, out)`` undefined, or ``None`` if it defines it.
-
-    Follows the five-step rule of the HS3 v0.3 HistFactory chapter: a
-    combination is undefined when parameters are left free after the
-    continuity conditions, or when the conditions have no solution.
-    """
-    if out == "poly6":
-        return (
-            "poly6 as out function has parameters left free after the "
-            "continuity conditions"
-        )
-    if type_ == "add" and (in_ == "exp" or (in_ == "poly6" and out == "exp")):
-        # An exponential in function, or the exponential out function that a
-        # poly6 in function requires to reach I(0) at theta=0, would have to
-        # take the value 0.
-        return "an exponential cannot pass through I(0)=0 of type add"
-    if in_ == "poly6" and out in (None, "poly2"):
-        return (
-            f"poly6 as in function with out {out!r} has parameters left free "
-            "after the continuity conditions"
-        )
-    return None
 
 
 class Interpolation(BaseModel):
@@ -371,10 +353,11 @@ class Interpolation(BaseModel):
     extrapolating function for :math:`|\theta| \geq 1`, or ``None`` to
     continue the ``in`` function.
 
-    A combination the spec's rule leaves undefined fails validation. pyhs3
-    evaluates the six combinations the spec works out, which are the
-    combinations ROOT and pyhf use; any other valid combination raises
-    :class:`NotImplementedError` rather than being replaced by another.
+    pyhs3 evaluates the six combinations the spec works out, which are the
+    combinations ROOT and pyhf use, and two that give the same responses as
+    two of them. Any other combination, whether the spec's rule leaves it
+    undefined or pyhs3 does not implement it, fails validation rather than
+    being replaced by another.
 
     The six, with the ROOT interpolation code each corresponds to:
 
@@ -384,6 +367,12 @@ class Interpolation(BaseModel):
     - ``{"type": "add", "in": "poly6", "out": "poly1"}``: code 4
     - ``{"type": "mult", "in": "poly6", "out": "exp"}``: code 5
     - ``{"type": "mult", "in": "poly6", "out": "poly1"}``: code 6
+
+    The two with an ``out`` function of the same kind as the ``in`` function,
+    which the spec's rule makes the ``in`` function continued:
+
+    - ``{"type": "add", "in": "poly1", "out": "poly1"}``: the response of code 0
+    - ``{"type": "mult", "in": "exp", "out": "exp"}``: the response of code 1
 
     HS3 Reference:
         `HistFactory, HS3 v0.3
@@ -400,21 +389,17 @@ class Interpolation(BaseModel):
 
     @model_validator(mode="after")
     def _check_combination(self) -> Interpolation:
-        """Reject undefined combinations, and refuse the ones pyhs3 cannot evaluate."""
-        descriptor = f"{{type: {self.type}, in: {self.in_}, out: {self.out}}}"
-        reason = _undefined_reason(self.type, self.in_, self.out)
-        if reason is not None:
-            msg = f"Interpolation {descriptor} is not defined by HS3 v0.3: {reason}"
-            raise ValueError(msg)
+        """Reject a combination pyhs3 does not evaluate."""
         if (self.type, self.in_, self.out) not in _RESPONSES:
             implemented = ", ".join(
                 f"{{type: {t}, in: {i}, out: {o}}}" for t, i, o in _RESPONSES
             )
             msg = (
-                f"Interpolation {descriptor} is valid HS3 v0.3, but pyhs3 does "
-                f"not implement it. Implemented: {implemented}"
+                f"Interpolation {{type: {self.type}, in: {self.in_}, out: "
+                f"{self.out}}} is not supported (undefined by HS3 v0.3 or not "
+                f"implemented by pyhs3). Implemented: {implemented}"
             )
-            raise NotImplementedError(msg)
+            raise ValueError(msg)
         return self
 
     @model_serializer(mode="wrap")

@@ -845,15 +845,31 @@ class TestModifierSettings:
             "interpcode": "code1"
         }
 
-    def test_interpolation_without_pyhf_code_raises(self):
+    @pytest.mark.parametrize(
+        ("modifier", "interpolation"),
+        [
+            pytest.param(
+                NORMSYS, {"type": "add", "in": "poly1", "out": None}, id="normsys-code0"
+            ),
+            pytest.param(
+                NORMSYS, {"type": "mult", "in": "exp", "out": "exp"}, id="mult-exp-exp"
+            ),
+            pytest.param(
+                HISTOSYS,
+                {"type": "add", "in": "poly1", "out": "poly1"},
+                id="add-poly1-poly1",
+            ),
+        ],
+    )
+    def test_interpolation_without_pyhf_code_raises(self, modifier, interpolation):
         """A descriptor that no pyhf code of the modifier type gives cannot convert."""
-        hs3 = hs3_of(make_spec([NORMSYS]))
-        sample(hs3, "background", "model_SR")["modifiers"][0]["interpolation"] = {
-            "type": "add",
-            "in": "poly1",
-            "out": None,
-        }
-        with pytest.raises(ValueError, match="no pyhf normsys interpolation code"):
+        hs3 = hs3_of(make_spec([modifier]))
+        sample(hs3, "background", "model_SR")["modifiers"][0]["interpolation"] = (
+            interpolation
+        )
+        with pytest.raises(
+            ValueError, match=f"no pyhf {modifier['type']} interpolation code"
+        ):
             hifa_modifier_settings(Workspace(**hs3))
 
     def test_histosys_code2_warns(self, caplog):

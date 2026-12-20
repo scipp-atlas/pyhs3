@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
@@ -486,11 +487,15 @@ class Workspace(BaseModel):
         The walk covers the structural dependency graph only, so it needs no
         expression to be built.
         """
-        graph, _, _ = build_dependency_graph(
-            parameterset,
-            self.functions or Functions(),
-            self.distributions or Distributions(),
-        )
+        # The walk creates the entities' cached constant tensors, which the
+        # model's graph reuses; like that graph (see Model), they carry no
+        # creation tracebacks.
+        with config.change_flags(traceback__limit=0):
+            graph, _, _ = build_dependency_graph(
+                parameterset,
+                self.functions or Functions(),
+                self.distributions or Distributions(),
+            )
         roots = [name for name in likelihood.distribution_names() if name in graph]
         return {
             graph[idx]["name"]

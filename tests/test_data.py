@@ -850,7 +850,8 @@ class TestDataAxesV03:
     def test_unbinned_data_rejects_value_and_const(self, field):
         """Data axes define observable domains, never fit parameters."""
         with pytest.raises(
-            ValidationError, match=f"must not contain '{next(iter(field))}'"
+            ValidationError,
+            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
         ):
             UnbinnedData(
                 name="d",
@@ -863,7 +864,8 @@ class TestDataAxesV03:
     )
     def test_binned_data_rejects_value_and_const(self, field):
         with pytest.raises(
-            ValidationError, match=f"must not contain '{next(iter(field))}'"
+            ValidationError,
+            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
         ):
             BinnedData(
                 name="d",
@@ -939,7 +941,9 @@ class TestDataAxesV03:
 
     def test_binned_data_irregular_axis_rejects_min_max(self):
         """HS3 v0.3 documents must not contain min or max alongside edges."""
-        with pytest.raises(ValidationError, match="must not contain 'min'"):
+        with pytest.raises(
+            ValidationError, match="min\n  Extra inputs are not permitted"
+        ):
             BinnedData(
                 name="d",
                 contents=[1.0, 2.0],

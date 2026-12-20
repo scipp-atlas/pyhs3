@@ -14,7 +14,7 @@ https://github.com/hep-statistics-serialization-standard/hep-statistics-serializ
 from __future__ import annotations
 
 from itertools import pairwise
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any
 
 import hist
 import numpy as np
@@ -35,30 +35,14 @@ class Axis(NamedModel):
     """
     Base axis specification for data coordinates.
 
-    Each subclass lists in ``forbidden_fields`` the fields that the HS3
-    standard does not permit on that type of axis; validation rejects an
-    input mapping that contains any of them, since the type of an axis is
-    determined structurally by its fields.
+    The type of an axis is determined structurally by its fields, so each
+    type of axis rejects any field it does not define.
 
     Attributes:
         name: Name of the axis/variable
     """
 
-    forbidden_fields: ClassVar[tuple[str, ...]] = ()
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_forbidden_fields(cls, data: Any) -> Any:
-        """Reject fields the HS3 standard does not permit on this type of axis."""
-        if isinstance(data, dict):
-            for field in cls.forbidden_fields:
-                if field in data:
-                    msg = (
-                        f"{cls.__name__} '{data.get('name')}' must not contain "
-                        f"'{field}'"
-                    )
-                    raise ValueError(msg)
-        return data
+    model_config = ConfigDict(extra="forbid")
 
 
 def _check_nbins(axis: Axis, nbins: int) -> None:
@@ -112,13 +96,6 @@ class RegularAxis(BoundedAxis):
         nbins: Number of bins (for regular binning)
     """
 
-    forbidden_fields: ClassVar[tuple[str, ...]] = (
-        "edges",
-        "categories",
-        "value",
-        "const",
-    )
-
     nbins: int = Field(repr=False)
 
     @model_validator(mode="after")
@@ -157,15 +134,6 @@ class IrregularAxis(Axis):
         name: Name of the axis/variable
         edges: Bin edges array (length n+1)
     """
-
-    forbidden_fields: ClassVar[tuple[str, ...]] = (
-        "min",
-        "max",
-        "nbins",
-        "categories",
-        "value",
-        "const",
-    )
 
     edges: list[float] = Field(repr=False)
 
@@ -285,14 +253,6 @@ class UnbinnedAxis(ContinuousAxis):
         max: Maximum value (optional, defaults to +inf)
     """
 
-    forbidden_fields: ClassVar[tuple[str, ...]] = (
-        "nbins",
-        "edges",
-        "categories",
-        "value",
-        "const",
-    )
-
     def to_hist(self) -> Any:
         """
         Convert this axis to a hist.axis object.
@@ -322,15 +282,6 @@ class CategoricalAxis(Axis):
         name: Name of the axis/variable
         categories: Unique names of the allowed states
     """
-
-    forbidden_fields: ClassVar[tuple[str, ...]] = (
-        "min",
-        "max",
-        "nbins",
-        "edges",
-        "value",
-        "const",
-    )
 
     categories: list[str] = Field(repr=False)
 
@@ -374,15 +325,6 @@ class FixedAxis(Axis):
         name: Name of the parameter
         value: The value of the parameter
     """
-
-    forbidden_fields: ClassVar[tuple[str, ...]] = (
-        "min",
-        "max",
-        "nbins",
-        "edges",
-        "categories",
-        "const",
-    )
 
     value: float = Field(repr=False)
 
@@ -442,8 +384,6 @@ class DomainCoordinateAxis(ContinuousAxis):
         >>> axis
         DomainCoordinateAxis(x ∈ [0, 10])
     """
-
-    forbidden_fields: ClassVar[tuple[str, ...]] = ("categories", "value", "const")
 
     nbins: int | None = Field(default=None, repr=False, exclude_if=lambda v: v is None)
     edges: list[float] | None = Field(

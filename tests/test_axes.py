@@ -40,12 +40,12 @@ def make_binned_axis(**kwargs):
 class TestAxis:
     """Tests for the base Axis class."""
 
-    def test_axis_creation_with_bounds(self):
-        """Test Axis creation with required min/max bounds."""
-        axis = Axis(name="test_var", min=0.0, max=10.0)
-        assert axis.name == "test_var"
-        assert not hasattr(axis, "min")
-        assert not hasattr(axis, "max")
+    def test_axis_rejects_fields_it_does_not_define(self):
+        """An axis is typed by its fields, so a field of another axis type is an error."""
+        with pytest.raises(
+            ValidationError, match="min\n  Extra inputs are not permitted"
+        ):
+            Axis(name="test_var", min=0.0, max=10.0)
 
 
 class TestBoundedAxis:
@@ -145,7 +145,8 @@ class TestUnbinnedAxis:
     def test_unbinned_axis_rejects_non_continuous_fields(self, field):
         """A continuous data axis carries no binning, categories, value or const."""
         with pytest.raises(
-            ValidationError, match=f"must not contain '{next(iter(field))}'"
+            ValidationError,
+            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
         ):
             UnbinnedAxis(name="x", min=0.0, max=5.0, **field)
 
@@ -254,7 +255,8 @@ class TestFixedAxis:
     def test_fixed_axis_rejects_other_fields(self, field):
         """A fixed axis must not contain min, max, nbins, edges or categories."""
         with pytest.raises(
-            ValidationError, match=f"must not contain '{next(iter(field))}'"
+            ValidationError,
+            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
         ):
             FixedAxis(name="x", value=0.0, **field)
 
@@ -300,7 +302,8 @@ class TestCategoricalAxis:
     )
     def test_categorical_axis_rejects_other_fields(self, field):
         with pytest.raises(
-            ValidationError, match=f"must not contain '{next(iter(field))}'"
+            ValidationError,
+            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
         ):
             CategoricalAxis(name="channel", categories=["SR"], **field)
 
@@ -369,7 +372,8 @@ class TestRegularAxisForbiddenFields:
     )
     def test_regular_axis_rejects_field(self, field):
         with pytest.raises(
-            ValidationError, match=f"must not contain '{next(iter(field))}'"
+            ValidationError,
+            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
         ):
             RegularAxis(name="x", min=0.0, max=1.0, nbins=2, **field)
 
@@ -421,7 +425,8 @@ class TestIrregularAxis:
     def test_irregular_axis_rejects_min_max(self, field):
         """HS3 v0.3 documents must not contain min or max alongside edges."""
         with pytest.raises(
-            ValidationError, match=f"must not contain '{next(iter(field))}'"
+            ValidationError,
+            match=f"{next(iter(field))}\n  Extra inputs are not permitted",
         ):
             IrregularAxis.model_validate(
                 {"name": "x", "edges": [0.0, 5.0, 10.0], **field}
@@ -904,12 +909,16 @@ class TestDomainAxisStructuralTyping:
 
     def test_fixed_axis_with_bounds_rejected(self):
         """A fixed axis must not contain min or max."""
-        with pytest.raises(ValidationError, match="must not contain 'min'"):
+        with pytest.raises(
+            ValidationError, match="min\n  Extra inputs are not permitted"
+        ):
             domain_axis_adapter.validate_python({"name": "p", "value": 0.0, "min": 0.0})
 
     def test_const_rejected(self):
         """A constant parameter is a fixed axis with ``value``; ``const`` is not an axis field."""
-        with pytest.raises(ValidationError, match="must not contain 'const'"):
+        with pytest.raises(
+            ValidationError, match="const\n  Extra inputs are not permitted"
+        ):
             domain_axis_adapter.validate_python({"name": "p", "const": True})
 
 

@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from pyhs3.axes import BinnedAxis, UnbinnedAxis
+from pyhs3.axes import BinnedDataAxis, CategoricalAxis, UnbinnedAxis, UnbinnedDataAxis
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.exceptions import custom_error_msg
 
@@ -119,15 +119,18 @@ class UnbinnedData(Datum):
     Attributes:
         name: Custom string identifier
         type: Must be "unbinned"
-        entries: Array of coordinate arrays for each data point
-        axes: Axis specifications defining coordinate system (UnbinnedAxis with required min/max)
+        entries: Array of coordinate arrays for each data point; the column of
+            a categorical axis holds one of its ``categories`` per entry
+        axes: Axis specifications defining coordinate system: continuous
+            (:class:`~pyhs3.axes.UnbinnedAxis`, optional bounds) or
+            :class:`~pyhs3.axes.CategoricalAxis`
         weights: Optional weights for each entry
         entries_uncertainties: Optional uncertainties for each coordinate
     """
 
     type: Literal["unbinned"] = Field(default="unbinned", repr=False)
-    entries: list[list[float]] = Field(..., repr=False)
-    axes: list[UnbinnedAxis] = Field(..., repr=False)
+    entries: list[list[float | str]] = Field(..., repr=False)
+    axes: list[UnbinnedDataAxis] = Field(..., repr=False)
     weights: list[float] | None = Field(default=None, repr=False)
     entries_uncertainties: list[list[float]] | None = Field(default=None, repr=False)
 
@@ -170,7 +173,28 @@ class UnbinnedData(Datum):
                     )
                     raise ValueError(msg)
 
+            self._check_entry_types()
+
         return self
+
+    def _check_entry_types(self) -> None:
+        """Require a category string in categorical columns and a number elsewhere.
+
+        Raises ``ValueError`` rather than ``TypeError`` for a wrong type, since
+        pydantic turns only ``ValueError`` into a validation error.
+        """
+        for i, entry in enumerate(self.entries):
+            for axis, value in zip(self.axes, entry, strict=True):
+                if isinstance(axis, CategoricalAxis):
+                    if not isinstance(value, str):
+                        msg = f"Entry[{i}] column '{axis.name}' must hold a category string, got {value!r}"
+                        raise ValueError(msg)  # noqa: TRY004
+                    if value not in axis.categories:
+                        msg = f"Entry[{i}] column '{axis.name}': {value!r} is not one of the categories {axis.categories}"
+                        raise ValueError(msg)
+                elif isinstance(value, str):
+                    msg = f"Entry[{i}] column '{axis.name}' must hold a number, got {value!r}"
+                    raise ValueError(msg)  # noqa: TRY004
 
     @property
     def weighted_entries(self) -> np.ndarray:
@@ -210,7 +234,7 @@ class UnbinnedData(Datum):
         matplotlib or other visualization tools.
 
         Args:
-            nbins: Number of bins to use for each axis (default: 50)
+            nbins: Number of bins to use for each continuous axis (default: 50)
 
         Returns:
             hist.Hist: Histogram representation with:
@@ -232,10 +256,14 @@ class UnbinnedData(Datum):
         """
         # Convert axes to hist.axis objects
         # UnbinnedAxis doesn't have to_hist(), so create Regular axes manually
-        hist_axes = [
-            hist.axis.Regular(nbins, axis.min, axis.max, name=axis.name)
-            for axis in self.axes
-        ]
+        hist_axes: list[hist.axis.Regular | hist.axis.StrCategory] = []
+        for axis in self.axes:
+            if isinstance(axis, CategoricalAxis):
+                hist_axes.append(axis.to_hist())
+            else:
+                hist_axes.append(
+                    hist.axis.Regular(nbins, axis.min, axis.max, name=axis.name)
+                )
 
         # Create histogram with appropriate storage
         storage = (
@@ -269,13 +297,15 @@ class BinnedData(Datum):
         name: Custom string identifier
         type: Must be "binned"
         contents: Bin contents array
-        axes: Axis specifications defining binning (BinnedAxis with binning info)
+        axes: Axis specifications defining binning: binned
+            (:class:`~pyhs3.axes.RegularAxis`, :class:`~pyhs3.axes.IrregularAxis`)
+            or :class:`~pyhs3.axes.CategoricalAxis`, one bin per category
         uncertainty: Optional uncertainty specification
     """
 
     type: Literal["binned"] = Field(default="binned", repr=False)
     contents: list[float] = Field(..., repr=False)
-    axes: list[BinnedAxis] = Field(..., repr=False)
+    axes: list[BinnedDataAxis] = Field(..., repr=False)
     uncertainty: GaussianUncertainty | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
@@ -339,7 +369,8 @@ class BinnedData(Datum):
         )
         h = hist.Hist(*hist_axes, storage=storage)
 
-        # Calculate shape from axes
+        # Calculate shape from axes; contents are flattened row-major (last
+        # axis fastest, HS3 v0.3 section 3.5), which is numpy's C order.
         shape = tuple(axis.nbins for axis in self.axes)
 
         # Reshape contents for assignment

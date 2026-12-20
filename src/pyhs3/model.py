@@ -1174,7 +1174,7 @@ class Model:
         return constant
 
     def _build_parameter_node(self, node_name: str, context: Context) -> TensorVar:
-        """Build a parameter node: baked constant (const=True) or free variable.
+        """Build a parameter node: baked constant (const=True or a fixed axis) or free variable.
 
         Domain bounds are not applied to a free variable; they reach the
         minimizer through :attr:`pyhs3.compiled.CompiledNLL.bounds`.
@@ -1183,11 +1183,24 @@ class Model:
         if baked is not None:
             return baked
 
+        if node_name in self.context.categories:
+            msg = (
+                f"Cannot build a model with the categorical parameter '{node_name}': "
+                f"categorical parameters are parsed and validated, but not supported "
+                f"in a model."
+            )
+            raise NotImplementedError(msg)
+
         param_point = self.context.parameter_set.get(node_name)
-        if param_point and param_point.const:
+        # A fixed axis of the domain makes a parameter const at its value
+        # (HS3 v0.3 section 2.5), as does const=True in the parameter point.
+        const_value = self.context.fixed.get(node_name)
+        if const_value is None and param_point and param_point.const:
+            const_value = float(param_point.value)
+        if const_value is not None:
             # Bake as a compile-time constant so it is invisible to
             # explicit_graph_inputs and JAX transpilation.
-            val = np.float64(param_point.value)
+            val = np.float64(const_value)
             self._warn_outside_domain(node_name, val, "has const=True with value")
             return pt.constant(val, name=node_name)
 

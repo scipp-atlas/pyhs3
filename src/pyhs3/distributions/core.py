@@ -23,7 +23,11 @@ from pytensor.tensor.shape import specify_shape
 
 from pyhs3.base import Evaluable
 from pyhs3.context import Context
-from pyhs3.normalization import gauss_legendre_integral, substitute_variable
+from pyhs3.normalization import (
+    gauss_legendre_integral,
+    require_finite_bounds,
+    substitute_variable,
+)
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)
@@ -338,8 +342,12 @@ class Distribution(Evaluable, ABC):
 
         Raises:
             NotImplementedError: If more than one observable matches (multi-dimensional
-                normalization is not yet supported).
+                normalization is not yet supported), or if an observable's
+                domain is unbounded on either side.
         """
+        for obs_name, lower, upper in matching:
+            require_finite_bounds(self.name, obs_name, lower, upper)
+
         # Single observable: try analytical integral first
         if len(matching) == 1:
             obs_name, lower, upper = matching[0]

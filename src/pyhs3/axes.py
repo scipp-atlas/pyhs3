@@ -1,15 +1,20 @@
 """
 HS3 Axis implementations.
 
-Provides Pydantic classes for handling HS3 axis specifications
-including unbinned axes (with min/max bounds) and binned axes
-(with regular or irregular binning).
+Provides Pydantic classes for handling HS3 axis specifications: continuous
+axes (with optional min/max bounds), binned axes (with regular or irregular
+binning), categorical axes, and the fixed axes of domains.
+
+The type of an axis follows from its fields, see
+https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.5_axes.md
+and, for domains,
+https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.5_domains.md.
 """
 
 from __future__ import annotations
 
 from itertools import pairwise
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 import hist
 import numpy as np
@@ -17,7 +22,9 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    PositiveInt,
     Tag,
+    field_validator,
     model_validator,
 )
 
@@ -29,9 +36,14 @@ class Axis(NamedModel):
     """
     Base axis specification for data coordinates.
 
+    The type of an axis is determined structurally by its fields, so each
+    type of axis rejects any field it does not define.
+
     Attributes:
         name: Name of the axis/variable
     """
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class BoundedAxis(Axis):
@@ -56,56 +68,6 @@ class BoundedAxis(Axis):
         return self
 
 
-class UnbinnedAxis(BoundedAxis):
-    """
-    Axis for unbinned data with required finite bounds.
-
-    Attributes:
-        name: Name of the axis/variable
-        min: Minimum value (required, inherited from BoundedAxis)
-        max: Maximum value (required, inherited from BoundedAxis)
-    """
-
-    def to_hist(self) -> Any:
-        """
-        Convert this axis to a hist.axis object.
-
-        This is a base implementation that should be overridden by subclasses
-        that have specific binning information (like BinnedAxis).
-
-        Returns:
-            A hist.axis object
-
-        Raises:
-            ValueError: If axis has insufficient binning information
-        """
-        msg = f"UnbinnedAxis '{self.name}' does not have binning information for histogram conversion"
-        raise ValueError(msg)
-
-
-class ConstantAxis(Axis):
-    """
-    Axis for constant data.
-
-    Alias for Axis with required const field.
-
-    As a domain axis, this currently has no effect on model construction:
-    :meth:`~pyhs3.domains.Domain.get` returns the unbounded default for any
-    axis that isn't a :class:`DomainCoordinateAxis`, so a parameter named by
-    a ``ConstantAxis`` is treated as unbounded, the same as one the domain
-    doesn't name at all. To fix a parameter's value, set ``const=True`` on
-    its :class:`~pyhs3.parameter_points.ParameterPoint` instead.
-
-    Attributes:
-        name: Name of the axis/variable
-        const: true (required)
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    const: Literal[True] = Field(True, repr=False, init=False)
-
-
 class RegularAxis(BoundedAxis):
     """
     Attributes:
@@ -115,15 +77,7 @@ class RegularAxis(BoundedAxis):
         nbins: Number of bins (for regular binning)
     """
 
-    nbins: int = Field(repr=False)
-
-    @model_validator(mode="after")
-    def check_binning(self) -> RegularAxis:
-        """Validate that max >= min."""
-        if self.nbins <= 0:
-            msg = f"RegularAxis '{self.name}' must have positive number of bins, got {self.nbins}"
-            raise ValueError(msg)
-        return self
+    nbins: PositiveInt = Field(repr=False)
 
     @property
     def edges(self) -> list[float]:
@@ -146,23 +100,24 @@ class RegularAxis(BoundedAxis):
 
 class IrregularAxis(Axis):
     """
+    Binned axis with irregular binning.
+
+    The first and last edges are the bounds of the domain; ``min`` and
+    ``max`` must not appear alongside ``edges``.
+
     Attributes:
         name: Name of the axis/variable
         edges: Bin edges array (length n+1)
     """
 
-    edges: list[float] = Field(repr=False)
+    edges: list[float] = Field(min_length=2, repr=False)
 
     @model_validator(mode="after")
     def validate_binning(self) -> IrregularAxis:
-        """Ensure proper binning specification for binned data."""
-        if len(self.edges) < 2:
-            msg = f"IrregularAxis '{self.name}' must have at least 2 edges"
-            raise ValueError(msg)
-        # Check that edges are in ascending order
+        """Require the bin edges in strictly ascending order."""
         for prev, curr in pairwise(self.edges):
             if curr <= prev:
-                msg = f"IrregularAxis '{self.name}' edges must be in ascending order"
+                msg = f"{type(self).__name__} '{self.name}' edges must be in ascending order"
                 raise ValueError(msg)
         return self
 
@@ -195,9 +150,149 @@ class IrregularAxis(Axis):
         return hist.axis.Variable(self.edges, name=self.name)
 
 
-class DomainCoordinateAxis(Axis):
+class ContinuousAxis(Axis):
     """
-    Axis for domain coordinates with optional bounds.
+    Axis for a real-valued variable with optional bounds.
+
+    An absent ``min`` (``max``) means the domain is unbounded from below
+    (above); the JSON value ``null`` is not defined for either, see
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.5_axes.md.
+
+    Attributes:
+        name: Name of the axis/variable
+        min: Minimum value (optional, defaults to -inf)
+        max: Maximum value (optional, defaults to +inf)
+    """
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    v_min: float = Field(
+        default=-np.inf, alias="min", repr=False, exclude_if=lambda v: v == -np.inf
+    )
+    v_max: float = Field(
+        default=np.inf, alias="max", repr=False, exclude_if=lambda v: v == np.inf
+    )
+
+    @property
+    def min(self) -> float:
+        """Returns defined minimum or (negative) :data:`np.inf <numpy.inf>`"""
+        return self.v_min
+
+    @property
+    def max(self) -> float:
+        """Returns defined maximum or (positive) :data:`np.inf <numpy.inf>`"""
+        return self.v_max
+
+    @model_validator(mode="after")
+    def check_min_le_max(self) -> ContinuousAxis:
+        """Validate that max >= min when both are provided."""
+        if self.max < self.min:
+            msg = f"{type(self).__name__} '{self.name}': max ({self.max}) must be >= min ({self.min})"
+            raise ValueError(msg)
+        return self
+
+    def __repr__(self) -> str:
+        # Determine interval brackets
+        left_bracket = "[" if self.min > -np.inf else "("
+        right_bracket = "]" if self.max < np.inf else ")"
+
+        # Determine displayed bounds
+        min_str = f"{self.min:g}" if self.min > -np.inf else "-∞"
+        max_str = f"{self.max:g}" if self.max < np.inf else "+∞"
+
+        return f"{type(self).__name__}({self.name} ∈ {left_bracket}{min_str}, {max_str}{right_bracket})"
+
+
+class UnbinnedAxis(ContinuousAxis):
+    """
+    Continuous axis of a data set.
+
+    Data sets define observable domains, never fit parameters, so the axis
+    carries no ``value`` or ``const``; and it carries no binning
+    (``nbins``/``edges``), which would make it a binned axis.
+
+    Attributes:
+        name: Name of the axis/variable
+        min: Minimum value (optional, defaults to -inf)
+        max: Maximum value (optional, defaults to +inf)
+    """
+
+    def to_hist(self) -> Any:
+        """
+        Convert this axis to a hist.axis object.
+
+        This is a base implementation that should be overridden by subclasses
+        that have specific binning information (like BinnedAxis).
+
+        Returns:
+            A hist.axis object
+
+        Raises:
+            ValueError: If axis has insufficient binning information
+        """
+        msg = f"UnbinnedAxis '{self.name}' does not have binning information for histogram conversion"
+        raise ValueError(msg)
+
+
+class CategoricalAxis(Axis):
+    """
+    Axis for a discrete variable taking one of a finite set of named states.
+
+    In binned data, a categorical axis with ``n`` categories behaves like a
+    binned axis with ``n`` bins, the bin index being the position of the
+    category in ``categories``.
+
+    Attributes:
+        name: Name of the axis/variable
+        categories: Unique names of the allowed states
+    """
+
+    categories: list[str] = Field(min_length=1, repr=False)
+
+    @field_validator("categories")
+    @classmethod
+    def check_categories(cls, categories: list[str]) -> list[str]:
+        """Require unique categories."""
+        if len(set(categories)) != len(categories):
+            msg = f"categories must be unique, got {categories}"
+            raise ValueError(msg)
+        return categories
+
+    @property
+    def nbins(self) -> int:
+        """Number of categories, the number of bins of the axis in binned data."""
+        return len(self.categories)
+
+    def to_hist(self) -> hist.axis.StrCategory:
+        """
+        Convert this axis to a hist.axis object.
+
+        Returns:
+            A hist.axis.StrCategory object with the categories in order
+        """
+        return hist.axis.StrCategory(self.categories, name=self.name)
+
+
+class FixedAxis(Axis):
+    """
+    Domain axis fixing a parameter to a single value.
+
+    The parameter is constant at ``value`` and not free; a parameter point
+    used with the domain must not assign it a different value. Fixed axes
+    appear only in domains, see
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.5_domains.md.
+
+    Attributes:
+        name: Name of the parameter
+        value: The value of the parameter
+    """
+
+    value: float = Field(repr=False)
+
+
+class DomainCoordinateAxis(ContinuousAxis):
+    """
+    Continuous axis of a domain, with optional bounds.
 
     Represents a coordinate axis in a parameter domain, where bounds
     may be fully specified, partially specified, or unbounded (infinite).
@@ -240,58 +335,36 @@ class DomainCoordinateAxis(Axis):
         DomainCoordinateAxis(x ∈ [0, 5])
     """
 
-    model_config = ConfigDict(serialize_by_alias=True)
 
-    v_min: float | None = Field(
-        default=None, alias="min", repr=False, exclude_if=lambda v: v is None
-    )
-    v_max: float | None = Field(
-        default=None, alias="max", repr=False, exclude_if=lambda v: v is None
-    )
+def _axis_discriminator(v: Any) -> str | None:
+    """Type an axis by its fields (HS3 v0.3 sections 2.5 and 3.5).
 
-    @property
-    def min(self) -> float:
-        """Returns defined minimum or (negative) :data:`np.inf <numpy.inf>`"""
-        return -np.inf if self.v_min is None else self.v_min
-
-    @property
-    def max(self) -> float:
-        """Returns defined maximum or (positive) :data:`np.inf <numpy.inf>`"""
-        return np.inf if self.v_max is None else self.v_max
-
-    @model_validator(mode="after")
-    def check_min_le_max(self) -> DomainCoordinateAxis:
-        """Validate that max >= min when both are provided."""
-        if self.max < self.min:
-            msg = f"DomainCoordinateAxis '{self.name}': max ({self.max}) must be >= min ({self.min})"
-            raise ValueError(msg)
-        return self
-
-    def __repr__(self) -> str:
-        # Determine interval brackets
-        left_bracket = "[" if self.v_min is not None else "("
-        right_bracket = "]" if self.v_max is not None else ")"
-
-        # Determine displayed bounds
-        min_str = f"{self.v_min:g}" if self.v_min is not None else "-∞"
-        max_str = f"{self.v_max:g}" if self.v_max is not None else "+∞"
-
-        return f"DomainCoordinateAxis({self.name} ∈ {left_bracket}{min_str}, {max_str}{right_bracket})"
-
-
-def _binned_axis_discriminator(v: Any) -> str | None:
+    ``categories`` makes an axis categorical, ``value`` fixed, ``nbins``
+    regular binned and ``edges`` irregular binned; any other axis is
+    continuous.  Each axis union accepts only some of these tags, and
+    pydantic reports any other tag as ``union_tag_invalid``.
+    """
     if isinstance(v, dict):
-        if "edges" in v and "nbins" not in v:
-            return "irregular"
-        if "nbins" in v and "edges" not in v:
+        if "categories" in v:
+            return "categorical"
+        if "value" in v:
+            return "fixed"
+        if "nbins" in v:
             return "regular"
-        return None
+        if "edges" in v:
+            return "irregular"
+        return "continuous"
 
     # Already-constructed model case
-    if isinstance(v, IrregularAxis):
-        return "irregular"
-    if isinstance(v, RegularAxis):
-        return "regular"
+    for tag, cls in (
+        ("categorical", CategoricalAxis),
+        ("fixed", FixedAxis),
+        ("regular", RegularAxis),
+        ("irregular", IrregularAxis),
+        ("continuous", ContinuousAxis),
+    ):
+        if isinstance(v, cls):
+            return tag
 
     return None
 
@@ -301,10 +374,10 @@ BinnedAxis = Annotated[
         Annotated[RegularAxis, Tag("regular")]
         | Annotated[IrregularAxis, Tag("irregular")]
     ),
-    Discriminator(_binned_axis_discriminator),
+    Discriminator(_axis_discriminator),
     custom_error_msg(
         {
-            "union_tag_not_found": "Unknown axis {input}'. You must specify either regular binning (nbins/min/max) or irregular binning (edges).",
+            "union_tag_invalid": "Unknown axis {input}'. You must specify either regular binning (nbins/min/max) or irregular binning (edges).",
             "missing": "{input_value['name']} is missing {loc}",
         }
     ),
@@ -324,7 +397,50 @@ class BinnedAxes(NamedCollection[BinnedAxis]):
         return total
 
 
-type DomainAxis = DomainCoordinateAxis | ConstantAxis
+UnbinnedDataAxis = Annotated[
+    (
+        Annotated[UnbinnedAxis, Tag("continuous")]
+        | Annotated[CategoricalAxis, Tag("categorical")]
+    ),
+    Discriminator(_axis_discriminator),
+    custom_error_msg(
+        {
+            "union_tag_invalid": "An unbinned data set takes continuous or categorical axes, not a {tag} axis.",
+        }
+    ),
+]
+"""Axis of unbinned data, which is continuous or categorical."""
+
+BinnedDataAxis = Annotated[
+    (
+        Annotated[RegularAxis, Tag("regular")]
+        | Annotated[IrregularAxis, Tag("irregular")]
+        | Annotated[CategoricalAxis, Tag("categorical")]
+    ),
+    Discriminator(_axis_discriminator),
+    custom_error_msg(
+        {
+            "union_tag_invalid": "A binned data set takes binned (nbins or edges) or categorical axes, not a {tag} axis.",
+        }
+    ),
+]
+"""Axis of binned data, which is regular binned, irregular binned or categorical."""
+
+
+# A domain axis with nbins or edges remains continuous (HS3 v0.3 section 2.5):
+# the binning is only a default binning, e.g. for plotting, so a regular or
+# irregular binned domain axis bounds a parameter like a continuous one.
+DomainAxis = Annotated[
+    (
+        Annotated[DomainCoordinateAxis, Tag("continuous")]
+        | Annotated[RegularAxis, Tag("regular")]
+        | Annotated[IrregularAxis, Tag("irregular")]
+        | Annotated[FixedAxis, Tag("fixed")]
+        | Annotated[CategoricalAxis, Tag("categorical")]
+    ),
+    Discriminator(_axis_discriminator),
+]
+"""Axis of a domain, which is continuous (optionally with a default binning), fixed or categorical."""
 
 
 class UnbinnedAxes(NamedCollection[UnbinnedAxis]):
@@ -345,7 +461,7 @@ class Axes(NamedCollection[BinnedAxis | UnbinnedAxis]):
 
 class DomainAxes(NamedCollection[DomainAxis]):
     """
-    Collection of BinnedAxis | UnbinnedAxis.
+    Collection of DomainAxis.
     """
 
     root: list[DomainAxis] = Field(default_factory=list)

@@ -11,10 +11,14 @@ Build one with :meth:`pyhs3.Workspace.parameter_context`.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
+from typing import TypeVar
 
-from pyhs3.axes import DomainCoordinateAxis
+from pyhs3.axes import Axis, CategoricalAxis, FixedAxis
 from pyhs3.domains import Domain, ProductDomain
 from pyhs3.parameter_points import ParameterSet
+
+AxisT = TypeVar("AxisT", bound=Axis)
 
 
 @dataclass(frozen=True)
@@ -22,7 +26,11 @@ class ParameterContext:
     """Resolved parameter context: starting values, ``const`` set, bounds and POIs.
 
     The context is fixed when a model is built: ``const`` parameters become
-    graph constants, every other parameter a graph input.
+    graph constants, every other parameter a graph input.  A parameter with
+    a fixed axis (``{"name": ..., "value": ...}``) in the domain is ``const``
+    at that value, whether or not the parameter point lists it; a parameter
+    point that gives it a different value is rejected, see
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.5_domains.md.
 
     Attributes:
         parameter_set: The referenced parameter point (an analysis ``init``
@@ -33,6 +41,12 @@ class ParameterContext:
         parameters_of_interest: Names of the parameters of interest, in the
             order the analysis lists them; empty when there is no analysis or
             it lists none.
+
+    Raises:
+        ValueError: If the parameter point assigns a parameter with a fixed
+            axis a different value, gives a string value that is not one of
+            the ``categories`` of a categorical axis of that name in the
+            domain, or gives a number to a parameter with a categorical axis.
 
     Examples:
         >>> from pyhs3.domains import ProductDomain
@@ -62,6 +76,30 @@ class ParameterContext:
     domain: Domain = field(default_factory=lambda: ProductDomain(name="default"))
     parameters_of_interest: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        fixed = self.fixed
+        categories = self.categories
+        for point in self.parameter_set:
+            # A categorical parameter takes one of its category names, and only
+            # a categorical parameter takes a string.
+            if (point.name in categories or isinstance(point.value, str)) and (
+                point.value not in categories.get(point.name, [])
+            ):
+                msg = (
+                    f"Parameter point '{self.name}': {point.value!r} for "
+                    f"'{point.name}' is not one of the categories "
+                    f"{categories.get(point.name, [])} of a categorical axis "
+                    f"'{point.name}' in domain '{self.domain.name}'"
+                )
+                raise ValueError(msg)
+            if point.name in fixed and float(point.value) != fixed[point.name]:
+                msg = (
+                    f"Parameter point '{self.name}' sets '{point.name}' to "
+                    f"{point.value}, but '{point.name}' is fixed at "
+                    f"{fixed[point.name]} by domain '{self.domain.name}'"
+                )
+                raise ValueError(msg)
+
     @property
     def name(self) -> str:
         """Name of the referenced parameter point."""
@@ -69,24 +107,53 @@ class ParameterContext:
 
     @property
     def values(self) -> dict[str, float]:
-        """Starting value of every parameter in the parameter point, ``const`` ones included."""
-        return {point.name: float(point.value) for point in self.parameter_set}
+        """Starting value of every numeric parameter, ``const`` ones and fixed axes included.
 
-    @property
+        Categorical parameters, whose values are category names, are left out.
+        """
+        values = {
+            point.name: float(point.value)
+            for point in self.parameter_set
+            if not isinstance(point.value, str)
+        }
+        values.update(self.fixed)
+        return values
+
+    @cached_property
     def const(self) -> frozenset[str]:
-        """Names of the parameters that are ``const`` in the parameter point."""
-        return frozenset(point.name for point in self.parameter_set if point.const)
+        """Names of the parameters that are ``const`` in the parameter point or have a fixed axis."""
+        return frozenset(
+            point.name for point in self.parameter_set if point.const
+        ) | frozenset(self.fixed)
+
+    def _domain_axes(self, cls: type[AxisT]) -> list[AxisT]:
+        """Axes of type ``cls`` of the domain; none if it is not a product domain."""
+        if not isinstance(self.domain, ProductDomain):
+            return []
+        return [axis for axis in self.domain.axes if isinstance(axis, cls)]
+
+    @cached_property
+    def fixed(self) -> dict[str, float]:
+        """``value`` of every fixed axis of the domain, keyed by parameter name."""
+        return {axis.name: axis.value for axis in self._domain_axes(FixedAxis)}
+
+    @cached_property
+    def categories(self) -> dict[str, list[str]]:
+        """``categories`` of every categorical axis of the domain, keyed by parameter name."""
+        return {
+            axis.name: axis.categories for axis in self._domain_axes(CategoricalAxis)
+        }
 
     @property
     def bounds(self) -> dict[str, tuple[float, float]]:
-        """``(lower, upper)`` of every coordinate axis of the domain; ``-inf``/``inf`` for an open side.
+        """``(lower, upper)`` of every continuous axis of the domain; ``-inf``/``inf`` for an open side.
 
-        Constant axes have no bounds and are left out.
+        Fixed and categorical axes have no bounds and are left out.
         """
         if not isinstance(self.domain, ProductDomain):
             return {}
         return {
             axis.name: (axis.min, axis.max)
             for axis in self.domain.axes
-            if isinstance(axis, DomainCoordinateAxis)
+            if not isinstance(axis, (FixedAxis, CategoricalAxis))
         }

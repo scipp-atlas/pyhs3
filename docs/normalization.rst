@@ -202,6 +202,8 @@ Observable parameters are automatically created as 1D vectors (``pt.vector``) to
 
 The model will then normalize all distributions over :math:`x \in [100, 160]` without requiring explicit ``observables`` specification.
 
+A continuous data axis may omit ``min`` or ``max``, which makes its domain unbounded on that side. The HS3 standard then normalizes over the natural support of the distribution on that side (`Normalization range <https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1_distributions.md>`_), the real line for a Gaussian and the non-negative reals for an exponential. pyhs3 does not model the natural support of a distribution, so normalizing over an unbounded observable raises ``NotImplementedError``: give the axis both bounds. See :func:`~pyhs3.normalization.require_finite_bounds`.
+
 See :class:`~pyhs3.workspace.Workspace` for more details on observable extraction.
 
 See Also

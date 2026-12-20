@@ -13,6 +13,7 @@ import pytensor.tensor as pt
 from pytensor.graph.basic import Variable
 from pytensor.graph.replace import graph_replace
 from pytensor.graph.traversal import io_toposort
+from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.typing.aliases import TensorVar
 
@@ -21,6 +22,42 @@ _GL_ORDER = 64
 _GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(_GL_ORDER)
 _GL_NODES_T = pt.constant(_GL_NODES)
 _GL_WEIGHTS_T = pt.constant(_GL_WEIGHTS)
+
+
+def require_finite_bounds(
+    distribution_name: str, observable_name: str, lower: TensorVar, upper: TensorVar
+) -> None:
+    """Refuse to normalize over an observable domain that is open on a side.
+
+    Where the axis of an observable omits a bound, HS3 normalizes over the
+    natural support of the distribution on that side (section 2.1,
+    "Normalization range",
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1_distributions.md).
+    The natural support depends on the distribution (the real line for a
+    Gaussian, the non-negative reals for an exponential), and pyhs3 does not
+    model it, so an infinite bound is an error instead of an integral to
+    ``-inf`` or ``inf``.  Only constant bounds can be checked; symbolic
+    bounds pass through.
+
+    Args:
+        distribution_name: Name of the distribution being normalized, for the message.
+        observable_name: Name of the observable, for the message.
+        lower: Lower bound of the observable's domain.
+        upper: Upper bound of the observable's domain.
+
+    Raises:
+        NotImplementedError: If either bound is a constant infinity.
+    """
+    for side, bound in (("below", lower), ("above", upper)):
+        if isinstance(bound, TensorConstant) and not np.all(np.isfinite(bound.data)):
+            msg = (
+                f"Cannot normalize distribution '{distribution_name}' over observable "
+                f"'{observable_name}': its domain is unbounded {side}, and HS3 then "
+                f"normalizes over the natural support of the distribution, which "
+                f"pyhs3 does not model. Give the axis of "
+                f"'{observable_name}' both min and max."
+            )
+            raise NotImplementedError(msg)
 
 
 def substitute_variable(

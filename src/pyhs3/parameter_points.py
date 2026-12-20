@@ -26,13 +26,16 @@ class ParameterPoint(NamedModel):
 
     Parameters:
         name: Name identifier for the parameter
-        value: Numeric value of the parameter
+        value: Value of the parameter: a number, or for a categorical
+            parameter one of the ``categories`` of the categorical axis of
+            that name in the domain the point is used with (see
+            https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.6_parameter_points.md)
         const: Whether parameter is constant (optional, defaults to False)
         nbins: Number of bins for binned parameters (optional)
         kind: Type of tensor to create (optional)
     """
 
-    value: float = Field(..., repr=False)
+    value: float | str = Field(..., repr=False)
     const: bool = Field(default=False, repr=False)
     nbins: int | None = Field(default=None, repr=False)
     kind: Callable[..., TensorVar] | None = Field(

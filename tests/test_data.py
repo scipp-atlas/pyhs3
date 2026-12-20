@@ -818,3 +818,167 @@ class TestDataRepr:
         data = Data([])
         repr_str = repr(data)
         assert repr_str == "Data([])"
+
+
+class TestDataAxesV03:
+    """Axes of data sets per HS3 v0.3 sections 2.3 and 3.5."""
+
+    def test_unbinned_data_unbounded_axis(self):
+        """A continuous data axis without bounds is unbounded."""
+        data = UnbinnedData(
+            name="d", entries=[[1.0], [2.0]], axes=[{"name": "x", "min": 0.0}]
+        )
+        assert (data.axes[0].min, data.axes[0].max) == (0.0, np.inf)
+
+    def test_unbinned_data_rejects_binned_axis(self):
+        """Continuous axes in data sets must not carry nbins or edges."""
+        with pytest.raises(ValidationError, match="not a regular axis"):
+            UnbinnedData(
+                name="d",
+                entries=[[1.0]],
+                axes=[{"name": "x", "min": 0.0, "max": 1.0, "nbins": 2}],
+            )
+
+    def test_unbinned_data_rejects_fixed_axis(self):
+        """Data axes define observable domains, never fit parameters."""
+        with pytest.raises(ValidationError, match="not a fixed axis"):
+            UnbinnedData(
+                name="d",
+                entries=[[1.0]],
+                axes=[{"name": "x", "min": 0.0, "max": 2.0, "value": 1.0}],
+            )
+
+    def test_binned_data_rejects_fixed_axis(self):
+        with pytest.raises(ValidationError, match="not a fixed axis"):
+            BinnedData(
+                name="d",
+                contents=[1.0],
+                axes=[{"name": "x", "min": 0.0, "max": 1.0, "nbins": 1, "value": 1.0}],
+            )
+
+    def test_unbinned_data_categorical_axis(self):
+        """The spec example: a categorical column holds the category string."""
+        data = UnbinnedData(
+            name="data2",
+            weights=[12.0, 4.3, 2.1],
+            entries=[["SR", 7, 0.1], ["SR", 9, -0.2], ["CR", 4, 0.9]],
+            axes=[
+                {"name": "cat1", "categories": ["SR", "CR"]},
+                {"name": "variable1", "min": 3, "max": 20},
+                {"name": "variable2", "min": -1, "max": 1},
+            ],
+        )
+        assert [type(axis).__name__ for axis in data.axes] == [
+            "CategoricalAxis",
+            "UnbinnedAxis",
+            "UnbinnedAxis",
+        ]
+        assert data.entries[2] == ["CR", 4.0, 0.9]
+
+    def test_unbinned_data_categorical_axis_to_hist(self):
+        """A categorical column becomes a category axis of the histogram."""
+        data = UnbinnedData(
+            name="d",
+            entries=[["SR", 0.5], ["CR", 1.5], ["SR", 1.5]],
+            axes=[
+                {"name": "c", "categories": ["SR", "CR"]},
+                {"name": "x", "min": 0.0, "max": 2.0},
+            ],
+        )
+        h = data.to_hist(nbins=2)
+        assert list(h.axes[0]) == ["SR", "CR"]
+        # shape (2 categories, 2 bins of x)
+        np.testing.assert_allclose(h.values(), [[1.0, 1.0], [0.0, 1.0]])
+
+    def test_unbinned_data_unknown_category_rejected(self):
+        with pytest.raises(ValidationError, match="'VR' is not one of the categories"):
+            UnbinnedData(
+                name="d",
+                entries=[["VR", 1.0]],
+                axes=[
+                    {"name": "c", "categories": ["SR", "CR"]},
+                    {"name": "x", "min": 0.0, "max": 2.0},
+                ],
+            )
+
+    def test_unbinned_data_number_in_categorical_column_rejected(self):
+        with pytest.raises(ValidationError, match="must hold a category string"):
+            UnbinnedData(
+                name="d",
+                entries=[[1.0]],
+                axes=[{"name": "c", "categories": ["SR"]}],
+            )
+
+    def test_unbinned_data_string_in_continuous_column_rejected(self):
+        with pytest.raises(ValidationError, match="must hold a number"):
+            UnbinnedData(
+                name="d",
+                entries=[["SR"]],
+                axes=[{"name": "x", "min": 0.0, "max": 1.0}],
+            )
+
+    def test_binned_data_categorical_axis(self):
+        """The spec example: a categorical axis behaves like a binned axis with one bin per category."""
+        data = BinnedData(
+            name="data4",
+            contents=[9.0, 8.4, 4.0, 7.0],
+            axes=[
+                {"name": "channel", "categories": ["SR", "CR"]},
+                {"name": "variables1", "nbins": 2, "min": 0, "max": 10},
+            ],
+        )
+        h = data.to_hist()
+        assert list(h.axes[0]) == ["SR", "CR"]
+        np.testing.assert_allclose(h.values(), [[9.0, 8.4], [4.0, 7.0]])
+
+    def test_binned_data_rejects_continuous_axis(self):
+        with pytest.raises(ValidationError, match="not a continuous axis"):
+            BinnedData(
+                name="d", contents=[1.0], axes=[{"name": "x", "min": 0.0, "max": 1.0}]
+            )
+
+    def test_binned_data_irregular_axis_rejects_min_max(self):
+        """HS3 v0.3 documents must not contain min or max alongside edges."""
+        with pytest.raises(
+            ValidationError, match="min\n  Extra inputs are not permitted"
+        ):
+            BinnedData(
+                name="d",
+                contents=[1.0, 2.0],
+                axes=[{"name": "x", "edges": [0.0, 1.0, 3.0], "min": 0.0, "max": 3.0}],
+            )
+
+    @pytest.mark.parametrize(
+        "axis",
+        [
+            {"name": "x", "categories": ["SR"]},
+            {"name": "x", "min": 0.0, "max": 1.0, "nbins": 1},
+        ],
+        ids=["categorical", "binned"],
+    )
+    def test_point_data_takes_one_continuous_axis(self, axis):
+        """Point data takes exactly one continuous axis (HS3 v0.3 section 2.3)."""
+        with pytest.raises(ValidationError):
+            PointData(name="p", value=1.0, axes=[axis])
+
+
+class TestBinnedFlattening:
+    """Row-major flattening, last axis fastest (HS3 v0.3 section 3.5)."""
+
+    def test_spec_example_two_by_three(self):
+        """For N0=2, N1=3 the bins are stored (0,0),(0,1),(0,2),(1,0),(1,1),(1,2)."""
+        contents = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+        data = BinnedData(
+            name="d",
+            contents=contents,
+            axes=[
+                {"name": "a0", "min": 0.0, "max": 2.0, "nbins": 2},
+                {"name": "a1", "edges": [0.0, 1.0, 2.0, 3.0]},
+            ],
+        )
+        values = data.to_hist().values()
+        assert values.shape == (2, 3)
+        for i0 in range(2):
+            for i1 in range(3):
+                # k(i0, i1) = i0 * N1 + i1
+                assert values[i0, i1] == contents[i0 * 3 + i1]

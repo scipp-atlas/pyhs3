@@ -320,52 +320,19 @@ Error Handling and Debugging
     print("Constant values:", dist._constants_values)  # Stored numeric values
     # Constant values: ...
 
-Distribution Architecture: likelihood() vs extended_likelihood()
------------------------------------------------------------------
+Distribution Architecture: likelihood() and log_prob_terms()
+-------------------------------------------------------------
 
-Distributions in pyhs3 separate the main probability model from extended likelihood terms through a clear three-method architecture:
+A distribution implements ``likelihood(context)``, its unnormalized probability density, and optionally ``log_likelihood(context)`` for an analytic log form:
 
-**Three Methods:**
+.. code-block:: python
 
-1. **likelihood(context)**: Main probability model (abstract - must implement)
+    def likelihood(self, context: Context) -> TensorVar:
+        """Main probability density function."""
+        # Implement your PDF here
+        # Example: Gaussian PDF, Poisson PMF, etc.
 
-   .. code-block:: python
-
-       def likelihood(self, context: Context) -> TensorVar:
-           """Main probability density function."""
-           # Implement your PDF here
-           # Example: Gaussian PDF, Poisson PMF, etc.
-
-2. **extended_likelihood(context, data)**: Additional extended terms (optional - override when needed)
-
-   .. code-block:: python
-
-       def extended_likelihood(
-           self, context: Context, data: TensorVar | None = None
-       ) -> TensorVar:
-           """Extended likelihood contribution in normal space.
-
-           Default: returns 1.0 (no additional terms).
-           Override for: extended terms that belong in the per-event density.
-           """
-           return pt.constant(1.0)  # Default behavior
-
-3. **expression(context)**: Complete probability (concrete - do not override)
-
-   .. code-block:: python
-
-       def expression(self, context: Context) -> TensorVar:
-           """Complete probability = likelihood() * extended_likelihood()."""
-           return self.likelihood(context) * self.extended_likelihood(context)
-
-**When to Override extended_likelihood():**
-
-Override ``extended_likelihood()`` only when your distribution needs additional terms beyond the main PDF that are computable from the context alone:
-
-- **Most distributions**: Do not override (use default ``1.0``)
-- **Constraint terms**: Do not belong here either. A likelihood lists its constraint distributions, e.g. in ``aux_distributions``, and ``Model.log_prob`` adds each listed term, as often as it is listed
-
-Dataset-level terms cannot use this hook, for two reasons. First, ``expression()`` multiplies ``extended_likelihood()`` into the per-event density, so a term meant to enter the likelihood once per channel — like the extended Poisson yield term, which involves the observed event count — would be counted once per event when ``Model.log_prob`` sums over the data. Second, while the observable tensors are present in the ``Context``, a ``MixtureDist`` cannot identify them: its declared dependencies are its coefficients and summand distributions, not the random variable. Such terms are instead declared via ``log_prob_terms()`` (below) and assembled by ``Model.log_prob``, which owns the channel-dataset pairing.
+``expression()`` and ``log_expression()`` add the normalization over the observables in the context; do not override them. Constraint terms do not belong in a distribution's density: a likelihood lists its constraint distributions, e.g. in ``aux_distributions``, and ``Model.log_prob`` adds each listed term, as often as it is listed. Terms that enter the likelihood once per channel, like the extended Poisson yield term of a ``MixtureDist``, which involves the observed event count, are declared via ``log_prob_terms()`` (below).
 
 **Structured log-likelihood contributions: log_prob_terms()**
 
@@ -378,10 +345,7 @@ The default implementation returns a single per-event ``log(PDF)`` term, which i
 
 **Key Points:**
 
-- Distributions automatically combine ``likelihood() * extended_likelihood()`` via ``expression()``
-- Tests and direct usage get the complete probability automatically
-- Extended likelihood terms are in **normal space** (not log space)
-- ``log_expression()`` handles the conversion: ``log(likelihood()) + log(extended_likelihood())``
+- ``expression()`` and ``log_expression()`` return the normalized density; tests and direct usage get it automatically
 - Most distributions only need to implement ``likelihood()``
 
 Distribution Normalization

@@ -477,9 +477,9 @@ class MixtureDist(Distribution):
         The Poisson yield term enters the likelihood once per channel and
         involves the observed event count, so it is assembled by
         :meth:`pyhs3.Model.log_prob` (which owns the channel-dataset
-        pairing) rather than via :meth:`extended_likelihood` (whose result is
-        multiplied into the per-event density and would be overcounted when
-        summing over events).
+        pairing) through :meth:`log_prob_terms`, rather than multiplied into
+        the per-event density, where it would be overcounted when summing
+        over events.
         """
         if self._cached_unnorm_expr is not None:
             return self._cached_unnorm_expr

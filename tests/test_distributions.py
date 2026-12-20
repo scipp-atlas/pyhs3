@@ -72,27 +72,6 @@ class TestDistribution:
                 type="test",
             )
 
-    def test_distribution_extended_likelihood_default(self):
-        """Test that base distribution extended_likelihood method returns 1.0."""
-
-        # Create a minimal concrete implementation
-        class TestDist(Distribution):
-            def likelihood(self, _context):
-                return pt.constant(0.5)
-
-        dist = TestDist(name="test", type="test")
-        context = {}
-
-        # Test with no data
-        result = dist.extended_likelihood(context, None)
-        f = function([], result)
-        assert np.isclose(f(), 1.0)
-
-        # Test with data
-        result = dist.extended_likelihood(context, pt.constant(10.0))
-        f = function([], result)
-        assert np.isclose(f(), 1.0)
-
     def test_distribution_log_prob_terms_default(self):
         """Base default: a single per-event log(PDF) term, nothing else."""
 
@@ -5134,26 +5113,6 @@ class TestMixtureDist:
         assert terms.channel == []
         f = function([], terms.per_event[0])
         assert np.isclose(f(), np.log(0.7))
-
-    def test_mixture_dist_extended_likelihood_inherits_default(self):
-        """MixtureDist does not override extended_likelihood; the Poisson yield
-        term is data-dependent and assembled by Model.log_prob instead."""
-        dist = MixtureDist(
-            name="test_mixture",
-            summands=["pdf1", "pdf2", "pdf3"],
-            coefficients=["coeff1", "coeff2", "coeff3"],
-            extended=True,
-        )
-
-        context = {
-            "coeff1": pt.constant(10.0),
-            "coeff2": pt.constant(20.0),
-            "coeff3": pt.constant(30.0),
-        }
-
-        result = dist.extended_likelihood(context)
-        f = function([], result)
-        assert np.isclose(f(), 1.0)
 
     def test_mixture_dist_log_expression(self):
         """Test log_expression method returns log of expression."""

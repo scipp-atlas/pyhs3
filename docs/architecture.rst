@@ -210,7 +210,7 @@ Adding New Distributions
 
 1. Create class inheriting from ``Distribution`` in appropriate file
 2. Implement the ``likelihood()`` method (required)
-3. Optionally override ``extended_likelihood()`` for extended terms
+3. Optionally override ``log_prob_terms()`` for terms that enter once per channel
 4. Add to distribution registry dictionary
 5. Write unit tests
 6. Update documentation

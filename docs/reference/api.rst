@@ -274,7 +274,6 @@ Identifiers
    :nosignatures:
 
    check_identifier
-   Identifier
 
 Likelihoods
 -----------

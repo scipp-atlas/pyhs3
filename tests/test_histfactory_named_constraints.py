@@ -718,6 +718,12 @@ class TestConstraintsOfCombinedChannels:
                     "columns": ["channel"],
                     "components": [{"key": ["AUX"], "dist": "alpha_constraint"}],
                 },
+                {
+                    "name": "other_group",
+                    "type": "combined_dist",
+                    "columns": ["channel"],
+                    "components": [{"key": ["AUX"], "dist": "alpha_constraint"}],
+                },
             ],
             data=[
                 {
@@ -748,6 +754,21 @@ class TestConstraintsOfCombinedChannels:
         """Any distribution type may be a constraint (section 3.3), a combined_dist too."""
         ws = self._combined_constraint(["SR", "group"], ["obs_SR", "obs_group"])
         assert ws.likelihoods["L"].distribution_names() == ["SR", "group"]
+
+    def test_combined_constraint_not_contributed_by_name_raises(self):
+        """Its factor alone, contributed through another combined_dist, is not the constraint."""
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' does not list the constraint 'group'",
+        ):
+            self._combined_constraint(["SR", "other_group"], ["obs_SR", "obs_group"])
+
+    def test_combined_constraint_factor_listed_directly_raises(self):
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' does not list the constraint 'group'",
+        ):
+            self._combined_constraint(["SR", "alpha_constraint"], ["obs_SR", "nominal"])
 
     def test_combined_constraint_listed_twice_raises(self):
         with pytest.raises(

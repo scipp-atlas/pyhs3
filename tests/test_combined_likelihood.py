@@ -18,7 +18,6 @@ from pytensor.graph.traversal import explicit_graph_inputs
 from scipy.stats import norm, truncnorm
 
 from pyhs3 import Workspace
-from pyhs3.distributions.composite import union_factors
 from pyhs3.exceptions import WorkspaceValidationError
 
 _AXIS_X_SR = {"name": "x_sr", "min": -10.0, "max": 10.0}
@@ -317,12 +316,6 @@ class TestUnionComposition:
         assert _log_prob(ws, "combined") == pytest.approx(
             _log_prob(ws, "sr_only"), rel=1e-12
         )
-
-    def test_union_factors_holds_a_shared_component_once(self):
-        """The factors of every key, a component shared by two keys once."""
-        ws = Workspace(**self._same_dist_under_two_keys(_SR_ENTRIES))
-        factors = union_factors(ws.distributions["model"])
-        assert sorted(factor.name for factor in factors) == ["g_sr", "g_vr"]
 
     def test_identical_factors_need_the_same_observed_values(self):
         """'the sub-data sets with these keys must supply the same observed values'."""

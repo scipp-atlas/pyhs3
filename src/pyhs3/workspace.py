@@ -25,7 +25,7 @@ from pyhs3.distributions import (
     Distributions,
     HistFactoryDistChannel,
 )
-from pyhs3.distributions.composite import pairs_of, union_factors
+from pyhs3.distributions.composite import pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
@@ -191,7 +191,7 @@ class Workspace(BaseModel):
                     dist.check_parameter_dependencies(self._referenced_names)
         except ValueError as exc:
             errors.append(str(exc))
-        factored_likelihoods: list[Likelihood] = []
+        factorable: list[Likelihood] = []
         if len(errors) == count:
             for likelihood in resolved:
                 try:
@@ -201,12 +201,12 @@ class Workspace(BaseModel):
                 except (TypeError, ValueError) as exc:
                     errors.append(str(exc))
                 else:
-                    factored_likelihoods.append(factored)
+                    factorable.append(likelihood)
 
         # Validate the constraints the HistFactory modifiers name, counted
-        # on the factored likelihoods
+        # on the likelihoods whose pairings are valid
         try:
-            self._validate_histfactory_constraints(factored_likelihoods)
+            self._validate_histfactory_constraints(factorable)
         except ValueError as exc:
             errors.append(str(exc))
 
@@ -255,8 +255,7 @@ class Workspace(BaseModel):
         without ``constraints`` names none for each of its parameters. Every
         likelihood containing the HistFactory model must have each named
         constraint "contribute a factor exactly once"; ``likelihoods`` are
-        the likelihoods of the workspace with their combined and array
-        distributions replaced by their factors
+        the likelihoods of the workspace whose pairings are valid
         (:meth:`_factor_likelihood`).
 
         Raises:
@@ -340,30 +339,34 @@ class Workspace(BaseModel):
     ) -> None:
         """Require each constraint the likelihood's HistFactory models name once.
 
-        ``likelihood`` is factored (:meth:`_factor_likelihood`), so a
-        channel or constraint under a key of a combined distribution counts
-        when the key has a sub-data set, and not otherwise (HS3 v0.3,
-        section 2.1.2: such a key "contributes no factor"). The likelihood
-        contains a HistFactory model when one of its distributions is a
-        ``histfactory_dist`` or depends, directly or through other
-        functions, on a ``histfactory`` function. A constraint that uses
-        union composition, an ``array_dist`` or a ``combined_dist``,
-        contributes through its factors
-        (:func:`~pyhs3.distributions.composite.union_factors`), those its
-        data selects; it counts as often as the most listed of them.
+        A constraint counts by its own name, once for each time the
+        likelihood contributes it (:meth:`_contributed_names`): a channel
+        or constraint under a key of a combined distribution counts when the
+        key has a sub-data set, and not otherwise (HS3 v0.3, section 2.1.2:
+        such a key "contributes no factor"). A factor that a constraint
+        shares with another distribution does not count for it. The
+        likelihood contains a HistFactory model when one of the
+        distributions it contributes is a ``histfactory_dist`` or depends,
+        directly or through other functions, on a ``histfactory`` function.
         """
         distributions = self.distributions or Distributions()
-        listed = likelihood.distribution_names()
-        counts = Counter(listed)
-        for name in self._referenced_names(listed):
+        contributed = self._contributed_names(likelihood)
+        counts = Counter(contributed)
+        # A combined distribution paired with data contains only the
+        # components its data selects, which are among the contributed
+        # names; the walk does not pass through the others.
+        roots = (
+            contributed
+            if likelihood.data is None
+            else [
+                name
+                for name in contributed
+                if not isinstance(distributions[name], CombinedDist)
+            ]
+        )
+        for name in self._referenced_names(roots):
             for constraint, where in named.get(name, {}).items():
-                count = max(
-                    (
-                        counts[factor.name]
-                        for factor in union_factors(distributions[constraint])
-                    ),
-                    default=0,
-                )
+                count = counts[constraint]
                 if count == 1:
                     continue
                 if count == 0:
@@ -380,6 +383,30 @@ class Workspace(BaseModel):
                     )
                 msg += "; HS3 requires each named constraint to contribute exactly once"
                 raise ValueError(msg)
+
+    @staticmethod
+    def _contributed_names(likelihood: Likelihood) -> list[str]:
+        """Names of the distributions the likelihood contributes, once per contribution.
+
+        Each distribution the likelihood lists counts by its name. A
+        combined distribution paired with data also contributes, once per
+        listing, each component it reaches through a key with a sub-data
+        set, recursively: the components
+        :meth:`~pyhs3.distributions.CombinedDist.expand` enters.
+        """
+        names = likelihood.distribution_names()
+        if likelihood.data is not None:
+            for dist, datum in zip(
+                cast(list[Distribution], likelihood.distributions),
+                cast(list[Datum | float], likelihood.data),
+                strict=True,
+            ):
+                if isinstance(dist, CombinedDist):
+                    # (component name, sub-data set name) -> its pairs
+                    memo: dict[tuple[str, str], list[tuple[Distribution, Datum]]] = {}
+                    dist.expand(datum, memo)
+                    names.extend(dict.fromkeys(name for name, _ in memo))
+        return names
 
     def _check_aux_distributions_use_no_data(self, likelihood: Likelihood) -> None:
         """Require the auxiliary distributions to refer to no axis of the data.

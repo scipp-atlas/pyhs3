@@ -59,18 +59,57 @@ def modifier_types(spec: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def default_auxdata(spec: dict[str, Any]) -> dict[str, list[float]]:
+    """pyhf's default ``auxdata`` of each constrained parameter other than ``lumi``.
+
+    0 for ``normsys`` and ``histosys``; 1 per bin for ``staterror``, over the
+    channels using its name; tau = (nu / delta)**2 per bin for ``shapesys``,
+    1 for a bin pyhf fixes (no positive yield or uncertainty).
+    """
+    defaults: dict[str, list[float]] = {}
+    for channel in spec["channels"]:
+        for sample in channel["samples"]:
+            for modifier in sample["modifiers"]:
+                name, kind = modifier["name"], modifier["type"]
+                if kind in ("normsys", "histosys"):
+                    defaults[name] = [0.0]
+                elif kind == "shapesys":
+                    defaults[name] = [
+                        (nu / delta) ** 2 if nu > 0 and delta > 0 else 1.0
+                        for nu, delta in zip(
+                            sample["data"], modifier["data"], strict=True
+                        )
+                    ]
+    for name, kind in modifier_types(spec).items():
+        if kind == "staterror":
+            # One bin per bin of each channel using the name.
+            nbins = sum(
+                len(channel["samples"][0]["data"])
+                for channel in spec["channels"]
+                if any(
+                    m["name"] == name
+                    for s in channel["samples"]
+                    for m in s["modifiers"]
+                )
+            )
+            defaults[name] = [1.0] * nbins
+    return defaults
+
+
 def normalized(spec: dict[str, Any]) -> dict[str, Any]:
     """``spec`` with each measurement's config parameters as a mapping by name.
 
     An entry drops ``inits`` and ``bounds`` equal to pyhf's default for every
-    bin, ``fixed: false``, and, except for ``lumi``, ``auxdata``, ``sigmas``
-    and ``factors`` (``from_hifa`` accepts only the values pyhf derives, so
-    they hold no information). Entries naming no parameter of the model, and
-    entries left with only a name, are dropped. A ``shapesys`` bin pyhf fixes
-    (no positive yield or uncertainty) has uncertainty 0: HS3 gives it no
-    constraint, so its uncertainty holds no information.
+    bin, ``fixed: false``, and, except for ``lumi``, ``auxdata`` equal to
+    pyhf's default within ``RTOL``, ``sigmas`` and ``factors`` (``from_hifa``
+    accepts only the values pyhf derives, so they hold no information).
+    Entries naming no parameter of the model, and entries left with only a
+    name, are dropped. A ``shapesys`` bin pyhf fixes (no positive yield or
+    uncertainty) has uncertainty 0: HS3 gives it no constraint, so its
+    uncertainty holds no information.
     """
     types = modifier_types(spec)
+    auxdata = default_auxdata(spec)
     result = copy.deepcopy(spec)
     for channel in result["channels"]:
         for sample in channel["samples"]:
@@ -91,8 +130,12 @@ def normalized(spec: dict[str, Any]) -> dict[str, Any]:
             kept = {k: v for k, v in entry.items() if k != "name"}
             if types[name] != "lumi":
                 init, bounds = PYHF_DEFAULTS[types[name]]
-                for key in ("auxdata", "sigmas", "factors"):
+                for key in ("sigmas", "factors"):
                     kept.pop(key, None)
+                if "auxdata" in kept and np.allclose(
+                    kept["auxdata"], auxdata[name], rtol=RTOL, atol=0.0
+                ):
+                    del kept["auxdata"]
                 if all(v == init for v in kept.get("inits", [])):
                     kept.pop("inits", None)
                 if all(tuple(b) == bounds for b in kept.get("bounds", [])):

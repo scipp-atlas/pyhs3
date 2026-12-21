@@ -44,6 +44,18 @@ class _PerBinUse:
         return len(self.parameters)
 
 
+@dataclass(frozen=True)
+class _Observation:
+    """What observes one HS3 parameter: pyhf's auxdata of that bin."""
+
+    # The constraint distribution, for the error messages.
+    constraint: str
+    # Its ``x``: a number, or a name each analysis holds constant.
+    x: float | str
+    # pyhf's default auxdata of the bin.
+    default: float
+
+
 @dataclass
 class _PyhfParameter:
     """One pyhf parameter (a modifier name) and the HS3 parameters behind it."""
@@ -54,6 +66,9 @@ class _PyhfParameter:
     # HS3 parameters of the bins pyhf fixes on its own: no yield or no
     # uncertainty, and so no constraint term in pyhs3 either.
     auto_fixed: set[str] = field(default_factory=set)
+    # HS3 parameter -> the observation of its constraint, for each
+    # constrained bin.
+    observations: dict[str, _Observation] = field(default_factory=dict)
 
     @property
     def per_bin(self) -> bool:

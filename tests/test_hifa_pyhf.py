@@ -361,6 +361,30 @@ SPECS = {
         {"SR": [110.0, 190.0]},
         [lumi_config(inits=[1.05], fixed=True)],
     ),
+    # Config auxdata away from pyhf's defaults for every constrained type,
+    # with the shapesys tau = (nominal / delta)**2 = 100 left as its factor.
+    "custom_auxdata": workspace(
+        {
+            "SR": [
+                sample("signal", [10.0, 35.0], normfactor("mu")),
+                sample(
+                    "background",
+                    [100.0, 150.0],
+                    normsys("bkg_norm", 0.9, 1.1),
+                    histosys("bkg_shape", [95.0, 140.0], [105.0, 160.0]),
+                    staterror("staterror_SR", [5.0, 6.0]),
+                    shapesys("bkg_unc", [10.0, 15.0]),
+                ),
+            ]
+        },
+        {"SR": [110.0, 190.0]},
+        [
+            {"name": "bkg_norm", "auxdata": [0.4]},
+            {"name": "bkg_shape", "auxdata": [-0.3]},
+            {"name": "staterror_SR", "auxdata": [1.1, 0.95]},
+            {"name": "bkg_unc", "auxdata": [93.0, 108.0]},
+        ],
+    ),
     # A patch that removes channel CR leaves its observation, which pyhf
     # ignores; its bin count need not match any channel.
     "orphan_observation": workspace(

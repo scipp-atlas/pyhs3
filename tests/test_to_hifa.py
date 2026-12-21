@@ -559,8 +559,18 @@ class TestPerBinModifiers:
             convert(hs3)
 
     def test_non_gauss_staterror_raises(self):
+        """A Gauss whose mean is a function of gamma is not pyhf's."""
         hs3 = hs3_of(make_spec([STATERROR]))
-        point(hs3, "nom_staterror_SR_bin_0")["value"] = 0.0
+        array = dist(hs3, "model_SR_staterror_constraints")
+        array["components"][0]["mean"] = "twice_gamma"
+        hs3["functions"] = [
+            *hs3.get("functions", []),
+            {
+                "type": "product",
+                "name": "twice_gamma",
+                "factors": ["staterror_SR_bin_0", 2.0],
+            },
+        ]
         with pytest.raises(ValueError, match=r"staterror 'staterror_SR'.*Gauss"):
             convert(hs3)
 
@@ -589,9 +599,7 @@ class TestPerBinModifiers:
 
 
 class TestConstraints:
-    @pytest.mark.parametrize(
-        "constraint", [{"sigma": 2.0}, {"x": 0.5}, {"type": "poisson_dist"}]
-    )
+    @pytest.mark.parametrize("constraint", [{"sigma": 2.0}, {"type": "poisson_dist"}])
     @pytest.mark.parametrize("modifier", [NORMSYS, HISTOSYS])
     def test_non_gauss_normsys_and_histosys_raise(self, modifier, constraint):
         hs3 = hs3_of(make_spec([modifier]))
@@ -662,17 +670,20 @@ class TestConstraintValues:
             )
         assert convert(hs3) == expected
 
-    def test_shapesys_tau_disagreeing_with_x_raises(self):
+    def test_shapesys_x_other_than_tau_is_auxdata(self):
+        """pyhf's Poisson observes auxdata at rate gamma * factors, tau = 100 here."""
         hs3 = hs3_of(make_spec([SHAPESYS]))
         point(hs3, "nom_bkg_unc_bin_0")["value"] = 99.0
-        with pytest.raises(ValueError, match=r"neither pyhf's Gauss nor its Poisson"):
-            convert(hs3)
+        assert config(convert(hs3))["parameters"] == [
+            {"name": "bkg_unc", "auxdata": [99.0, 100.0]}
+        ]
 
-    def test_wrong_value_raises(self):
+    def test_value_other_than_default_is_auxdata(self):
         hs3 = hs3_of(make_spec([NORMSYS]))
         point(hs3, "nom_bkg_norm")["value"] = 0.5
-        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
-            convert(hs3)
+        assert config(convert(hs3))["parameters"] == [
+            {"name": "bkg_norm", "auxdata": [0.5]}
+        ]
 
     def test_free_name_raises(self):
         """A name that is not const is a free parameter, not an observed value."""
@@ -681,24 +692,44 @@ class TestConstraintValues:
         hs3["domains"][0]["axes"].append(
             {"name": "nom_bkg_norm", "min": -5.0, "max": 5.0}
         )
-        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
+        with pytest.raises(
+            ValueError,
+            match=r"'bkg_norm_constraint' takes x from 'nom_bkg_norm', which "
+            r"analysis 'meas' does not hold const",
+        ):
             convert(hs3)
 
-    def test_name_with_different_values_per_analysis_raises(self):
-        """pyhf's normsys auxdata is 0 in every measurement."""
-        spec = make_spec([NORMSYS])
+    @pytest.mark.parametrize(
+        ("modifier", "auxdata"),
+        [
+            (NORMSYS, [0.5]),
+            (HISTOSYS, [-0.3]),
+            (STATERROR, [1.1, 0.95]),
+            # The default is tau = (nominal / delta)**2 = 100.
+            (SHAPESYS, [93.0, 108.0]),
+        ],
+        ids=["normsys", "histosys", "staterror", "shapesys"],
+    )
+    def test_auxdata_per_measurement(self, modifier, auxdata):
+        """Each measurement takes auxdata from its own analysis's observed values."""
+        spec = make_spec([modifier])
+        entry = {"name": modifier["name"], "auxdata": auxdata}
         spec["measurements"].append(
-            {"name": "other", "config": {"poi": "mu", "parameters": []}}
+            {"name": "other", "config": {"poi": "mu", "parameters": [entry]}}
         )
-        hs3 = hs3_of(spec)
-        entry = next(
-            p
-            for p in hs3["parameter_points"][1]["parameters"]
-            if p["name"] == "nom_bkg_norm"
+        result = convert(hs3_of(spec))
+        assert config(result, 0)["parameters"] == []
+        assert config(result, 1)["parameters"] == [entry]
+
+    def test_unconstrained_bin_auxdata_is_default(self):
+        """pyhf keeps auxdata 1 for a bin it fixes, which has no observed value."""
+        spec = make_spec(
+            [{**STATERROR, "data": [2.0, 0.0]}],
+            parameters=[{"name": "staterror_SR", "auxdata": [1.1, 1.0]}],
         )
-        entry["value"] = 0.5
-        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
-            convert(hs3)
+        assert config(convert(hs3_of(spec)))["parameters"] == [
+            {"name": "staterror_SR", "auxdata": [1.1, 1.0]}
+        ]
 
     def test_lumi_auxdata_per_measurement(self):
         """Each measurement takes lumi's auxdata from its own analysis."""

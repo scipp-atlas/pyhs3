@@ -72,8 +72,9 @@ class _ParameterSet:
     modifier_type: str
     defaults: _ParameterDefaults
     # The config ``auxdata``, ``factors`` and ``sigmas`` pyhf derives; a
-    # measurement may repeat these but not change them. None: pyhf derives
-    # nothing, so each measurement must set it.
+    # measurement may repeat these but not change them, except ``auxdata``
+    # of a constrained bin, its observed value. None: pyhf derives nothing,
+    # so each measurement must set it.
     aux: Mapping[str, list[float] | None]
     # Shape (size,): bins with no constraint term in HS3, which pyhf fixes.
     unconstrained: tuple[bool, ...] = (False,)
@@ -627,6 +628,70 @@ def _emit_channel(
     return distribution, datum
 
 
+def _check_auxdata(
+    where: str, parameter: _ParameterSet, values: list[float], expected: list[float]
+) -> None:
+    """Check config ``auxdata``: any value for a constrained bin, pyhf's default otherwise.
+
+    The ``auxdata`` of a constrained bin is the observed value ``nom_p`` of
+    its constraint, which each measurement's parameter point sets. A bin
+    with no constraint term has no observed value to set.
+
+    Raises:
+        ValueError: For the wrong number of values, or a value other than
+            pyhf's default for a bin with no constraint term.
+    """
+    if len(values) != len(expected):
+        msg = f"{where} has {len(values)} auxdata, expected {len(expected)}"
+        raise ValueError(msg)
+    bins = [
+        i
+        for i, (value, default, unconstrained) in enumerate(
+            zip(values, expected, parameter.unconstrained, strict=True)
+        )
+        if unconstrained and not np.isclose(value, default, rtol=_AUX_RTOL, atol=0.0)
+    ]
+    if bins:
+        msg = (
+            f"{where} sets auxdata={list(values)}, but bins {bins} have no "
+            f"constraint term in the HS3 workspace; from_hifa only expresses "
+            f"pyhf's default {[expected[i] for i in bins]} there"
+        )
+        raise ValueError(msg)
+
+
+def _check_aux_entry(
+    where: str, parameter: _ParameterSet, key: str, values: list[float]
+) -> None:
+    """Check the config ``auxdata``, ``sigmas`` or ``factors`` of one parameter.
+
+    Raises:
+        ValueError: For a key the modifier does not use, non-positive
+            ``sigmas``, or values from_hifa cannot express.
+    """
+    if key not in parameter.aux:
+        msg = f"{where} is a {parameter.modifier_type}, which does not use {key}"
+        raise ValueError(msg)
+    expected = parameter.aux[key]
+    if key == "auxdata" and expected is not None:
+        _check_auxdata(where, parameter, values, expected)
+        return
+    if expected is None:
+        if key == "sigmas" and min(values) <= 0:
+            # pyhf evaluates the constraint to NaN instead of raising.
+            msg = f"{where} sets sigmas={list(values)}, which must be positive"
+            raise ValueError(msg)
+        return
+    if len(values) != len(expected) or not np.allclose(
+        values, expected, rtol=_AUX_RTOL, atol=0.0
+    ):
+        msg = (
+            f"{where} sets {key}={list(values)}; from_hifa only expresses "
+            f"pyhf's default {key}={expected}"
+        )
+        raise ValueError(msg)
+
+
 def _resolve_parameter(
     measurement: str,
     name: str,
@@ -671,26 +736,8 @@ def _resolve_parameter(
             raise ValueError(msg)
     for key in ("auxdata", "sigmas", "factors"):
         values = getattr(entry, key)
-        if values is None:
-            continue
-        if key not in parameter.aux:
-            msg = f"{where} is a {parameter.modifier_type}, which does not use {key}"
-            raise ValueError(msg)
-        expected = parameter.aux[key]
-        if expected is None:
-            if key == "sigmas" and min(values) <= 0:
-                # pyhf evaluates the constraint to NaN instead of raising.
-                msg = f"{where} sets sigmas={list(values)}, which must be positive"
-                raise ValueError(msg)
-            continue
-        if len(values) != len(expected) or not np.allclose(
-            values, expected, rtol=_AUX_RTOL, atol=0.0
-        ):
-            msg = (
-                f"{where} sets {key}={list(values)}; from_hifa only expresses "
-                f"pyhf's default {key}={expected}"
-            )
-            raise ValueError(msg)
+        if values is not None:
+            _check_aux_entry(where, parameter, key, values)
     if entry.fixed is False and any(parameter.unconstrained):
         bins = [i for i, u in enumerate(parameter.unconstrained) if u]
         msg = (
@@ -726,7 +773,8 @@ def _emit_measurement(
 
     The likelihood's ``aux_distributions`` list ``constraints``, the
     constraint distributions of the modifiers, and the parameter point holds
-    ``observed_values``, their observed values, ``const``. ``lumi`` gets a
+    ``observed_values``, their observed values, ``const``, with the
+    measurement's config ``auxdata`` in place of pyhf's default. ``lumi`` gets a
     Gauss constraint ``lumi_constraint_<m>`` there too, with ``x`` =
     ``nom_lumi`` of this measurement's ``auxdata`` and its ``sigmas``. A
     fixed ``lumi`` keeps it: pyhf still evaluates the constraint at the
@@ -754,6 +802,23 @@ def _emit_measurement(
     }
     lumi_constraints: list[dict[str, Any]] = []
     values = dict(observed_values)
+    # Config auxdata, checked by _resolve_parameter, gives this measurement's
+    # observed value of each constrained bin.
+    for parameter in sorted(parameters):
+        entry = entries.get(parameter)
+        parameter_set = parameters[parameter]
+        if entry is None or entry.auxdata is None or parameter == "lumi":
+            continue
+        values.update(
+            (f"{_OBSERVATION_PREFIX}{hs3_name}", float(value))
+            for hs3_name, value, unconstrained in zip(
+                parameter_set.names(parameter),
+                entry.auxdata,
+                parameter_set.unconstrained,
+                strict=True,
+            )
+            if not unconstrained
+        )
     if "lumi" in parameters:
         lumi = entries["lumi"]
         # _resolve_parameter checked that the config sets both, one value each.
@@ -829,7 +894,8 @@ def from_hifa(
                                    ``aux_distributions``
     staterror constraints of       ``array_dist`` ``model_c_staterror_constraints``,
     channel ``c``                  in every likelihood's ``aux_distributions``
-    auxdata of parameter ``p``     ``nom_p``, ``const`` in every parameter point
+    auxdata of parameter ``p``     ``nom_p``, ``const`` in every parameter point,
+                                   at measurement ``m``'s ``auxdata`` in ``m_init``
     ``lumi`` in measurement ``m``  ``gaussian_dist`` ``lumi_constraint_m``, in
                                    likelihood ``m``'s ``aux_distributions``, and
                                    ``nom_lumi``, ``const`` in ``m_init``
@@ -851,7 +917,10 @@ def from_hifa(
     observed values of the constraints (``nom_p``), in the same order.
 
     **Parameter defaults** (pyhf's), which the measurement config's ``inits``,
-    ``bounds`` and ``fixed`` override; a fixed parameter is ``const``:
+    ``bounds`` and ``fixed`` override; a fixed parameter is ``const``. Its
+    ``auxdata`` sets the observed value ``nom_p`` of each constrained bin in
+    that measurement's parameter point; a ``shapesys`` keeps tau as the
+    factor of its Poisson mean, as pyhf keeps ``factors``:
 
     ===========================  ====  ===========  ==============================
     modifier                     init  bounds       constraint
@@ -961,13 +1030,15 @@ def from_hifa(
             constraint; config ``auxdata``, ``sigmas`` or ``factors`` a
             modifier type does not use (all three on ``normfactor`` and
             ``shapefactor``, ``factors`` on ``normsys``, ``histosys`` and
-            ``staterror``, ``sigmas`` on ``shapesys``); and config ``auxdata``,
-            ``sigmas`` or ``factors`` other than the values pyhf derives,
-            within a relative tolerance of 1e-9, which from_hifa cannot
-            express: ``[0]`` and ``[1]`` for ``normsys``/``histosys``, tau
-            (1 for a bin with no constraint term) for ``shapesys``, and
-            auxdata 1 and the width (1 for a bin with no constraint term) for
-            ``staterror``; a ``lumi`` whose config lacks ``inits``,
+            ``staterror``, ``sigmas`` on ``shapesys``); config ``auxdata``
+            of the wrong length, or other than pyhf's default, 1, for a
+            ``shapesys`` or ``staterror`` bin with no constraint term, which
+            has no observed value; and config ``sigmas`` or
+            ``factors`` other than the values pyhf derives, within a relative
+            tolerance of 1e-9, which from_hifa cannot express: ``[1]`` for
+            ``normsys``/``histosys``, tau (1 for a bin with no constraint
+            term) for ``shapesys``, and the width (1 for a bin with no
+            constraint term) for ``staterror``; a ``lumi`` whose config lacks ``inits``,
             ``bounds``, ``auxdata`` or ``sigmas``, sets more than one value
             for any of them, sets ``factors``, or sets a non-positive
             ``sigmas``.

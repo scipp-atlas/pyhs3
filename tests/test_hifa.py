@@ -1065,6 +1065,15 @@ class TestMeasurementAuxdata:
                 make_spec([modifier], parameters=[{"name": name, "auxdata": auxdata}])
             )
 
+    def test_wrong_length_raises(self):
+        with pytest.raises(ValueError, match=r"'bkg_unc' has 3 auxdata, expected 2"):
+            from_hifa(
+                make_spec(
+                    [SHAPESYS],
+                    parameters=[{"name": "bkg_unc", "auxdata": [93.0, 108.0, 1.0]}],
+                )
+            )
+
     @pytest.mark.parametrize(
         ("modifier", "name", "auxdata"),
         [

@@ -25,6 +25,7 @@ from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions
 from pyhs3.distributions.basic import GaussianDist, PoissonDist
+from pyhs3.distributions.composite import ArrayDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
@@ -90,9 +91,30 @@ class _Lookup:
     constants: Mapping[str, float]
 
     def constraints(self, modifier: Modifier) -> list[Distribution | None]:
-        """The constraint distribution of each of ``modifier``'s parameters, if any."""
+        """The constraint distribution of each of ``modifier``'s parameters, if any.
+
+        A named ``array_dist`` gives the factor that refers to the
+        parameter, directly or through one function; the array itself when
+        no factor does.
+        """
         names = modifier.constraints or [None] * len(modifier.parameters)
-        return [None if name is None else self.distributions[name] for name in names]
+        return [
+            None if name is None else self._constraint(name, parameter)
+            for name, parameter in zip(names, modifier.parameters, strict=True)
+        ]
+
+    def _constraint(self, name: str, parameter: str) -> Distribution:
+        dist = self.distributions[name]
+        if not isinstance(dist, ArrayDist):
+            return dist
+        for factor in dist.factors:
+            referenced = set(factor.parameters)
+            for ref in factor.parameters:
+                if ref in self.functions:
+                    referenced |= self.functions[ref].parameters
+            if parameter in referenced:
+                return factor
+        return dist
 
     def value(self, ref: Any) -> float | None:
         """The constant value of a number or name in a constraint; None if it is not one.
@@ -194,8 +216,13 @@ def _pairing(lk: Likelihood) -> tuple[tuple[str, str], ...]:
     )
 
 
-def _channels(likelihood: Likelihood) -> list[_Channel]:
+def _channels(ws: Workspace, likelihood: Likelihood) -> list[_Channel]:
     """The channels of ``likelihood``, each paired with its observed data.
+
+    A ``combined_dist`` paired with ``combined`` data gives the pairs of its
+    factors with their sub-data sets, as the workspace evaluates it (HS3
+    v0.3, Composition of factors,
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md).
 
     Raises:
         ValueError: For a pure model (``data`` null), a distribution other
@@ -209,10 +236,15 @@ def _channels(likelihood: Likelihood) -> list[_Channel]:
             "pyhf holds an observation for every channel"
         )
         raise ValueError(msg)
+    # The workspace's own factoring, so that to_hifa reads the likelihood
+    # exactly as a model built from it evaluates it.
+    factored = ws._factor_likelihood(likelihood)  # pylint: disable=protected-access
     channels: list[_Channel] = []
     # The workspace's content, not an argument's type, is what pyhf cannot
     # express, so these raise ValueError like every other such check (TRY004).
-    for dist, datum in zip(likelihood.distributions, likelihood.data, strict=True):
+    for dist, datum in zip(
+        factored.distributions, factored.data or [], strict=True
+    ):
         if not isinstance(dist, HistFactoryDistChannel):
             kind = getattr(dist, "type", type(dist).__name__)
             msg = (
@@ -975,7 +1007,7 @@ def hifa_modifier_settings(
         {'normsys': {'interpcode': 'code1'}, 'histosys': {'interpcode': 'code4p'}}
     """
     likelihoods = _select_likelihoods(ws, likelihood)
-    return _modifier_settings(_channels(likelihoods[0]))
+    return _modifier_settings(_channels(ws, likelihoods[0]))
 
 
 def to_hifa(
@@ -998,7 +1030,10 @@ def to_hifa(
     converted, which requires them to pair the same channels with the same
     data; ``likelihood`` (a name or an index into ``ws.likelihoods``) picks one.
     Each channel of the likelihood, in order, becomes a pyhf channel with the
-    likelihood's data for it as the observation. Each analysis on a converted
+    likelihood's data for it as the observation. A ``combined_dist`` paired
+    with ``combined`` data stands for its channels, in the order of its
+    components, and a constraint named as an ``array_dist`` for the factor
+    of the array that refers to the parameter. Each analysis on a converted
     likelihood becomes a pyhf measurement.
 
     **Names**
@@ -1163,7 +1198,7 @@ def to_hifa(
         True
     """
     likelihoods = _select_likelihoods(ws, likelihood)
-    channels = _channels(likelihoods[0])
+    channels = _channels(ws, likelihoods[0])
     _modifier_settings(channels)
     names = {lk.name for lk in likelihoods}
     analyses = [a for a in ws.analyses or [] if _name(a.likelihood) in names]

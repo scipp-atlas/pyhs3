@@ -145,6 +145,86 @@ def name_value(
             )
 
 
+def combine_channels(hs3: dict[str, Any]) -> None:
+    """Pair the channels as one ``combined_dist`` with one ``combined`` data set.
+
+    This is how ROOT exports a multi-channel HistFactory model.
+    """
+    likelihood = hs3["likelihoods"][0]
+    keys = [name.removeprefix("model_") for name in likelihood["distributions"]]
+    hs3["distributions"].append(
+        {
+            "name": "combPdf",
+            "type": "combined_dist",
+            "columns": ["channelCat"],
+            "components": [
+                {"key": [key], "dist": name}
+                for key, name in zip(keys, likelihood["distributions"], strict=True)
+            ],
+        }
+    )
+    hs3["data"].append(
+        {
+            "name": "obsData",
+            "type": "combined",
+            "columns": ["channelCat"],
+            "components": [
+                {"key": [key], "dataset": name}
+                for key, name in zip(keys, likelihood["data"], strict=True)
+            ],
+        }
+    )
+    hs3["domains"].append(
+        {
+            "name": "channels",
+            "type": "product_domain",
+            "axes": [{"name": "channelCat", "categories": keys}],
+        }
+    )
+    likelihood["distributions"] = ["combPdf"]
+    likelihood["data"] = ["obsData"]
+
+
+def array_constraints(hs3: dict[str, Any], component_type: str) -> None:
+    """Join the constraints of type ``component_type`` into one ``array_dist``.
+
+    Each component's ``x`` becomes the name ``nom_<param>``, const in every
+    parameter point at the value it had, as in ROOT's exports.
+    """
+    name = f"{component_type}_constraints"
+    joined = [d for d in hs3["distributions"] if d.get("type") == component_type]
+    components = []
+    for constraint in joined:
+        hs3["distributions"].remove(constraint)
+        component = {k: v for k, v in constraint.items() if k not in ("name", "type")}
+        mean = constraint["mean"]
+        observation = f"nom_{mean.removesuffix('_scaled')}"
+        for parameter_set in hs3["parameter_points"]:
+            parameter_set["parameters"].append(
+                {"name": observation, "value": component["x"], "const": True}
+            )
+        components.append({**component, "x": observation})
+    hs3["distributions"].append(
+        {
+            "name": name,
+            "type": "array_dist",
+            "component_type": component_type,
+            "components": components,
+        }
+    )
+    old = {c["name"] for c in joined}
+    for distribution in hs3["distributions"]:
+        for s in distribution.get("samples", []):
+            for modifier in s["modifiers"]:
+                if "constraints" in modifier:
+                    modifier["constraints"] = [
+                        name if c in old else c for c in modifier["constraints"]
+                    ]
+    for likelihood in hs3["likelihoods"]:
+        aux = [a for a in likelihood.get("aux_distributions", []) if a not in old]
+        likelihood["aux_distributions"] = [*aux, name]
+
+
 def config(result: dict[str, Any], index: int = 0) -> dict[str, Any]:
     return result["measurements"][index]["config"]
 
@@ -649,6 +729,58 @@ class TestConstraintValuesByName:
         )
         hs3["domains"][0]["axes"].append({"name": "nom_lumi", "min": 0.0, "max": 2.0})
         with pytest.raises(ValueError, match=r"lumi_constraint_meas.*'nom_lumi'.*const"):
+            convert(hs3)
+
+
+class TestCompositeDistributions:
+    """ROOT's layout: a ``combined_dist`` on ``combined`` data, and constraints in ``array_dist``s.
+
+    to_hifa reads the likelihood with each composite replaced by its factors
+    (HS3 v0.3, Composition of factors).
+    """
+
+    def spec(self) -> dict[str, Any]:
+        spec = make_spec([NORMSYS, HISTOSYS, STATERROR])
+        add_channel(spec, "CR", 2, NORMSYS, SHAPESYS)
+        return spec
+
+    def test_combined_dist_and_data(self):
+        hs3 = hs3_of(self.spec())
+        expected = convert(hs3)
+        combine_channels(hs3)
+        assert convert(hs3) == expected
+
+    @pytest.mark.parametrize(
+        "component_type", ["gaussian_dist", "poisson_continuous_dist"]
+    )
+    def test_array_constraints(self, component_type):
+        hs3 = hs3_of(self.spec())
+        expected = convert(hs3)
+        array_constraints(hs3, component_type)
+        assert convert(hs3) == expected
+
+    def test_combined_dist_with_array_constraints(self):
+        hs3 = hs3_of(self.spec())
+        expected = convert(hs3)
+        combine_channels(hs3)
+        array_constraints(hs3, "gaussian_dist")
+        array_constraints(hs3, "poisson_continuous_dist")
+        assert convert(hs3) == expected
+        assert hifa_modifier_settings(Workspace(**hs3)) == hifa_modifier_settings(
+            from_hifa(self.spec())
+        )
+
+    def test_array_without_a_component_for_the_parameter_raises(self):
+        hs3 = hs3_of(self.spec())
+        array_constraints(hs3, "gaussian_dist")
+        array = dist(hs3, "gaussian_dist_constraints")
+        array["components"] = [
+            c for c in array["components"] if c["mean"] != "staterror_SR_bin_0"
+        ]
+        with pytest.raises(
+            ValueError,
+            match=r"constraint 'gaussian_dist_constraints' of 'staterror_SR_bin_0' is not",
+        ):
             convert(hs3)
 
 

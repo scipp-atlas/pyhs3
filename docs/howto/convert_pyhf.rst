@@ -224,6 +224,15 @@ list is ``x`` followed by the same bin suffix, with indices counting up by one:
 
 Any other parameter list raises a ``ValueError``.
 
+ROOT pairs the channels as one ``combined_dist`` with ``combined`` data, and
+collects the constraints in ``array_dist`` entries. ``to_hifa`` reads such a
+likelihood with each of them replaced by its factors, as a model built from
+it evaluates it. The observed value of a constraint may be a number or a
+name that the analysis holds ``const``, as ROOT writes them. ROOT's default
+``staterror`` constraint is a Poisson term, which pyhf's Gauss-constrained
+``staterror`` cannot express, so a channel with one raises a ``ValueError``
+naming the constraint.
+
 Convert from the command line
 -----------------------------
 

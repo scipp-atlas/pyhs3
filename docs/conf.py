@@ -13,6 +13,9 @@ from sphinx.environment import BuildEnvironment
 from sphinx.ext import intersphinx
 from sphinx.util.typing import restify
 
+from pyhs3.collections import HS3Model
+from pyhs3.metadata import SUPPORTED_HS3_VERSIONS, hs3_version_key
+
 project = "pyhs3"
 copyright = "2025, Giordon Stark"
 author = "Giordon Stark"
@@ -255,12 +258,37 @@ def _readable_root_type(
             lines[i] = f"**Root Type:** {restify(hints['root'], 'smart')}"
 
 
+def _hs3_since_note(
+    _app: Sphinx,
+    what: str,
+    _name: str,
+    obj: Any,
+    _options: Any,
+    lines: list[str],
+) -> None:
+    """Note the HS3 version that introduced a component type.
+
+    The note appears only on types newer than the oldest HS3 version pyhs3
+    reads; a document of any supported version may use the others. The
+    version comes from the class's ``hs3_since``, the one place it is stored.
+    Sphinx's ``versionadded`` stays for pyhs3's own versions. The note goes
+    after the summary paragraph, above the field tables that
+    sphinxcontrib-pydantic appends.
+    """
+    if what != "class" or not (isinstance(obj, type) and issubclass(obj, HS3Model)):
+        return
+    if hs3_version_key(obj.hs3_since) > hs3_version_key(SUPPORTED_HS3_VERSIONS[0]):
+        end = lines.index("") if "" in lines else len(lines)
+        lines[end:end] = ["", f"Added in HS3 {obj.hs3_since}."]
+
+
 def setup(app: Sphinx) -> None:
     app.connect("missing-reference", _resolve_documented_target)
     app.connect("missing-reference", _resolve_pydantic_member)
     # Connected after sphinxcontrib-pydantic's own handler, so it runs after
     # that handler has written the root type line.
     app.connect("autodoc-process-docstring", _readable_root_type)
+    app.connect("autodoc-process-docstring", _hs3_since_note)
     # Runs before doxylink's own builder-inited handler (default priority 500).
     app.connect("builder-inited", _drop_stale_doxylink_cache, priority=400)
 

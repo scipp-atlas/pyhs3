@@ -57,6 +57,7 @@ Base Classes
    :nosignatures:
 
    base.Evaluable
+   collections.HS3Model
    collections.NamedModel
    collections.NamedCollection
    context.Context

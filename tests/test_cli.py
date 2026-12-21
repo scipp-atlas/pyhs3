@@ -25,6 +25,7 @@ from typer.testing import CliRunner
 from pyhs3.cli import app
 from pyhs3.cli._shared import _stdin_is_tty, read_spec, stdout_is_interactive
 from pyhs3.cli.infer import _select_target
+from pyhs3.cli.spec import _render_table
 from pyhs3.hifa import from_hifa
 from pyhs3.workspace import Workspace
 
@@ -251,6 +252,62 @@ def test_validate_non_object_json_root(tmp_path, root):
     assert "object" in result.output.lower()
 
 
+# Text from the document, the path or the command line that Rich would read
+# as markup: an unbalanced closing tag raises, a balanced one restyles.
+_MARKUP = "[/bold]x[red]y"
+
+
+def test_validate_shows_a_rejected_version_literally(tmp_path):
+    path = tmp_path / "version.json"
+    path.write_text(json.dumps({"metadata": {"hs3_version": _MARKUP}}))
+    result = runner.invoke(app, ["validate", str(path)])
+    assert result.exit_code == 1
+    assert f"hs3_version '{_MARKUP}'" in _plain(result.output)
+
+
+def test_validate_shows_an_unresolved_reference_literally(tmp_path):
+    spec = json.loads(json.dumps(_WS_DICT))
+    spec["likelihoods"][0]["distributions"] = [_MARKUP, "gauss2"]
+    path = tmp_path / "reference.json"
+    path.write_text(json.dumps(spec))
+    result = runner.invoke(app, ["validate", str(path)])
+    assert result.exit_code == 1
+    assert _MARKUP in _plain(result.output)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [("{not valid json", "Invalid JSON in"), ("[]", "Invalid workspace spec in")],
+)
+def test_validate_shows_the_source_path_literally(tmp_path, content, message):
+    # A file name cannot hold the "/" of a closing tag; an opening one restyles.
+    path = tmp_path / "[red]ws.json"
+    path.write_text(content)
+    result = runner.invoke(app, ["validate", str(path)])
+    assert result.exit_code == 1
+    assert message in result.output
+    assert "[red]ws.json" in result.output
+
+
+def test_inspect_table_shows_the_version_literally(capsys):
+    summary = {
+        "metadata": {"hs3_version": _MARKUP},
+        **{
+            key: []
+            for key in (
+                "distributions",
+                "domains",
+                "data",
+                "parameter_points",
+                "likelihoods",
+                "analyses",
+            )
+        },
+    }
+    _render_table(summary)
+    assert f"(hs3_version {_MARKUP})" in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------------------
 # inspect
 # ---------------------------------------------------------------------------
@@ -427,6 +484,14 @@ def test_nll_param_override(good_workspace):
     assert result.exit_code == 0, result.output
     value = float(result.output.strip().splitlines()[-1])
     assert value == pytest.approx(_expected_nll(1.5), rel=1e-6)
+
+
+def test_nll_param_warning_shows_the_name_literally(good_workspace):
+    result = runner.invoke(
+        app, ["nll", str(good_workspace), "--param", f"{_MARKUP}=1.0"]
+    )
+    assert result.exit_code == 0, result.output
+    assert f"--param '{_MARKUP}' is not a free parameter" in _plain(result.output)
 
 
 def test_nll_params_file(good_workspace, tmp_path):

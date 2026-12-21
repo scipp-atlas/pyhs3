@@ -6,7 +6,7 @@ import logging
 import os
 import sys
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from functools import singledispatchmethod
 from pathlib import Path
 from typing import Any, cast
@@ -37,13 +37,24 @@ from pyhs3.exceptions import (
 from pyhs3.functions import Functions
 from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
-from pyhs3.metadata import Metadata
+from pyhs3.metadata import Metadata, declared_hs3_version
 from pyhs3.model import Model
 from pyhs3.networks import build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
 
 log = logging.getLogger(__name__)
+
+
+def _hs3_version_context(data: Mapping[str, Any]) -> dict[str, str] | None:
+    """Return the validation context naming the HS3 version ``data`` declares.
+
+    Each component checks its type against this version as pydantic builds it
+    (:class:`~pyhs3.collections.HS3Model`). A document without a version pyhs3
+    reads gets no context, and its metadata fails validation.
+    """
+    version = declared_hs3_version(data.get("metadata"))
+    return None if version is None else {"hs3_version": version}
 
 
 class Workspace(BaseModel):
@@ -107,6 +118,19 @@ class Workspace(BaseModel):
         for item in collection or []:
             check_identifier(item.name)
         return collection
+
+    def __init__(self, /, **data: Any) -> None:  # pylint: disable=super-init-not-called
+        """Validate ``data`` against the HS3 version its metadata declares.
+
+        ``Workspace.model_validate`` comes here too: pydantic validates a model
+        that defines its own ``__init__`` by calling it, without the caller's
+        ``context``.
+        """
+        # pydantic's own __init__, with the document's version as context;
+        # BaseModel.__init__ takes no context to pass on.
+        self.__pydantic_validator__.validate_python(
+            data, self_instance=self, context=_hs3_version_context(data)
+        )
 
     def model_post_init(self, __context: Any, /) -> None:
         """Check the global namespace, then resolve foreign key references."""

@@ -29,7 +29,7 @@ from pyhs3.axes import (
     UnbinnedAxis,
     UnbinnedDataAxis,
 )
-from pyhs3.collections import NamedCollection, NamedModel
+from pyhs3.collections import HS3Model, NamedCollection, NamedModel
 from pyhs3.exceptions import custom_error_msg
 
 
@@ -43,7 +43,7 @@ def _unique_axis_names[AxisT: Axis](axes: list[AxisT]) -> list[AxisT]:
     return axes
 
 
-class GaussianUncertainty(BaseModel):
+class GaussianUncertainty(HS3Model):
     """
     Gaussian uncertainty specification for data.
 

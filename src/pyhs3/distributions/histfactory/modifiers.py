@@ -17,6 +17,7 @@ from pydantic import (
 from pytensor.configdefaults import config
 
 from pyhs3.base import HasDependencies
+from pyhs3.collections import HS3Model
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory import interpolations
 from pyhs3.exceptions import custom_error_msg
@@ -63,7 +64,7 @@ class HistoSysData(ModifierData):
 
 
 # base modifier
-class Modifier(BaseModel, HasDependencies, ABC):
+class Modifier(HS3Model, HasDependencies, ABC):
     """Base class for modifier effects (multiplicative or additive).
 
     HS3 v0.3

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC
 from collections.abc import Iterator, Mapping
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 from pydantic import (
     BaseModel,
@@ -14,11 +14,44 @@ from pydantic import (
     ValidationInfo,
     ValidatorFunctionWrapHandler,
     WrapValidator,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
+from pyhs3.metadata import hs3_version_key
 
-class NamedModel(BaseModel, ABC):
+
+class HS3Model(BaseModel):
+    """Base of the component types an HS3 document can contain.
+
+    Each type records in :attr:`hs3_since` the HS3 version that introduced it.
+    A document may use only the types its ``metadata.hs3_version`` defines, so
+    a type newer than the document fails validation. The check runs as
+    pydantic builds each object, with the document's version in the
+    validation ``context`` under ``"hs3_version"``;
+    :class:`~pyhs3.Workspace` supplies it. Without that context, as
+    for a component built on its own, there is no check.
+    """
+
+    #: The HS3 version that introduced this type.
+    hs3_since: ClassVar[str] = "0.3"
+
+    @model_validator(mode="after")
+    def _check_hs3_since(self, info: ValidationInfo) -> HS3Model:
+        context = info.context
+        if not isinstance(context, Mapping) or "hs3_version" not in context:
+            return self
+        declared = context["hs3_version"]
+        since = type(self).hs3_since
+        if hs3_version_key(since) > hs3_version_key(declared):
+            # The document's own name for the type, where it has one.
+            label = dict(self).get("type", type(self).__name__)
+            msg = f"{label} was added in HS3 {since}; this document declares {declared}"
+            raise ValueError(msg)
+        return self
+
+
+class NamedModel(HS3Model, ABC):
     """ABC for objects that have a name attribute."""
 
     name: str = Field(..., repr=True)

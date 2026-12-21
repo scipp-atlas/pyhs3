@@ -704,6 +704,61 @@ class TestConstraintsOfCombinedChannels:
                 aux=["alpha_constraints", "alpha_constraints"],
             )
 
+    @staticmethod
+    def _combined_constraint(distributions: list[str], data: list[str]) -> Workspace:
+        """The channel SR, constrained by ``group``, a combined_dist over ``alpha_constraint``."""
+        return Workspace(
+            metadata={"hs3_version": "0.3"},
+            distributions=[
+                _channel([{**NAMED_NORMSYS, "constraints": ["group"]}]),
+                GAUSS_ALPHA,
+                {
+                    "name": "group",
+                    "type": "combined_dist",
+                    "columns": ["channel"],
+                    "components": [{"key": ["AUX"], "dist": "alpha_constraint"}],
+                },
+            ],
+            data=[
+                {
+                    "type": "binned",
+                    "name": "obs_SR",
+                    "axes": _channel([])["axes"],
+                    "contents": [50.0, 60.0],
+                },
+                {"type": "point", "name": "nominal", "value": 0.0},
+                {
+                    "name": "obs_group",
+                    "type": "combined",
+                    "columns": ["channel"],
+                    "components": [{"key": ["AUX"], "dataset": "nominal"}],
+                },
+            ],
+            domains=[
+                {
+                    "name": "labels",
+                    "type": "product_domain",
+                    "axes": [{"name": "channel", "categories": ["AUX"]}],
+                }
+            ],
+            likelihoods=[{"name": "L", "distributions": distributions, "data": data}],
+        )
+
+    def test_combined_constraint_counts_through_its_factors(self):
+        """Any distribution type may be a constraint (section 3.3), a combined_dist too."""
+        ws = self._combined_constraint(["SR", "group"], ["obs_SR", "obs_group"])
+        assert ws.likelihoods["L"].distribution_names() == ["SR", "group"]
+
+    def test_combined_constraint_listed_twice_raises(self):
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' lists the constraint 'group' that modifier "
+            r"'SR/bkg/n' names 2 times",
+        ):
+            self._combined_constraint(
+                ["SR", "group", "group"], ["obs_SR", "obs_group", "obs_group"]
+            )
+
 
 SHAPESYS = {
     "name": "s",

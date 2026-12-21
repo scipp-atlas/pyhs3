@@ -25,7 +25,7 @@ from pyhs3.distributions import (
     Distributions,
     HistFactoryDistChannel,
 )
-from pyhs3.distributions.composite import pairs_of
+from pyhs3.distributions.composite import pairs_of, union_factors
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
@@ -346,18 +346,23 @@ class Workspace(BaseModel):
         section 2.1.2: such a key "contributes no factor"). The likelihood
         contains a HistFactory model when one of its distributions is a
         ``histfactory_dist`` or depends, directly or through other
-        functions, on a ``histfactory`` function. An ``array_dist``
-        constraint contributes through its factors, so it counts as often
-        as the least listed of them.
+        functions, on a ``histfactory`` function. A constraint that uses
+        union composition, an ``array_dist`` or a ``combined_dist``,
+        contributes through its factors
+        (:func:`~pyhs3.distributions.composite.union_factors`), those its
+        data selects; it counts as often as the most listed of them.
         """
         distributions = self.distributions or Distributions()
         listed = likelihood.distribution_names()
+        counts = Counter(listed)
         for name in self._referenced_names(listed):
             for constraint, where in named.get(name, {}).items():
-                target = distributions[constraint]
-                factors = target.factors if isinstance(target, ArrayDist) else [target]
-                count = min(
-                    (listed.count(factor.name) for factor in factors), default=0
+                count = max(
+                    (
+                        counts[factor.name]
+                        for factor in union_factors(distributions[constraint])
+                    ),
+                    default=0,
                 )
                 if count == 1:
                     continue

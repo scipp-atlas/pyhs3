@@ -1136,6 +1136,33 @@ def pairs_of(
     return [(factor, datum) for factor in factors]
 
 
+def union_factors(dist: Distribution) -> list[Distribution]:
+    """Every factor ``dist`` can contribute under union composition, each once.
+
+    HS3 v0.3, Composition of factors
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md):
+    an array distribution stands for its factors, a combined distribution
+    for the factors of its components, recursively; which keys contribute
+    depends on the paired data, so this holds the factors of every key.
+    Any other distribution is its own factor.
+    """
+    factors: dict[str, Distribution] = {}
+    seen: set[str] = set()
+    pending = [dist]
+    while pending:
+        current = pending.pop()
+        if current.name in seen:
+            continue
+        seen.add(current.name)
+        if isinstance(current, CombinedDist):
+            pending.extend(component.target for component in current.components)
+        elif isinstance(current, ArrayDist):
+            factors.update((factor.name, factor) for factor in current.factors)
+        else:
+            factors[current.name] = current
+    return list(factors.values())
+
+
 def _variates(
     factor: Distribution, datum: Datum, referenced_names: ReferencedNames
 ) -> dict[str, Any]:
@@ -1172,4 +1199,5 @@ __all__ = [
     "ReferencedNames",
     "distributions",
     "pairs_of",
+    "union_factors",
 ]

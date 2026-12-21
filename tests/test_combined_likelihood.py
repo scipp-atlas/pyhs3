@@ -648,6 +648,44 @@ def _array_spec() -> dict:
     }
 
 
+class TestArrayInAProduct:
+    """The factors of an array inside a product reach the variates of the product."""
+
+    @staticmethod
+    def _with_product(spec: dict) -> dict:
+        """Add ``prod``, a product of the array ``arr`` over ``x_sr``."""
+        spec["distributions"] += [
+            {
+                "name": "arr",
+                "type": "array_dist",
+                "component_type": "gaussian_dist",
+                "default_parameters": {"sigma": 1.0},
+                "components": [{"x": "x_sr", "mean": "mu"}],
+            },
+            {"name": "prod", "type": "product_dist", "factors": ["arr"]},
+        ]
+        return spec
+
+    def test_shares_a_variate_with_another_factor(self):
+        """'Two factors of such a set that are not identical must not share a variate'."""
+        spec = self._with_product(
+            TestUnionComposition._same_dist_under_two_keys(_SR_ENTRIES)
+        )
+        _distribution(spec, "model")["components"][0]["dist"] = "prod"
+        with pytest.raises(WorkspaceValidationError, match="share the variate 'x_sr'"):
+            Workspace(**spec)
+
+    def test_as_aux_distribution_refers_to_the_data(self):
+        """The names of an aux distribution take no values from the data (section 2.4)."""
+        spec = self._with_product(_base())
+        spec["likelihoods"][1]["aux_distributions"] = ["prod"]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"'direct'.*aux distribution 'prod'.*'x_sr'.*data",
+        ):
+            Workspace(**spec)
+
+
 class TestArrayEvaluation:
     """An array distribution is the product of its components."""
 

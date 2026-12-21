@@ -16,6 +16,7 @@ from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
+from pyhs3.base import HasInternalNodes
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
@@ -297,13 +298,23 @@ class Workspace(BaseModel):
     def _referenced_names(self, roots: Iterable[str]) -> list[str]:
         """Names ``roots`` refer to, directly or through other components, roots included.
 
-        Returns the names in the order of a depth-first walk, each once.
+        Returns the names in the order of a depth-first walk, each once. The
+        walk passes through the distributions a component holds as internal
+        nodes, such as the factors of an ``array_dist``.
         """
+        distributions = self.distributions or Distributions()
         components = {
             component.name: component
             for component in [
                 *(self.functions or []),
-                *(self.distributions or Distributions()),
+                *distributions,
+                *(
+                    node
+                    for dist in distributions
+                    if isinstance(dist, HasInternalNodes)
+                    for node in dist.get_internal_nodes()
+                    if isinstance(node, Distribution)
+                ),
             ]
         }
         seen: dict[str, None] = {}

@@ -120,6 +120,120 @@ def axis(hs3: dict[str, Any], name: str) -> dict[str, Any]:
     return next(a for a in hs3["domains"][0]["axes"] if a["name"] == name)
 
 
+def observations_to_fixed_axes(hs3: dict[str, Any]) -> None:
+    """Move the observed values ``nom_*`` from the parameter points to fixed axes.
+
+    Each parameter point's values go to the domain of its measurement.
+    """
+    for parameter_set, domain in zip(
+        hs3["parameter_points"], hs3["domains"], strict=True
+    ):
+        observed = [
+            p for p in parameter_set["parameters"] if p["name"].startswith("nom_")
+        ]
+        for entry in observed:
+            parameter_set["parameters"].remove(entry)
+            domain["axes"].append({"name": entry["name"], "value": entry["value"]})
+
+
+def numeric_observations(hs3: dict[str, Any]) -> None:
+    """Write the observed value of each single-term constraint as a number in ``x``.
+
+    The components of an ``array_dist`` keep their names: each needs a name
+    as its ``x``.
+    """
+    values = {
+        p["name"]: p["value"]
+        for p in hs3["parameter_points"][0]["parameters"]
+        if p["name"].startswith("nom_")
+    }
+    replaced = set()
+    for distribution in hs3["distributions"]:
+        if distribution.get("x") in values:
+            replaced.add(distribution["x"])
+            distribution["x"] = values[distribution["x"]]
+    for parameter_set in hs3["parameter_points"]:
+        parameter_set["parameters"] = [
+            p for p in parameter_set["parameters"] if p["name"] not in replaced
+        ]
+
+
+def combine_channels(hs3: dict[str, Any]) -> None:
+    """Pair the channels as one ``combined_dist`` with one ``combined`` data set.
+
+    This is how ROOT exports a multi-channel HistFactory model.
+    """
+    likelihood = hs3["likelihoods"][0]
+    keys = [name.removeprefix("model_") for name in likelihood["distributions"]]
+    hs3["distributions"].append(
+        {
+            "name": "combPdf",
+            "type": "combined_dist",
+            "columns": ["channelCat"],
+            "components": [
+                {"key": [key], "dist": name}
+                for key, name in zip(keys, likelihood["distributions"], strict=True)
+            ],
+        }
+    )
+    hs3["data"].append(
+        {
+            "name": "obsData",
+            "type": "combined",
+            "columns": ["channelCat"],
+            "components": [
+                {"key": [key], "dataset": name}
+                for key, name in zip(keys, likelihood["data"], strict=True)
+            ],
+        }
+    )
+    hs3["domains"].append(
+        {
+            "name": "channels",
+            "type": "product_domain",
+            "axes": [{"name": "channelCat", "categories": keys}],
+        }
+    )
+    likelihood["distributions"] = ["combPdf"]
+    likelihood["data"] = ["obsData"]
+
+
+def array_constraints(hs3: dict[str, Any], component_type: str) -> None:
+    """Join the constraints of type ``component_type`` into one ``array_dist``, as ROOT does."""
+    name = f"{component_type}_constraints"
+    joined = [d for d in hs3["distributions"] if d.get("type") == component_type]
+    components = []
+    for constraint in joined:
+        hs3["distributions"].remove(constraint)
+        component = {k: v for k, v in constraint.items() if k not in ("name", "type")}
+        components.append(component)
+    hs3["distributions"].append(
+        {
+            "name": name,
+            "type": "array_dist",
+            "component_type": component_type,
+            "components": components,
+        }
+    )
+    old = {c["name"] for c in joined}
+    for distribution in hs3["distributions"]:
+        for s in distribution.get("samples", []):
+            for modifier in s["modifiers"]:
+                if "constraints" in modifier:
+                    modifier["constraints"] = [
+                        name if c in old else c for c in modifier["constraints"]
+                    ]
+    for likelihood in hs3["likelihoods"]:
+        aux = [a for a in likelihood.get("aux_distributions", []) if a not in old]
+        likelihood["aux_distributions"] = [*aux, name]
+
+
+def lumi_spec(modifier: dict[str, Any]) -> dict[str, Any]:
+    """``make_spec`` with ``modifier`` on the background, and lumi's config if it is lumi."""
+    parameters = [LUMI_CONFIG] if modifier is LUMI else []
+    return make_spec([modifier], parameters=parameters)
+
+
 def config(result: dict[str, Any], index: int = 0) -> dict[str, Any]:
     return result["measurements"][index]["config"]
 
@@ -446,25 +560,21 @@ class TestPerBinModifiers:
 
     def test_non_gauss_staterror_raises(self):
         hs3 = hs3_of(make_spec([STATERROR]))
-        dist(hs3, "staterror_SR_bin_0_constraint")["x"] = 0.0
+        point(hs3, "nom_staterror_SR_bin_0")["value"] = 0.0
         with pytest.raises(ValueError, match=r"staterror 'staterror_SR'.*Gauss"):
             convert(hs3)
 
-    @pytest.mark.parametrize(
-        ("sigma", "constraints"),
-        [
-            (0.06, ["staterror_SR_bin_0_constraint", "staterror_SR_bin_1_constraint"]),
-            (None, ["staterror_SR_bin_0_constraint", None]),
-        ],
-        ids=["width", "missing"],
-    )
-    def test_staterror_width_not_from_the_errors_raises(self, sigma, constraints):
+    @pytest.mark.parametrize("sigma", [0.06, None], ids=["width", "missing"])
+    def test_staterror_width_not_from_the_errors_raises(self, sigma):
         """pyhf derives each bin's width from the errors: 2 / 50 and 3 / 60."""
         hs3 = hs3_of(make_spec([STATERROR]))
+        array = dist(hs3, "model_SR_staterror_constraints")
         if sigma is not None:
-            dist(hs3, "staterror_SR_bin_1_constraint")["sigma"] = sigma
-        sample(hs3, "background")["modifiers"][0]["constraints"] = constraints
-        hs3["likelihoods"][0]["aux_distributions"] = [c for c in constraints if c]
+            array["components"][1]["sigma"] = sigma
+        else:
+            del array["components"][1]
+            modifier = sample(hs3, "background")["modifiers"][0]
+            modifier["constraints"] = [modifier["constraints"][0], None]
         with pytest.raises(ValueError, match=r"but pyhf derives \[0.04, 0.05\]"):
             convert(hs3)
 
@@ -500,6 +610,171 @@ class TestConstraints:
         hs3["likelihoods"][0]["aux_distributions"].append("mu_constraint")
         sample(hs3, "signal")["modifiers"][0]["constraints"] = ["mu_constraint"]
         with pytest.raises(ValueError, match=r"normfactor 'mu'.*'mu_constraint'"):
+            convert(hs3)
+
+
+class TestConstraintValues:
+    """The values in a constraint (HS3 v0.3 section 2.4).
+
+    ``from_hifa`` writes each observed value as ``nom_<param>``, const in
+    the parameter point. A fixed axis of the domains, or a number, gives the
+    same value.
+    """
+
+    @pytest.mark.parametrize("modifier", [NORMSYS, HISTOSYS, STATERROR, SHAPESYS, LUMI])
+    def test_fixed_axes(self, modifier):
+        hs3 = hs3_of(lumi_spec(modifier))
+        expected = convert(hs3)
+        observations_to_fixed_axes(hs3)
+        assert convert(hs3) == expected
+
+    @pytest.mark.parametrize("modifier", [NORMSYS, HISTOSYS, SHAPESYS, LUMI])
+    def test_numbers(self, modifier):
+        hs3 = hs3_of(lumi_spec(modifier))
+        expected = convert(hs3)
+        numeric_observations(hs3)
+        assert not any(
+            p["name"].startswith("nom_")
+            for p in hs3["parameter_points"][0]["parameters"]
+        )
+        assert convert(hs3) == expected
+
+    def test_sigma_by_name(self):
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        expected = convert(hs3)
+        dist(hs3, "bkg_norm_constraint")["sigma"] = "unit"
+        hs3["parameter_points"][0]["parameters"].append(
+            {"name": "unit", "value": 1.0, "const": True}
+        )
+        assert convert(hs3) == expected
+
+    def test_shapesys_tau_by_name(self):
+        """ROOT's form: tau is a const parameter, as is the observed value."""
+        hs3 = hs3_of(make_spec([SHAPESYS]))
+        expected = convert(hs3)
+        # Bins 0 and 1: tau = (50 / 5)**2 = (60 / 6)**2 = 100.
+        for i in range(2):
+            gamma = f"bkg_unc_bin_{i}"
+            scaled = next(f for f in hs3["functions"] if f["name"] == f"{gamma}_scaled")
+            scaled["factors"] = [f"{gamma}_tau", gamma]
+            hs3["parameter_points"][0]["parameters"].append(
+                {"name": f"{gamma}_tau", "value": 100.0, "const": True}
+            )
+        assert convert(hs3) == expected
+
+    def test_shapesys_tau_disagreeing_with_x_raises(self):
+        hs3 = hs3_of(make_spec([SHAPESYS]))
+        point(hs3, "nom_bkg_unc_bin_0")["value"] = 99.0
+        with pytest.raises(ValueError, match=r"neither pyhf's Gauss nor its Poisson"):
+            convert(hs3)
+
+    def test_wrong_value_raises(self):
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        point(hs3, "nom_bkg_norm")["value"] = 0.5
+        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
+            convert(hs3)
+
+    def test_free_name_raises(self):
+        """A name that is not const is a free parameter, not an observed value."""
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        point(hs3, "nom_bkg_norm")["const"] = False
+        hs3["domains"][0]["axes"].append(
+            {"name": "nom_bkg_norm", "min": -5.0, "max": 5.0}
+        )
+        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
+            convert(hs3)
+
+    def test_name_with_different_values_per_analysis_raises(self):
+        """pyhf's normsys auxdata is 0 in every measurement."""
+        spec = make_spec([NORMSYS])
+        spec["measurements"].append(
+            {"name": "other", "config": {"poi": "mu", "parameters": []}}
+        )
+        hs3 = hs3_of(spec)
+        entry = next(
+            p
+            for p in hs3["parameter_points"][1]["parameters"]
+            if p["name"] == "nom_bkg_norm"
+        )
+        entry["value"] = 0.5
+        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
+            convert(hs3)
+
+    def test_lumi_auxdata_per_measurement(self):
+        """Each measurement takes lumi's auxdata from its own analysis."""
+        spec = lumi_spec(LUMI)
+        spec["measurements"].append(
+            {
+                "name": "other",
+                "config": {
+                    "poi": "mu",
+                    "parameters": [{**LUMI_CONFIG, "auxdata": [1.02]}],
+                },
+            }
+        )
+        result = convert(hs3_of(spec))
+        assert config(result, 0)["parameters"] == [LUMI_CONFIG]
+        assert config(result, 1)["parameters"] == [{**LUMI_CONFIG, "auxdata": [1.02]}]
+
+    def test_lumi_x_not_const_raises(self):
+        hs3 = hs3_of(lumi_spec(LUMI))
+        point(hs3, "nom_lumi")["const"] = False
+        hs3["domains"][0]["axes"].append({"name": "nom_lumi", "min": 0.0, "max": 2.0})
+        with pytest.raises(
+            ValueError, match=r"lumi_constraint_meas.*'nom_lumi'.*const"
+        ):
+            convert(hs3)
+
+
+class TestCompositeDistributions:
+    """ROOT's layout: a ``combined_dist`` on ``combined`` data, and constraints in ``array_dist``s.
+
+    to_hifa reads the likelihood with each composite replaced by its factors
+    (HS3 v0.3, Composition of factors).
+    """
+
+    def spec(self) -> dict[str, Any]:
+        spec = make_spec([NORMSYS, HISTOSYS, STATERROR])
+        add_channel(spec, "CR", 2, NORMSYS, SHAPESYS)
+        return spec
+
+    def test_combined_dist_and_data(self):
+        hs3 = hs3_of(self.spec())
+        expected = convert(hs3)
+        combine_channels(hs3)
+        assert convert(hs3) == expected
+
+    @pytest.mark.parametrize(
+        "component_type", ["gaussian_dist", "poisson_continuous_dist"]
+    )
+    def test_array_constraints(self, component_type):
+        hs3 = hs3_of(self.spec())
+        expected = convert(hs3)
+        array_constraints(hs3, component_type)
+        assert convert(hs3) == expected
+
+    def test_combined_dist_with_array_constraints(self):
+        hs3 = hs3_of(self.spec())
+        expected = convert(hs3)
+        combine_channels(hs3)
+        array_constraints(hs3, "gaussian_dist")
+        array_constraints(hs3, "poisson_continuous_dist")
+        assert convert(hs3) == expected
+        assert hifa_modifier_settings(Workspace(**hs3)) == hifa_modifier_settings(
+            from_hifa(self.spec())
+        )
+
+    def test_array_without_a_component_for_the_parameter_raises(self):
+        hs3 = hs3_of(self.spec())
+        array = dist(hs3, "model_SR_staterror_constraints")
+        array["components"] = [
+            c for c in array["components"] if c["mean"] != "staterror_SR_bin_0"
+        ]
+        with pytest.raises(
+            ValueError,
+            match=r"constraint 'model_SR_staterror_constraints' of "
+            r"'staterror_SR_bin_0' is not",
+        ):
             convert(hs3)
 
 
@@ -562,10 +837,11 @@ class TestLumi:
 
     def test_aux_distribution_not_a_lumi_constraint_raises(self):
         hs3 = hs3_of(self.spec())
-        hs3["distributions"][-1]["x"] = "lumi_nominal"
+        hs3["distributions"][-1]["sigma"] = "lumi_width"
         hs3["parameter_points"][0]["parameters"].append(
-            {"name": "lumi_nominal", "value": 1.0, "const": True}
+            {"name": "lumi_width", "value": 0.1, "const": False}
         )
+        hs3["domains"][0]["axes"].append({"name": "lumi_width", "min": 0.0, "max": 1.0})
         with pytest.raises(
             ValueError, match=r"aux distribution 'lumi_constraint_meas'"
         ):
@@ -619,6 +895,25 @@ class TestUnsupportedContent:
         hs3["likelihoods"][0]["distributions"].append("g")
         hs3["likelihoods"][0]["data"].append("d")
         with pytest.raises(ValueError, match=r"'g' is a gaussian_dist"):
+            convert(hs3)
+
+    def test_histfactory_function_channel_raises(self):
+        """A distribution of a ``histfactory`` function's yields is no pyhf channel.
+
+        HS3 v0.3 lets any distribution depend on the function; pyhf holds only
+        the Poisson model of ``histfactory_dist``.
+        """
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        hs3["functions"] = [{**dist(hs3), "name": "pred_SR", "type": "histfactory"}]
+        hs3["distributions"].append(
+            {"name": "pois_SR", "type": "poisson_dist", "x": "n_SR", "mean": "pred_SR"}
+        )
+        hs3["likelihoods"][0]["distributions"] = ["pois_SR"]
+        hs3["likelihoods"][0]["data"] = [53.0]
+        with pytest.raises(
+            ValueError,
+            match=r"'pois_SR' is a poisson_dist; pyhf expresses only histfactory_dist",
+        ):
             convert(hs3)
 
     def test_unbinned_data_raises(self):
@@ -783,12 +1078,17 @@ class TestMeasurementConfig:
 
     def test_missing_values_take_pyhf_defaults(self):
         hs3 = hs3_of(make_spec([NORMSYS]))
+        observations_to_fixed_axes(hs3)
         hs3["parameter_points"][0]["parameters"] = []
-        hs3["domains"][0]["axes"] = [axis(hs3, "mu")]
+        hs3["domains"][0]["axes"] = [
+            a for a in hs3["domains"][0]["axes"] if a["name"] != "bkg_norm"
+        ]
         assert config(convert(hs3))["parameters"] == []
 
     def test_analysis_without_init_takes_pyhf_defaults(self, caplog):
         hs3 = hs3_of(make_spec([NORMSYS], parameters=[{"name": "mu", "inits": [2.0]}]))
+        # Without the parameter point, the observed values come from the domain.
+        observations_to_fixed_axes(hs3)
         del hs3["analyses"][0]["init"]
         with caplog.at_level(logging.WARNING, logger="pyhs3.hifa"):
             assert config(convert(hs3))["parameters"] == []

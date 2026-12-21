@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 """
 Conversion of pyhf workspaces (HistFactory JSON, "HiFa") to HS3.
 
@@ -46,12 +47,17 @@ __all__ = ["from_hifa"]
 
 log = logging.getLogger(__name__)
 
-HS3_VERSION = "0.2"
+HS3_VERSION = "0.3"
 
-# The auxiliary data and widths HS3 v0.2 expresses for a Gauss constraint.
+# The auxiliary data and widths from_hifa writes for a Gauss constraint.
 _GAUSS_AUX: dict[str, list[float] | None] = {"auxdata": [0.0], "sigmas": [1.0]}
 # The constraint distribution of parameter ``x`` is ``x_constraint``.
 _CONSTRAINT_SUFFIX = "_constraint"
+# The observed value of the constraint of parameter ``x`` is ``nom_x``, as
+# ROOT names it.
+_OBSERVATION_PREFIX = "nom_"
+# The staterror constraints of channel ``c`` are ``model_c`` + this suffix.
+_STATERROR_ARRAY_SUFFIX = "_staterror_constraints"
 # lumi's constraint takes its auxiliary data and width from each measurement.
 _LUMI_AUX: dict[str, list[float] | None] = {"auxdata": None, "sigmas": None}
 # Relative tolerance for config auxdata, factors and sigmas that pyhf derives
@@ -358,15 +364,26 @@ def _collect_parameters(
     return parameters
 
 
+def _staterror_array(channel: str) -> str:
+    """Name of the ``array_dist`` holding the staterror constraints of ``channel``."""
+    return f"{_CHANNEL_PREFIX}{channel}{_STATERROR_ARRAY_SUFFIX}"
+
+
 def _constraint_names(
-    name: str, parameter: _ParameterSet, start: int, nbins: int
+    name: str, parameter: _ParameterSet, start: int, nbins: int, channel: str
 ) -> list[str | None]:
     """Names of the constraint distributions of bins ``[start, start + nbins)`` of ``name``.
 
     A scalar parameter is its own bin 0. A bin with no constraint term has
-    none (``null``).
+    none (``null``). A ``staterror`` bin, which sits in ``channel``, is
+    constrained by that channel's staterror ``array_dist``.
     """
     stop = start + nbins
+    if parameter.modifier_type == "staterror":
+        return [
+            None if unconstrained else _staterror_array(channel)
+            for unconstrained in parameter.unconstrained[start:stop]
+        ]
     return [
         None if unconstrained else f"{hs3_name}{_CONSTRAINT_SUFFIX}"
         for hs3_name, unconstrained in zip(
@@ -377,75 +394,119 @@ def _constraint_names(
     ]
 
 
+def _staterror_components(
+    name: str, parameter: _ParameterSet, layout: _StatErrorLayout
+) -> dict[str, list[dict[str, Any]]]:
+    """The ``array_dist`` component of each constrained bin of staterror ``name``, per channel.
+
+    Bin ``p`` has ``x`` = ``nom_p``, ``mean`` = ``p`` and ``sigma`` = pyhf's
+    width.
+    """
+    names = parameter.names(name)
+    sigmas = cast(list[float], parameter.aux["sigmas"])
+    components: dict[str, list[dict[str, Any]]] = {}
+    for channel, start in layout.offsets[name].items():
+        nbins = len(layout.groups[name][channel][0][0].data)
+        components[channel] = [
+            {
+                "x": f"{_OBSERVATION_PREFIX}{names[i]}",
+                "mean": names[i],
+                "sigma": sigmas[i],
+            }
+            for i in range(start, start + nbins)
+            if not parameter.unconstrained[i]
+        ]
+    return components
+
+
 def _emit_constraints(
     parameters: Mapping[str, _ParameterSet],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The constraint distributions pyhf puts on its parameters, and the functions they use.
+    layout: _StatErrorLayout,
+    channels: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, float]]:
+    """The constraint distributions pyhf puts on its parameters, their functions and observed values.
 
-    Each constrained parameter (one bin of a per-bin modifier) gets one
-    distribution, named as :func:`_constraint_names` names it: a Gauss
-    ``gaussian_dist`` with ``x`` = 0 and ``sigma`` = 1 for ``normsys`` and
-    ``histosys``, and with ``x`` = 1 and ``sigma`` = pyhf's width for
-    ``staterror``; a ``poisson_continuous_dist`` with ``x`` = tau and
-    ``mean`` = gamma * tau, a ``product`` function, for ``shapesys``.
-    ``lumi``'s constraint belongs to each measurement instead.
+    Each constraint's ``x`` is ``nom_p`` for its parameter ``p``, whose value
+    the measurement's parameter point holds ``const`` (HS3 v0.3, section 2.4,
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md).
+    A ``normsys`` or ``histosys`` parameter gets a Gauss ``gaussian_dist``
+    with ``x`` of value 0 and ``sigma`` = 1, and a ``shapesys`` bin a
+    ``poisson_continuous_dist`` with ``x`` of value tau and ``mean`` = gamma
+    * tau, a ``product`` function, each named as :func:`_constraint_names`
+    names it. The ``staterror`` bins of each channel, in ``channels`` order,
+    are the components of one ``array_dist`` of ``gaussian_dist``, with
+    ``x`` of value 1 and ``sigma`` = pyhf's width, as HS3 v0.3 section 3.3
+    recommends. ``lumi``'s constraint belongs to each measurement instead.
+
+    Returns:
+        The distributions, the functions, and the value of each ``nom_p``.
     """
     distributions: list[dict[str, Any]] = []
     functions: list[dict[str, Any]] = []
+    observed_values: dict[str, float] = {}
+    arrays: dict[str, list[dict[str, Any]]] = {channel: [] for channel in channels}
     for name in sorted(parameters):
         parameter = parameters[name]
         if parameter.modifier_type in ("normsys", "histosys"):
+            observation = f"{_OBSERVATION_PREFIX}{name}"
+            observed_values[observation] = 0.0
             distributions.append(
                 {
                     "type": "gaussian_dist",
                     "name": f"{name}{_CONSTRAINT_SUFFIX}",
-                    "x": 0.0,
+                    "x": observation,
                     "mean": name,
                     "sigma": 1.0,
                 }
             )
-            continue
-        if parameter.modifier_type not in ("staterror", "shapesys"):
-            continue
-        constraints = _constraint_names(name, parameter, 0, parameter.size)
-        for i, (hs3_name, constraint) in enumerate(
-            zip(parameter.names(name), constraints, strict=True)
-        ):
-            if constraint is None:
-                continue
-            if parameter.modifier_type == "staterror":
-                sigmas = cast(list[float], parameter.aux["sigmas"])
-                distributions.append(
+        elif parameter.modifier_type == "staterror":
+            for channel, components in _staterror_components(
+                name, parameter, layout
+            ).items():
+                arrays[channel].extend(components)
+                observed_values.update((c["x"], 1.0) for c in components)
+        elif parameter.modifier_type == "shapesys":
+            taus = cast(list[float], parameter.aux["auxdata"])
+            for hs3_name, tau, unconstrained in zip(
+                parameter.names(name), taus, parameter.unconstrained, strict=True
+            ):
+                if unconstrained:
+                    continue
+                observation = f"{_OBSERVATION_PREFIX}{hs3_name}"
+                observed_values[observation] = tau
+                functions.append(
                     {
-                        "type": "gaussian_dist",
-                        "name": constraint,
-                        "x": 1.0,
-                        "mean": hs3_name,
-                        "sigma": sigmas[i],
+                        "type": "product",
+                        "name": f"{hs3_name}_scaled",
+                        "factors": [hs3_name, tau],
                     }
                 )
-                continue
-            tau = cast(list[float], parameter.aux["auxdata"])[i]
-            functions.append(
-                {
-                    "type": "product",
-                    "name": f"{hs3_name}_scaled",
-                    "factors": [hs3_name, tau],
-                }
-            )
-            distributions.append(
-                {
-                    "type": "poisson_continuous_dist",
-                    "name": constraint,
-                    "x": tau,
-                    "mean": f"{hs3_name}_scaled",
-                }
-            )
-    return distributions, functions
+                distributions.append(
+                    {
+                        "type": "poisson_continuous_dist",
+                        "name": f"{hs3_name}{_CONSTRAINT_SUFFIX}",
+                        "x": observation,
+                        "mean": f"{hs3_name}_scaled",
+                    }
+                )
+    distributions.extend(
+        {
+            "type": "array_dist",
+            "name": _staterror_array(channel),
+            "component_type": "gaussian_dist",
+            "components": components,
+        }
+        for channel, components in arrays.items()
+        if components
+    )
+    return distributions, functions, observed_values
 
 
 def _emit_modifier(
-    modifier: _Modifier, settings: _ModifierSettings, parameter: _ParameterSet
+    modifier: _Modifier,
+    settings: _ModifierSettings,
+    parameter: _ParameterSet,
+    channel: str,
 ) -> dict[str, Any]:
     """HS3 modifier for a pyhf ``normfactor``, ``normsys``, ``histosys`` or ``lumi``."""
     common = {
@@ -459,14 +520,14 @@ def _emit_modifier(
     if isinstance(modifier, _NormSys):
         return {
             **common,
-            "constraints": _constraint_names(modifier.name, parameter, 0, 1),
+            "constraints": _constraint_names(modifier.name, parameter, 0, 1, channel),
             "data": {"hi": modifier.data.hi, "lo": modifier.data.lo},
             "interpolation": _PYHF_INTERPOLATIONS[settings.normsys.interpcode],
         }
     if isinstance(modifier, _HistoSys):
         return {
             **common,
-            "constraints": _constraint_names(modifier.name, parameter, 0, 1),
+            "constraints": _constraint_names(modifier.name, parameter, 0, 1, channel),
             "data": {
                 "hi": {"contents": list(modifier.data.hi_data)},
                 "lo": {"contents": list(modifier.data.lo_data)},
@@ -482,6 +543,7 @@ def _emit_per_bin_modifier(
     start: int,
     nbins: int,
     lite: bool,
+    channel: str,
 ) -> dict[str, Any]:
     """HS3 modifier for a pyhf ``shapefactor``, ``shapesys`` or ``staterror``.
 
@@ -500,7 +562,9 @@ def _emit_per_bin_modifier(
         return common
     return {
         **common,
-        "constraints": _constraint_names(modifier.name, parameter, start, nbins),
+        "constraints": _constraint_names(
+            modifier.name, parameter, start, nbins, channel
+        ),
     }
 
 
@@ -523,14 +587,14 @@ def _emit_sample(
             if lite:
                 data["errors"] = list(modifier.data)
             modifiers.append(
-                _emit_per_bin_modifier(modifier, parameter, start, nbins, lite)
+                _emit_per_bin_modifier(modifier, parameter, start, nbins, lite, channel)
             )
         elif isinstance(modifier, _ShapeFactor | _ShapeSys):
             modifiers.append(
-                _emit_per_bin_modifier(modifier, parameter, 0, nbins, False)
+                _emit_per_bin_modifier(modifier, parameter, 0, nbins, False, channel)
             )
         else:
-            modifiers.append(_emit_modifier(modifier, settings, parameter))
+            modifiers.append(_emit_modifier(modifier, settings, parameter, channel))
     return {"name": sample.name, "data": data, "modifiers": modifiers}
 
 
@@ -575,7 +639,7 @@ def _resolve_parameter(
     entry setting ``fixed`` to false for such a parameter raises.
 
     Raises:
-        ValueError: For a config entry pyhf would reject or HS3 v0.2 cannot
+        ValueError: For a config entry pyhf would reject or from_hifa cannot
             express, or a missing one pyhf has no default for.
     """
     defaults = parameter.defaults
@@ -623,7 +687,7 @@ def _resolve_parameter(
             values, expected, rtol=_AUX_RTOL, atol=0.0
         ):
             msg = (
-                f"{where} sets {key}={list(values)}; HS3 v0.2 only expresses "
+                f"{where} sets {key}={list(values)}; from_hifa only expresses "
                 f"pyhf's default {key}={expected}"
             )
             raise ValueError(msg)
@@ -631,7 +695,7 @@ def _resolve_parameter(
         bins = [i for i, u in enumerate(parameter.unconstrained) if u]
         msg = (
             f"{where} sets fixed=false, but bins {bins} have no constraint term "
-            f"in HS3 v0.2; pyhf would free them under a dummy constraint"
+            f"in the HS3 workspace; pyhf would free them under a dummy constraint"
         )
         raise ValueError(msg)
     # The check of ``required`` above leaves no None default in use here.
@@ -656,15 +720,17 @@ def _emit_measurement(
     distributions: list[str],
     data: list[str],
     constraints: list[str],
+    observed_values: Mapping[str, float],
 ) -> dict[str, Any]:
     """HS3 likelihood, analysis, domain, parameter point and lumi constraint of one measurement.
 
     The likelihood's ``aux_distributions`` list ``constraints``, the
-    constraint distributions of the modifiers. ``lumi`` gets a Gauss
-    constraint ``lumi_constraint_<m>`` there too, built from this
-    measurement's ``auxdata`` and ``sigmas``. A fixed ``lumi`` keeps it: pyhf
-    still evaluates the constraint at the fixed value, so the likelihoods
-    agree.
+    constraint distributions of the modifiers, and the parameter point holds
+    ``observed_values``, their observed values, ``const``. ``lumi`` gets a
+    Gauss constraint ``lumi_constraint_<m>`` there too, with ``x`` =
+    ``nom_lumi`` of this measurement's ``auxdata`` and its ``sigmas``. A
+    fixed ``lumi`` keeps it: pyhf still evaluates the constraint at the
+    fixed value, so the likelihoods agree.
     """
     name = measurement.name
     # Entries for parameters absent from the model are ignored, as in pyhf.
@@ -687,20 +753,35 @@ def _emit_measurement(
         "data": data,
     }
     lumi_constraints: list[dict[str, Any]] = []
+    values = dict(observed_values)
     if "lumi" in parameters:
         lumi = entries["lumi"]
         # _resolve_parameter checked that the config sets both, one value each.
         assert lumi.auxdata is not None
         assert lumi.sigmas is not None
+        observation = f"{_OBSERVATION_PREFIX}lumi"
+        values[observation] = lumi.auxdata[0]
         lumi_constraints.append(
             {
                 "type": "gaussian_dist",
                 "name": f"lumi_constraint_{name}",
-                "x": lumi.auxdata[0],
+                "x": observation,
                 "mean": "lumi",
                 "sigma": lumi.sigmas[0],
             }
         )
+    clashes = sorted(values.keys() & {point["name"] for point in points})
+    if clashes:
+        msg = (
+            f"Measurement '{name}': pyhf parameters {clashes} have the names "
+            f"from_hifa gives the observed value of a constraint "
+            f"({_OBSERVATION_PREFIX}<parameter>)"
+        )
+        raise ValueError(msg)
+    points.extend(
+        {"name": observation, "value": value, "const": True}
+        for observation, value in values.items()
+    )
     aux = [*constraints, *(c["name"] for c in lumi_constraints)]
     if aux:
         likelihood["aux_distributions"] = aux
@@ -754,8 +835,12 @@ def from_hifa(
                                    ``shapesys``, ``product`` function
                                    ``p_scaled``), in every likelihood's
                                    ``aux_distributions``
+    staterror constraints of       ``array_dist`` ``model_c_staterror_constraints``,
+    channel ``c``                  in every likelihood's ``aux_distributions``
+    auxdata of parameter ``p``     ``nom_p``, ``const`` in every parameter point
     ``lumi`` in measurement ``m``  ``gaussian_dist`` ``lumi_constraint_m``, in
-                                   likelihood ``m``'s ``aux_distributions``
+                                   likelihood ``m``'s ``aux_distributions``, and
+                                   ``nom_lumi``, ``const`` in ``m_init``
     =============================  =================================================
 
     A ``shapefactor`` or ``shapesys`` numbers the bins of its own channel. A
@@ -770,7 +855,8 @@ def from_hifa(
     ``m``, and ``parameters_of_interest`` set to the measurement's ``poi``,
     copied as given even when no modifier uses it. Parameter point ``m`` and
     domain ``m`` list every parameter of the model, sorted by pyhf name, with
-    per-bin parameters in bin order.
+    per-bin parameters in bin order. The parameter point then lists the
+    observed values of the constraints (``nom_p``), in the same order.
 
     **Parameter defaults** (pyhf's), which the measurement config's ``inits``,
     ``bounds`` and ``fixed`` override; a fixed parameter is ``const``:
@@ -794,23 +880,35 @@ def from_hifa(
 
     **Constraints.** Each modifier names the constraint distribution of each
     of its parameters in ``constraints``, as HS3 v0.3 does, and every
-    likelihood lists them all in its ``aux_distributions``. A ``normsys`` or
-    ``histosys`` parameter ``p`` is constrained by the ``gaussian_dist``
-    ``p_constraint`` with ``x`` = 0, ``mean`` = ``p`` and ``sigma`` = 1.
+    likelihood lists them all in its ``aux_distributions``. HS3 v0.3 has no
+    global observables: the ``x`` of the constraint of parameter ``p`` is the
+    name ``nom_p``, as ROOT writes it, whose value, pyhf's auxdata, every
+    parameter point holds ``const`` (`section 2.4
+    <https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md>`_).
+    A pyhf parameter named ``nom_p`` would clash with it and raises. A
+    ``normsys`` or ``histosys`` parameter ``p`` is constrained by the
+    ``gaussian_dist`` ``p_constraint`` with ``x`` = ``nom_p`` of value 0,
+    ``mean`` = ``p`` and ``sigma`` = 1.
 
     **Per-bin modifiers.** A ``shapefactor`` maps to HS3 ``shapefactor``, and
     bin ``i`` is shared wherever its name appears, as in pyhf. A ``shapesys``
     maps to an HS3 ``shapefactor`` whose bin ``p`` is constrained by the
-    ``poisson_continuous_dist`` ``p_constraint`` with ``x`` = tau and
-    ``mean`` = ``p_scaled``, the ``product`` function of ``p`` and tau. A
-    ``staterror`` maps to an HS3 ``staterror`` on each sample carrying it,
-    whose uncertainties go in that sample's ``data.errors``; samples without
-    it get no ``errors``. Its bin ``p`` is constrained by the
-    ``gaussian_dist`` ``p_constraint`` with ``x`` = 1, ``mean`` = ``p`` and
-    ``sigma`` = pyhf's width. A channel holds one ``staterror`` group: the
-    group on more than one sample if there is one, else the first to appear.
-    Any other group in the channel sits on a single sample and maps to a
-    ``shapefactor`` with the same constraints, of width abs(delta) / nu.
+    ``poisson_continuous_dist`` ``p_constraint`` with ``x`` = ``nom_p`` of
+    value tau and ``mean`` = ``p_scaled``, the ``product`` function of ``p``
+    and tau. A ``staterror`` maps to an HS3 ``staterror`` on each sample
+    carrying it, whose uncertainties go in that sample's ``data.errors``;
+    samples without it get no ``errors``. The staterror bins of channel
+    ``c`` are constrained by one ``array_dist``
+    ``model_c_staterror_constraints`` of ``gaussian_dist``, as `HS3 v0.3
+    section 3.3
+    <https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md>`_
+    recommends: one component per constrained bin ``p``, with ``x`` =
+    ``nom_p`` of value 1, ``mean`` = ``p`` and ``sigma`` = pyhf's width. A
+    channel holds one ``staterror`` group: the group on more than one sample
+    if there is one, else the first to appear. Any other group in the
+    channel sits on a single sample and maps to a ``shapefactor``, whose
+    bins are components of the same ``array_dist``, of width abs(delta) /
+    nu.
 
     A ``shapesys`` bin with no positive yield or no positive uncertainty, and a
     ``staterror`` bin with no positive summed yield or a combined uncertainty
@@ -821,8 +919,8 @@ def from_hifa(
     **lumi.** pyhf requires ``inits``, ``bounds``, ``auxdata`` and ``sigmas``
     (one value each) for ``lumi`` in every measurement. ``lumi`` maps to a
     ``normfactor`` on parameter ``lumi`` plus, per measurement ``m``, a
-    ``gaussian_dist`` with ``x`` = auxdata, ``mean`` = ``lumi`` and ``sigma``
-    = sigmas. A fixed ``lumi`` is ``const`` and keeps its constraint, which
+    ``gaussian_dist`` with ``x`` = ``nom_lumi``, ``mean`` = ``lumi`` and
+    ``sigma`` = sigmas; ``m_init`` holds ``nom_lumi`` ``const`` at auxdata. A fixed ``lumi`` is ``const`` and keeps its constraint, which
     pyhf still evaluates at the fixed value.
 
     **Interpolation.** Each ``normsys`` and ``histosys`` modifier records its
@@ -869,14 +967,15 @@ def from_hifa(
             ``shapefactor``, ``factors`` on ``normsys``, ``histosys`` and
             ``staterror``, ``sigmas`` on ``shapesys``); and config ``auxdata``,
             ``sigmas`` or ``factors`` other than the values pyhf derives,
-            within a relative tolerance of 1e-9, which HS3 v0.2 cannot
+            within a relative tolerance of 1e-9, which from_hifa cannot
             express: ``[0]`` and ``[1]`` for ``normsys``/``histosys``, tau
             (1 for a bin with no constraint term) for ``shapesys``, and
             auxdata 1 and the width (1 for a bin with no constraint term) for
             ``staterror``; a ``lumi`` whose config lacks ``inits``,
             ``bounds``, ``auxdata`` or ``sigmas``, sets more than one value
             for any of them, sets ``factors``, or sets a non-positive
-            ``sigmas``.
+            ``sigmas``; a pyhf parameter named as the observed value of a
+            constraint, ``nom_p``.
 
     Examples:
         >>> import pyhs3
@@ -914,7 +1013,7 @@ def from_hifa(
         ... }
         >>> ws = pyhs3.from_hifa(spec)
         >>> [p.name for p in ws.parameter_points["meas_init"]]
-        ['bkg_norm', 'mu']
+        ['bkg_norm', 'mu', 'nom_bkg_norm']
         >>> ws.domains["meas_domain"]["mu"]
         (0.0, 10.0)
     """
@@ -933,7 +1032,9 @@ def from_hifa(
         )
         distributions.append(distribution)
         data.append(datum)
-    constraints, functions = _emit_constraints(parameters)
+    constraints, functions, observed_values = _emit_constraints(
+        parameters, layout, [channel.name for channel in hifa.channels]
+    )
 
     measurements = [
         _emit_measurement(
@@ -942,6 +1043,7 @@ def from_hifa(
             [d["name"] for d in distributions],
             [d["name"] for d in data],
             [c["name"] for c in constraints],
+            observed_values,
         )
         for measurement in hifa.measurements
     ]

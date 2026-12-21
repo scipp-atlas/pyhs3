@@ -101,13 +101,16 @@ SPEC: dict[str, Any] = {
     "version": "1.0.0",
 }
 
+# The constraints of SR's staterror bins: the factors of its array_dist.
+STAT_SR = [f"model_SR_staterror_constraints[nom_stat_SR_bin_{i}]" for i in (0, 1)]
+
 # Observed auxiliary data of SPEC, keyed by constraint name: 0 for the
 # normsys, 1 per bin for the staterror group, tau = (nominal / sigma)**2 for
 # the constrained shapesys bins, the configured auxdata for lumi.
 SPEC_AUXDATA = {
     "bkg_norm_constraint": np.array(0.0),
-    "stat_SR_bin_0_constraint": np.array(1.0),
-    "stat_SR_bin_1_constraint": np.array(1.0),
+    STAT_SR[0]: np.array(1.0),
+    STAT_SR[1]: np.array(1.0),
     "sys_CR_bin_0_constraint": np.array(100.0),
     "sys_CR_bin_2_constraint": np.array(144.0),
     "lumi_constraint_meas": np.array(1.02),
@@ -422,8 +425,8 @@ def test_product_factor_is_no_constraint_term():
 # Swapped auxiliary data of SPEC: every global observable off its observed value.
 SWAPPED_AUXDATA = {
     "bkg_norm_constraint": np.array(0.4),
-    "stat_SR_bin_0_constraint": np.array(1.1),
-    "stat_SR_bin_1_constraint": np.array(0.95),
+    STAT_SR[0]: np.array(1.1),
+    STAT_SR[1]: np.array(0.95),
     "sys_CR_bin_0_constraint": np.array(93.0),
     "sys_CR_bin_2_constraint": np.array(151.0),
     "lumi_constraint_meas": np.array(0.99),
@@ -461,7 +464,7 @@ def constraint_log_delta(point: dict[str, float]) -> float:
     gamma_cr = np.array([point["sys_CR_bin_0"], point["sys_CR_bin_2"]])
     sigma_sr = np.array([5.0 / 50.0, 4.0 / 60.0])
     # Shape (2,): the staterror and shapesys bins, in bin order.
-    stat = [f"stat_SR_bin_{i}_constraint" for i in (0, 1)]
+    stat = STAT_SR
     sys = [f"sys_CR_bin_{i}_constraint" for i in (0, 2)]
     tau = np.array([observed[name] for name in sys])
     delta = norm.logpdf(swapped["bkg_norm_constraint"], alpha, 1.0) - norm.logpdf(
@@ -718,9 +721,7 @@ class TestSampleAuxdata:
         assert_moments(toys["bkg_norm_constraint"], POINT["bkg_norm"], 1.0)
         assert_moments(toys["lumi_constraint_meas"], POINT["lumi"], 0.017**2)
         for i, sigma in enumerate([5.0 / 50.0, 4.0 / 60.0]):
-            assert_moments(
-                toys[f"stat_SR_bin_{i}_constraint"], POINT[f"stat_SR_bin_{i}"], sigma**2
-            )
+            assert_moments(toys[STAT_SR[i]], POINT[f"stat_SR_bin_{i}"], sigma**2)
         # Poisson(gamma * tau): whole-number draws whose variance is the mean.
         for i, tau in [(0, 100.0), (2, 144.0)]:
             draws = toys[f"sys_CR_bin_{i}_constraint"]

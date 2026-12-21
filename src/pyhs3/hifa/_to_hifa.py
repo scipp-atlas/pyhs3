@@ -633,7 +633,7 @@ def _analysis_bounds(analysis: Analysis) -> dict[str, tuple[float, float]]:
     bounds: dict[str, tuple[float, float]] = {}
     for domain in analysis.domains:
         # The workspace resolves domain references, and product_domain is HS3
-        # v0.2's only domain type.
+        # v0.3's only domain type.
         assert isinstance(domain, ProductDomain)
         for name in domain.axis_names:
             lo, hi = domain[name]

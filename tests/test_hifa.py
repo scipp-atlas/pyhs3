@@ -138,7 +138,7 @@ class TestStructure:
         assert isinstance(from_hifa(make_spec()), pyhs3.Workspace)
 
     def test_metadata_version(self):
-        assert from_hifa(make_spec()).metadata.hs3_version == "0.2"
+        assert from_hifa(make_spec()).metadata.hs3_version == "0.3"
 
     def test_channel_becomes_histfactory_dist(self):
         ws = from_hifa(make_spec())

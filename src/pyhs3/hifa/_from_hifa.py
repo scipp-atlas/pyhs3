@@ -46,9 +46,9 @@ __all__ = ["from_hifa"]
 
 log = logging.getLogger(__name__)
 
-HS3_VERSION = "0.2"
+HS3_VERSION = "0.3"
 
-# The auxiliary data and widths HS3 v0.2 expresses for a Gauss constraint.
+# The auxiliary data and widths from_hifa writes for a Gauss constraint.
 _GAUSS_AUX: dict[str, list[float] | None] = {"auxdata": [0.0], "sigmas": [1.0]}
 # The constraint distribution of parameter ``x`` is ``x_constraint``.
 _CONSTRAINT_SUFFIX = "_constraint"
@@ -575,7 +575,7 @@ def _resolve_parameter(
     entry setting ``fixed`` to false for such a parameter raises.
 
     Raises:
-        ValueError: For a config entry pyhf would reject or HS3 v0.2 cannot
+        ValueError: For a config entry pyhf would reject or from_hifa cannot
             express, or a missing one pyhf has no default for.
     """
     defaults = parameter.defaults
@@ -623,7 +623,7 @@ def _resolve_parameter(
             values, expected, rtol=_AUX_RTOL, atol=0.0
         ):
             msg = (
-                f"{where} sets {key}={list(values)}; HS3 v0.2 only expresses "
+                f"{where} sets {key}={list(values)}; from_hifa only expresses "
                 f"pyhf's default {key}={expected}"
             )
             raise ValueError(msg)
@@ -631,7 +631,7 @@ def _resolve_parameter(
         bins = [i for i, u in enumerate(parameter.unconstrained) if u]
         msg = (
             f"{where} sets fixed=false, but bins {bins} have no constraint term "
-            f"in HS3 v0.2; pyhf would free them under a dummy constraint"
+            f"in the HS3 workspace; pyhf would free them under a dummy constraint"
         )
         raise ValueError(msg)
     # The check of ``required`` above leaves no None default in use here.
@@ -869,7 +869,7 @@ def from_hifa(
             ``shapefactor``, ``factors`` on ``normsys``, ``histosys`` and
             ``staterror``, ``sigmas`` on ``shapesys``); and config ``auxdata``,
             ``sigmas`` or ``factors`` other than the values pyhf derives,
-            within a relative tolerance of 1e-9, which HS3 v0.2 cannot
+            within a relative tolerance of 1e-9, which from_hifa cannot
             express: ``[0]`` and ``[1]`` for ``normsys``/``histosys``, tau
             (1 for a bin with no constraint term) for ``shapesys``, and
             auxdata 1 and the width (1 for a bin with no constraint term) for

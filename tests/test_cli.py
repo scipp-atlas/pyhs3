@@ -285,8 +285,9 @@ def test_validate_shows_the_source_path_literally(tmp_path, content, message):
     path.write_text(content)
     result = runner.invoke(app, ["validate", str(path)])
     assert result.exit_code == 1
-    assert message in result.output
-    assert "[red]ws.json" in result.output
+    assert message in _plain(result.output)
+    # Rich may wrap the long temporary path anywhere, even inside the name.
+    assert "[red]ws.json" in "".join(_plain(result.output).split())
 
 
 def test_inspect_table_shows_the_version_literally(capsys):
@@ -305,7 +306,7 @@ def test_inspect_table_shows_the_version_literally(capsys):
         },
     }
     _render_table(summary)
-    assert f"(hs3_version {_MARKUP})" in capsys.readouterr().out
+    assert f"(hs3_version {_MARKUP})" in _plain(capsys.readouterr().out)
 
 
 # ---------------------------------------------------------------------------

@@ -43,6 +43,9 @@ Use ``Workspace.load()``, passing the file's path:
 ``pyhs3.Workspace(**data)`` does. It is a convenience for the common case of
 starting from a file instead of an in-memory dictionary.
 
+pyhs3 reads HS3 v0.3 documents only. A file whose ``metadata.hs3_version`` is
+not ``"0.3"`` fails validation; see :class:`~pyhs3.metadata.Metadata`.
+
 Handle a workspace that fails to validate
 -------------------------------------------
 

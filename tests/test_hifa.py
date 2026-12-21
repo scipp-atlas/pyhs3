@@ -114,6 +114,15 @@ def constraint_of(ws: pyhs3.Workspace, name: str) -> dict[str, Any]:
     return dumped
 
 
+def staterror_component(
+    ws: pyhs3.Workspace, parameter: str, channel: str = "SR"
+) -> dict[str, Any]:
+    """The component of channel ``channel``'s staterror ``array_dist`` constraining ``parameter``."""
+    array = ws.distributions[f"model_{channel}_staterror_constraints"]
+    dumped = array.model_dump()
+    return next(c for c in dumped["components"] if c["mean"] == parameter)
+
+
 def points_of(ws: pyhs3.Workspace, name: str = "meas") -> dict[str, dict[str, Any]]:
     """Parameter point of measurement ``name`` as {parameter: {value, const}}."""
     return {
@@ -255,13 +264,42 @@ class TestNormSys:
         assert constraint_of(ws, "bkg_norm_constraint") == {
             "name": "bkg_norm_constraint",
             "type": "gaussian_dist",
-            "x": 0.0,
+            "x": "nom_bkg_norm",
             "mean": "bkg_norm",
             "sigma": 1.0,
         }
         assert ws.likelihoods["meas"].model_dump()["aux_distributions"] == [
             "bkg_norm_constraint"
         ]
+
+    def test_observation_const_in_parameter_point(self):
+        """HS3 v0.3 section 2.4: x takes its value from the parameter point."""
+        ws = from_hifa(make_spec([NORMSYS]))
+        assert points_of(ws)["nom_bkg_norm"] == {"value": 0.0, "const": True}
+        assert "nom_bkg_norm" not in bounds_of(ws)
+
+    def test_observation_name_clash_raises(self):
+        """A pyhf parameter named like a generated observed value is rejected.
+
+        The workspace does not catch it: the parameter point would list the
+        name twice, and the normfactor would read the constraint's value.
+        """
+        spec = make_spec([NORMSYS])
+        add_signal_modifiers(
+            spec, {"name": "nom_bkg_norm", "type": "normfactor", "data": None}
+        )
+        with pytest.raises(
+            ValueError, match=r"'meas'.*\['nom_bkg_norm'\].*observed value"
+        ):
+            from_hifa(spec)
+
+    def test_lumi_observation_name_clash_raises(self):
+        spec = make_spec([LUMI], parameters=[LUMI_CONFIG])
+        add_signal_modifiers(
+            spec, {"name": "nom_lumi", "type": "normfactor", "data": None}
+        )
+        with pytest.raises(ValueError, match=r"\['nom_lumi'\]"):
+            from_hifa(spec)
 
     def test_defaults(self):
         ws = from_hifa(make_spec([NORMSYS]))
@@ -406,7 +444,7 @@ class TestShapeSys:
         assert constraint_of(ws, "bkg_unc_bin_1_constraint") == {
             "name": "bkg_unc_bin_1_constraint",
             "type": "poisson_continuous_dist",
-            "x": 100.0,
+            "x": "nom_bkg_unc_bin_1",
             "mean": {
                 "name": "bkg_unc_bin_1_scaled",
                 "type": "product",
@@ -417,6 +455,7 @@ class TestShapeSys:
             "bkg_unc_bin_0_constraint",
             "bkg_unc_bin_1_constraint",
         ]
+        assert points_of(ws)["nom_bkg_unc_bin_1"] == {"value": 100.0, "const": True}
 
     def test_zero_uncertainty_bin_has_no_constraint(self):
         ws = from_hifa(make_spec([{**SHAPESYS, "data": [5.0, 0.0]}]))
@@ -478,10 +517,7 @@ class TestStatError:
                 "name": "staterror_SR",
                 "type": "staterror",
                 "parameters": ["staterror_SR_bin_0", "staterror_SR_bin_1"],
-                "constraints": [
-                    "staterror_SR_bin_0_constraint",
-                    "staterror_SR_bin_1_constraint",
-                ],
+                "constraints": ["model_SR_staterror_constraints"] * 2,
             }
         ]
         assert dist.samples["background"].data.errors == [2.0, 3.0]
@@ -492,14 +528,35 @@ class TestStatError:
         add_signal_modifiers(spec, {**STATERROR, "data": [1.5, 4.0]})
         ws = from_hifa(spec)
         # Bin 1: sqrt(3**2 + 4**2) / (60 + 10) = 5 / 70.
-        constraint = constraint_of(ws, "staterror_SR_bin_1_constraint")
-        assert constraint == {
-            "name": "staterror_SR_bin_1_constraint",
-            "type": "gaussian_dist",
-            "x": 1.0,
+        assert staterror_component(ws, "staterror_SR_bin_1") == {
+            "x": "nom_staterror_SR_bin_1",
             "mean": "staterror_SR_bin_1",
             "sigma": pytest.approx(5.0 / 70.0, rel=1e-12),
         }
+        assert points_of(ws)["nom_staterror_SR_bin_1"] == {"value": 1.0, "const": True}
+
+    def test_constraints_are_one_array_per_channel(self):
+        """HS3 v0.3 section 3.3: a channel's staterror constraints "should all be
+        one and the same" array_dist, listed once in the likelihood."""
+        spec = make_spec([STATERROR])
+        add_channel(spec, "CR", 3, {**STATERROR, "data": [1.0, 1.0, 1.0]})
+        ws = from_hifa(spec)
+        for channel, bins in [("SR", [3, 4]), ("CR", [0, 1, 2])]:
+            array = ws.distributions[f"model_{channel}_staterror_constraints"]
+            assert array.component_type == "gaussian_dist"
+            assert [c.x for c in array.components] == [
+                f"nom_staterror_SR_bin_{i}" for i in bins
+            ]
+        assert ws.likelihoods["meas"].model_dump()["aux_distributions"] == [
+            "model_SR_staterror_constraints",
+            "model_CR_staterror_constraints",
+        ]
+
+    def test_channel_without_constrained_bin_has_no_array(self):
+        ws = from_hifa(make_spec([{**STATERROR, "data": [0.0, 0.0]}]))
+        assert "model_SR_staterror_constraints" not in ws.distributions
+        assert modifiers_of(ws, "background")[0]["constraints"] == [None, None]
+        assert ws.likelihoods["meas"].aux_distributions is None
 
     def test_sample_without_staterror_has_no_errors(self):
         ws = from_hifa(make_spec([STATERROR]))
@@ -583,10 +640,10 @@ class TestStatError:
             "name": "stat_extra",
             "type": "shapefactor",
             "parameters": ["stat_extra_bin_0", "stat_extra_bin_1"],
-            "constraints": ["stat_extra_bin_0_constraint", None],
+            "constraints": ["model_SR_staterror_constraints", None],
         }
         # 4 / 50.
-        assert constraint_of(ws, "stat_extra_bin_0_constraint")["sigma"] == (
+        assert staterror_component(ws, "stat_extra_bin_0")["sigma"] == (
             pytest.approx(0.08, rel=1e-12)
         )
         # The sample's errors stay those of the lite group.
@@ -604,10 +661,10 @@ class TestStatError:
         add_signal_modifiers(spec, {**STATERROR, "data": [1.0, 1.5]})
         ws = from_hifa(spec)
         # 4 / 50 and 3 / 60.
-        assert constraint_of(ws, "stat_extra_bin_0_constraint")["sigma"] == (
+        assert staterror_component(ws, "stat_extra_bin_0")["sigma"] == (
             pytest.approx(0.08, rel=1e-12)
         )
-        assert constraint_of(ws, "stat_extra_bin_1_constraint")["sigma"] == (
+        assert staterror_component(ws, "stat_extra_bin_1")["sigma"] == (
             pytest.approx(0.05, rel=1e-12)
         )
 
@@ -862,6 +919,8 @@ class TestMeasurementConfig:
             "bkg_norm": {"value": 0.5, "const": True},
             "bkg_shape": {"value": 0.0, "const": False},
             "mu": {"value": 2.0, "const": False},
+            "nom_bkg_norm": {"value": 0.0, "const": True},
+            "nom_bkg_shape": {"value": 0.0, "const": True},
         }
         bounds = bounds_of(ws)
         assert bounds == {
@@ -873,7 +932,12 @@ class TestMeasurementConfig:
     def test_every_parameter_listed_in_name_order(self):
         ws = from_hifa(make_spec([NORMSYS, HISTOSYS]))
         names = ["bkg_norm", "bkg_shape", "mu"]
-        assert [p.name for p in ws.parameter_points["meas_init"].parameters] == names
+        # The observations of the constraints follow, in the same order.
+        observations = ["nom_bkg_norm", "nom_bkg_shape"]
+        assert [p.name for p in ws.parameter_points["meas_init"].parameters] == [
+            *names,
+            *observations,
+        ]
         assert ws.domains["meas_domain"].axis_names == names
 
     def test_parameter_absent_from_model_ignored(self):
@@ -982,10 +1046,11 @@ class TestLumi:
         assert ws.distributions["lumi_constraint_meas"].model_dump() == {
             "name": "lumi_constraint_meas",
             "type": "gaussian_dist",
-            "x": 1.0,
+            "x": "nom_lumi",
             "mean": "lumi",
             "sigma": 0.1,
         }
+        assert points_of(ws)["nom_lumi"] == {"value": 1.0, "const": True}
         likelihood = ws.likelihoods["meas"]
         assert [d.name for d in likelihood.aux_distributions] == [
             "lumi_constraint_meas"
@@ -1009,6 +1074,7 @@ class TestLumi:
         assert [p.name for p in ws.parameter_points["meas_init"].parameters] == [
             "lumi",
             "mu",
+            "nom_lumi",
         ]
         for sample, channel in [
             ("signal", "SR"),
@@ -1029,7 +1095,8 @@ class TestLumi:
         ws = from_hifa(spec)
         for name, x, sigma in [("meas", 1.0, 0.1), ("other", 1.2, 0.05)]:
             dist = ws.distributions[f"lumi_constraint_{name}"]
-            assert (dist.x, dist.mean, dist.sigma) == (x, "lumi", sigma)
+            assert (dist.x, dist.mean, dist.sigma) == ("nom_lumi", "lumi", sigma)
+            assert points_of(ws, name)["nom_lumi"] == {"value": x, "const": True}
             assert [d.name for d in ws.likelihoods[name].aux_distributions] == [
                 f"lumi_constraint_{name}"
             ]

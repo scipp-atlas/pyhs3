@@ -242,9 +242,7 @@ def _channels(ws: Workspace, likelihood: Likelihood) -> list[_Channel]:
     channels: list[_Channel] = []
     # The workspace's content, not an argument's type, is what pyhf cannot
     # express, so these raise ValueError like every other such check (TRY004).
-    for dist, datum in zip(
-        factored.distributions, factored.data or [], strict=True
-    ):
+    for dist, datum in zip(factored.distributions, factored.data or [], strict=True):
         if not isinstance(dist, HistFactoryDistChannel):
             kind = getattr(dist, "type", type(dist).__name__)
             msg = (
@@ -370,7 +368,7 @@ def _lumi_constraint(
                 f"which is not a lumi constraint: pyhf expresses a gaussian_dist "
                 f"with a parameter as mean and a constant sigma"
             )
-            raise ValueError(msg)  # noqa: TRY004
+            raise ValueError(msg)
         if dist.mean != "lumi":
             msg = (
                 f"pyhf's lumi modifier must be named 'lumi', but the parameter "
@@ -723,12 +721,8 @@ def _analysis_bounds(analysis: Analysis) -> dict[str, tuple[float, float]]:
         for axis in domain.axes:
             if isinstance(axis, FixedAxis | CategoricalAxis):
                 continue
-            name, lo, hi = axis.name, axis.min, axis.max
-            old_lo, old_hi = bounds.get(name, (-math.inf, math.inf))
-            bounds[name] = (
-                old_lo if lo is None else max(old_lo, lo),
-                old_hi if hi is None else min(old_hi, hi),
-            )
+            old_lo, old_hi = bounds.get(axis.name, (-math.inf, math.inf))
+            bounds[axis.name] = (max(old_lo, axis.min), min(old_hi, axis.max))
     return bounds
 
 
@@ -908,7 +902,9 @@ def _analysis_constants(
         # v0.3's only domain type.
         assert isinstance(domain, ProductDomain)
         constants.update(
-            (axis.name, axis.value) for axis in domain.axes if isinstance(axis, FixedAxis)
+            (axis.name, axis.value)
+            for axis in domain.axes
+            if isinstance(axis, FixedAxis)
         )
     return constants
 

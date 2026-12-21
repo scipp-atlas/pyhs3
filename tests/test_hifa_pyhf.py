@@ -30,6 +30,7 @@ from pytensor import function
 
 from pyhs3 import Workspace, from_hifa
 from pyhs3.context import Context
+from pyhs3.parameter_points import ParameterPoint
 
 pyhf = pytest.importorskip("pyhf")
 
@@ -424,6 +425,28 @@ def measurement(ws: Workspace) -> str:
     return analysis.name
 
 
+def model_parameters(ws: Workspace) -> list[ParameterPoint]:
+    """The measurement's parameter point, for pyhf's parameters only.
+
+    The point also holds the observed values of the constraints, ``nom_p``,
+    which pyhf keeps as auxdata instead of parameters.
+    """
+    domain = ws.domains[f"{measurement(ws)}_domain"]
+    return [
+        p for p in ws.parameter_points[f"{measurement(ws)}_init"] if p.name in domain
+    ]
+
+
+def observed_values(ws: Workspace) -> dict[str, float]:
+    """The observed value of each constraint, keyed by the parameter it constrains."""
+    domain = ws.domains[f"{measurement(ws)}_domain"]
+    return {
+        p.name.removeprefix("nom_"): p.value
+        for p in ws.parameter_points[f"{measurement(ws)}_init"]
+        if p.name not in domain
+    }
+
+
 def random_points(ws: Workspace, seed: int, n: int = 4) -> list[dict[str, float]]:
     """``n`` parameter points drawn inside the middle of each parameter's bounds.
 
@@ -435,7 +458,7 @@ def random_points(ws: Workspace, seed: int, n: int = 4) -> list[dict[str, float]
     points = []
     for _ in range(n):
         point = {}
-        for p in ws.parameter_points[f"{measurement(ws)}_init"]:
+        for p in model_parameters(ws):
             lo, hi = domain[p.name]
             point[p.name] = (
                 p.value if p.const else lo + (hi - lo) * rng.uniform(0.3, 0.7)
@@ -484,7 +507,7 @@ def pyhs3_expected(ws: Workspace, channel: str, point: dict[str, float]):
 def test_suggested_init(models):
     pyhf_model, _, ws, _ = models
     expected = by_name(pyhf_model, pyhf_model.config.suggested_init())
-    point = ws.parameter_points[f"{measurement(ws)}_init"]
+    point = model_parameters(ws)
     assert {p.name: p.value for p in point} == pytest.approx(expected, rel=RTOL)
 
 
@@ -500,8 +523,28 @@ def test_suggested_bounds(models):
 def test_suggested_fixed(models):
     pyhf_model, _, ws, _ = models
     expected = by_name(pyhf_model, pyhf_model.config.suggested_fixed())
-    point = ws.parameter_points[f"{measurement(ws)}_init"]
+    point = model_parameters(ws)
     assert {p.name: p.const for p in point} == expected
+
+
+def test_observed_values_are_pyhf_auxdata(models):
+    """Each constraint's ``nom_p`` holds pyhf's auxdata for ``p``.
+
+    pyhf keeps auxdata for the bins it fixes too; those have no constraint,
+    so no observed value, and are const.
+    """
+    pyhf_model, _, ws, _ = models
+    expected = {}
+    for name in pyhf_model.config.auxdata_order:
+        names = pyhf_model.config.par_names[pyhf_model.config.par_slice(name)]
+        auxdata = pyhf_model.config.param_set(name).auxdata
+        expected.update(zip(map(hs3_name, names), auxdata, strict=True))
+    observed = observed_values(ws)
+    assert observed == pytest.approx(
+        {name: expected[name] for name in observed}, rel=RTOL
+    )
+    const = {p.name for p in model_parameters(ws) if p.const}
+    assert set(expected) - set(observed) <= const
 
 
 def test_poi(models):
@@ -544,7 +587,7 @@ def assert_expected_data_matches(pyhf_model, model, point: dict[str, float]) -> 
 def test_model_expected_data_at_init(models):
     pyhf_model, _, ws, _ = models
     model = ws.model(ws.analyses[measurement(ws)], progress=False)
-    init = {p.name: p.value for p in ws.parameter_points[f"{measurement(ws)}_init"]}
+    init = {p.name: p.value for p in model_parameters(ws)}
     assert_expected_data_matches(pyhf_model, model, init)
 
 
@@ -558,7 +601,7 @@ def test_model_expected_data_random_points(models, seed):
 
 def test_logpdf_at_init(models):
     pyhf_model, data, ws, offset = models
-    init = {p.name: p.value for p in ws.parameter_points[f"{measurement(ws)}_init"]}
+    init = {p.name: p.value for p in model_parameters(ws)}
     assert compiled_logpdf(ws)(init) == pytest.approx(
         pyhf_logpdf(pyhf_model, data, init) - offset, rel=RTOL
     )
@@ -640,6 +683,14 @@ def per_bin(pyhf_name: str, nbins: int) -> dict[str, tuple[str, int]]:
     return {f"{pyhf_name}_bin_{i}_constraint": (pyhf_name, i) for i in range(nbins)}
 
 
+def staterror_bins(
+    channel: str, pyhf_name: str, nbins: int
+) -> dict[str, tuple[str, int]]:
+    """Constraint names of a staterror's bins: the factors of the channel's ``array_dist``."""
+    array = f"model_{channel}_staterror_constraints"
+    return {f"{array}[nom_{pyhf_name}_bin_{i}]": (pyhf_name, i) for i in range(nbins)}
+
+
 # Auxiliary data of the specs whose every constraint term pyhs3 keeps (no
 # bin pyhf fixes with a dummy term): each pyhs3 constraint name with the
 # name of pyhf's modifier and the index in its slice of pyhf's auxdata.
@@ -653,7 +704,7 @@ AUXDATA_SPECS = {
     "couplednorm": {"coupled_normsys_constraint": ("coupled_normsys", 0)},
     "shared_nuispar_across_types": {"sharednuis_constraint": ("sharednuis", 0)},
     "1bin_shapesys": per_bin("uncorr_bkguncrt", 1),
-    "staterror_multisample": per_bin("stat_firstchannel", 2),
+    "staterror_multisample": staterror_bins("firstchannel", "stat_firstchannel", 2),
     "lumi_two_channels": {
         "bkg_norm_constraint": ("bkg_norm", 0),
         "lumi_constraint_meas": ("lumi", 0),

@@ -69,14 +69,22 @@ analysis named ``meas``, the domain ``meas_domain`` and the parameter point
 modifier such as ``bkg_unc`` gets one parameter per bin, ``bkg_unc_bin_<i>``
 for pyhf's ``bkg_unc[i]``. Each constrained parameter ``p`` gets its
 constraint distribution ``p_constraint``, which the modifier names in its
-``constraints`` and the likelihood lists in its ``aux_distributions``:
+``constraints`` and the likelihood lists in its ``aux_distributions``. The
+staterror constraints of channel ``c`` are one ``array_dist``,
+``model_c_staterror_constraints``. HS3 has no global observables: the
+observed value of each constraint, pyhf's auxdata for ``p``, is the
+parameter ``nom_p``, ``const`` in the parameter point:
 
 .. doctest::
 
     >>> [d.name for d in ws.distributions], [d.name for d in ws.data]
     (['model_SR', 'bkg_norm_constraint', 'bkg_unc_bin_0_constraint', 'bkg_unc_bin_1_constraint'], ['obsData_SR'])
-    >>> [p.name for p in ws.parameter_points["meas_init"]]
-    ['bkg_norm', 'bkg_unc_bin_0', 'bkg_unc_bin_1', 'mu']
+    >>> [
+    ...     (p.name, p.const) for p in ws.parameter_points["meas_init"]
+    ... ]  # doctest: +NORMALIZE_WHITESPACE
+    [('bkg_norm', False), ('bkg_unc_bin_0', False), ('bkg_unc_bin_1', False),
+     ('mu', False), ('nom_bkg_norm', True), ('nom_bkg_unc_bin_0', True),
+     ('nom_bkg_unc_bin_1', True)]
 
 ``from_hifa`` also accepts a ``pyhf.Workspace``, which is a ``dict``.
 

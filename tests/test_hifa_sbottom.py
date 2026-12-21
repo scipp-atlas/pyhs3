@@ -19,8 +19,9 @@ import numpy as np
 import pytest
 from skhep_testdata import data_path
 from test_hifa_pyhf import hs3_name
+from test_to_hifa_pyhf import normalized
 
-from pyhs3 import from_hifa
+from pyhs3 import from_hifa, to_hifa
 
 pyhf = pytest.importorskip("pyhf")
 
@@ -87,3 +88,14 @@ class TestSbottomIns1748602:
         pars = np.asarray(pyhf.infer.mle.fit(data, model))
         expected = float(model.logpdf(pars, data)[0])
         assert pyhs3_logpdf(by_name(model, pars)) == pytest.approx(expected, rel=1e-10)
+
+    def test_round_trip_to_pyhf(self, spec):
+        """pyhf -> HS3 -> pyhf gives back the spec, less the channel-less observation."""
+        channels = {channel["name"] for channel in spec["channels"]}
+        expected = {
+            **spec,
+            "observations": [
+                obs for obs in spec["observations"] if obs["name"] in channels
+            ],
+        }
+        assert normalized(to_hifa(from_hifa(spec))) == normalized(expected)

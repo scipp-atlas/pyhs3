@@ -120,6 +120,31 @@ def axis(hs3: dict[str, Any], name: str) -> dict[str, Any]:
     return next(a for a in hs3["domains"][0]["axes"] if a["name"] == name)
 
 
+def name_value(
+    hs3: dict[str, Any],
+    constraint: str,
+    name: str,
+    value: float,
+    *,
+    key: str = "x",
+    fixed_axis: bool = False,
+) -> None:
+    """Give ``key`` of ``constraint`` as ``name``, const at ``value``.
+
+    The value goes in every parameter point as a ``const`` entry, or with
+    ``fixed_axis`` in every domain as a fixed axis.
+    """
+    dist(hs3, constraint)[key] = name
+    if fixed_axis:
+        for domain in hs3["domains"]:
+            domain["axes"].append({"name": name, "value": value})
+    else:
+        for parameter_set in hs3["parameter_points"]:
+            parameter_set["parameters"].append(
+                {"name": name, "value": value, "const": True}
+            )
+
+
 def config(result: dict[str, Any], index: int = 0) -> dict[str, Any]:
     return result["measurements"][index]["config"]
 
@@ -503,6 +528,130 @@ class TestConstraints:
             convert(hs3)
 
 
+class TestConstraintValuesByName:
+    """``x`` and ``sigma`` of a constraint given as names (HS3 v0.3 section 2.4).
+
+    A name takes its value from the parameter point (``const``) or a fixed
+    axis of the analysis's domains.
+    """
+
+    @pytest.mark.parametrize("fixed_axis", [False, True], ids=["const", "fixed"])
+    @pytest.mark.parametrize("modifier", [NORMSYS, HISTOSYS])
+    def test_normsys_and_histosys_x(self, modifier, fixed_axis):
+        hs3 = hs3_of(make_spec([modifier]))
+        expected = convert(hs3)
+        name = modifier["name"]
+        name_value(hs3, f"{name}_constraint", f"nom_{name}", 0.0, fixed_axis=fixed_axis)
+        assert convert(hs3) == expected
+
+    def test_sigma(self):
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        expected = convert(hs3)
+        name_value(hs3, "bkg_norm_constraint", "unit", 1.0, key="sigma")
+        assert convert(hs3) == expected
+
+    @pytest.mark.parametrize("fixed_axis", [False, True], ids=["const", "fixed"])
+    def test_staterror_x(self, fixed_axis):
+        hs3 = hs3_of(make_spec([STATERROR]))
+        expected = convert(hs3)
+        for i in range(2):
+            name_value(
+                hs3,
+                f"staterror_SR_bin_{i}_constraint",
+                f"nom_staterror_SR_bin_{i}",
+                1.0,
+                fixed_axis=fixed_axis,
+            )
+        assert convert(hs3) == expected
+
+    def test_shapesys_x_and_tau(self):
+        """ROOT's form: tau is a const parameter, as is the observation of x."""
+        hs3 = hs3_of(make_spec([SHAPESYS]))
+        expected = convert(hs3)
+        # Bins 0 and 1: tau = (50 / 5)**2 = 100 and (60 / 6)**2 = 100.
+        for i in range(2):
+            gamma = f"bkg_unc_bin_{i}"
+            name_value(hs3, f"{gamma}_constraint", f"nom_{gamma}", 100.0)
+            scaled = next(f for f in hs3["functions"] if f["name"] == f"{gamma}_scaled")
+            scaled["factors"] = [f"{gamma}_tau", gamma]
+            point_set = hs3["parameter_points"][0]["parameters"]
+            point_set.append({"name": f"{gamma}_tau", "value": 100.0, "const": True})
+        assert convert(hs3) == expected
+
+    def test_shapesys_tau_disagreeing_with_x_raises(self):
+        hs3 = hs3_of(make_spec([SHAPESYS]))
+        name_value(hs3, "bkg_unc_bin_0_constraint", "nom_bkg_unc_bin_0", 99.0)
+        with pytest.raises(ValueError, match=r"neither pyhf's Gauss nor its Poisson"):
+            convert(hs3)
+
+    def test_wrong_value_raises(self):
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        name_value(hs3, "bkg_norm_constraint", "nom_bkg_norm", 0.5)
+        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
+            convert(hs3)
+
+    def test_free_name_raises(self):
+        """A name that is not const is a free parameter, not an observation."""
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        name_value(hs3, "bkg_norm_constraint", "nom_bkg_norm", 0.0)
+        point(hs3, "nom_bkg_norm")["const"] = False
+        hs3["domains"][0]["axes"].append(
+            {"name": "nom_bkg_norm", "min": -5.0, "max": 5.0}
+        )
+        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
+            convert(hs3)
+
+    def test_name_with_different_values_per_analysis_raises(self):
+        """pyhf's normsys auxdata is 0 in every measurement."""
+        spec = make_spec([NORMSYS])
+        spec["measurements"].append({"name": "other", "config": {"poi": "mu", "parameters": []}})
+        hs3 = hs3_of(spec)
+        name_value(hs3, "bkg_norm_constraint", "nom_bkg_norm", 0.0)
+        hs3["parameter_points"][1]["parameters"][-1]["value"] = 0.5
+        with pytest.raises(ValueError, match=r"normsys 'bkg_norm'.*not pyhf's Gauss"):
+            convert(hs3)
+
+    @pytest.mark.parametrize("fixed_axis", [False, True], ids=["const", "fixed"])
+    def test_lumi_auxdata(self, fixed_axis):
+        """Each measurement takes lumi's auxdata from its own analysis."""
+        spec = make_spec([LUMI], parameters=[LUMI_CONFIG], signal_modifiers=[LUMI])
+        spec["measurements"].append(
+            {
+                "name": "other",
+                "config": {
+                    "poi": "mu",
+                    "parameters": [{**LUMI_CONFIG, "auxdata": [1.0]}],
+                },
+            }
+        )
+        hs3 = hs3_of(spec)
+        # Both measurements' likelihoods list their own lumi constraint.
+        for name in ("lumi_constraint_meas", "lumi_constraint_other"):
+            dist(hs3, name)["x"] = "nom_lumi"
+        domains = hs3["domains"] if fixed_axis else hs3["parameter_points"]
+        for index, value in enumerate([1.0, 1.02]):
+            if fixed_axis:
+                domains[index]["axes"].append({"name": "nom_lumi", "value": value})
+            else:
+                domains[index]["parameters"].append(
+                    {"name": "nom_lumi", "value": value, "const": True}
+                )
+        result = convert(hs3)
+        assert config(result, 0)["parameters"] == [LUMI_CONFIG]
+        assert config(result, 1)["parameters"] == [{**LUMI_CONFIG, "auxdata": [1.02]}]
+
+    def test_lumi_x_not_const_raises(self):
+        spec = make_spec([LUMI], parameters=[LUMI_CONFIG], signal_modifiers=[LUMI])
+        hs3 = hs3_of(spec)
+        dist(hs3, "lumi_constraint_meas")["x"] = "nom_lumi"
+        hs3["parameter_points"][0]["parameters"].append(
+            {"name": "nom_lumi", "value": 1.0, "const": False}
+        )
+        hs3["domains"][0]["axes"].append({"name": "nom_lumi", "min": 0.0, "max": 2.0})
+        with pytest.raises(ValueError, match=r"lumi_constraint_meas.*'nom_lumi'.*const"):
+            convert(hs3)
+
+
 class TestLumi:
     def spec(self) -> dict[str, Any]:
         return make_spec([LUMI], parameters=[LUMI_CONFIG], signal_modifiers=[LUMI])
@@ -562,9 +711,12 @@ class TestLumi:
 
     def test_aux_distribution_not_a_lumi_constraint_raises(self):
         hs3 = hs3_of(self.spec())
-        hs3["distributions"][-1]["x"] = "lumi_nominal"
+        hs3["distributions"][-1]["sigma"] = "lumi_width"
         hs3["parameter_points"][0]["parameters"].append(
-            {"name": "lumi_nominal", "value": 1.0, "const": True}
+            {"name": "lumi_width", "value": 0.1, "const": False}
+        )
+        hs3["domains"][0]["axes"].append(
+            {"name": "lumi_width", "min": 0.0, "max": 1.0}
         )
         with pytest.raises(
             ValueError, match=r"aux distribution 'lumi_constraint_meas'"

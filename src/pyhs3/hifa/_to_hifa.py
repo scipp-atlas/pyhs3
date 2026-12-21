@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, get_args
 
 import numpy as np
 
 from pyhs3.analyses import Analysis
+from pyhs3.axes import CategoricalAxis, FixedAxis
 from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions
@@ -76,23 +78,65 @@ class _Channel:
 
 @dataclass(frozen=True)
 class _Lookup:
-    """The workspace's distributions and functions, to resolve named constraints."""
+    """The workspace's distributions and functions, to resolve named constraints.
+
+    ``constants`` holds the value of every name that each converted analysis
+    holds constant (``const`` in its parameter point, or a fixed axis of its
+    domains) at one and the same value.
+    """
 
     distributions: Distributions
     functions: Functions
+    constants: Mapping[str, float]
 
     def constraints(self, modifier: Modifier) -> list[Distribution | None]:
         """The constraint distribution of each of ``modifier``'s parameters, if any."""
         names = modifier.constraints or [None] * len(modifier.parameters)
         return [None if name is None else self.distributions[name] for name in names]
 
+    def value(self, ref: Any) -> float | None:
+        """The constant value of a number or name in a constraint; None if it is not one.
+
+        HS3 v0.3
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md):
+        every name of a distribution without paired data "takes its value
+        from a fixed axis of the domains in use or from the parameter point
+        in use".
+        """
+        if isinstance(ref, str):
+            return self.constants.get(ref)
+        return float(ref)
+
 
 @dataclass(frozen=True)
 class _LumiConstraint:
-    """The ``gaussian_dist`` on ``lumi`` in one likelihood's aux distributions."""
+    """The ``gaussian_dist`` on ``lumi`` in one likelihood's aux distributions.
 
-    auxdata: float
+    ``x`` is a number, or a name whose value each analysis gives.
+    """
+
+    name: str
+    x: float | str
     sigma: float
+
+    def auxdata(self, constants: Mapping[str, float], analysis: str) -> float:
+        """pyhf's ``auxdata`` of ``lumi`` in the measurement made from ``analysis``.
+
+        ``constants`` holds the values the analysis holds constant.
+
+        Raises:
+            ValueError: For an ``x`` the analysis does not hold constant.
+        """
+        if not isinstance(self.x, str):
+            return self.x
+        if self.x not in constants:
+            msg = (
+                f"The lumi constraint '{self.name}' takes x from '{self.x}', which "
+                f"analysis '{analysis}' does not hold const; pyhf's lumi auxdata "
+                f"is a number"
+            )
+            raise ValueError(msg)
+        return constants[self.x]
 
 
 def _select_likelihoods(
@@ -256,7 +300,7 @@ def _pyhf_interpcode(modifier: NormSysModifier | HistoSysModifier) -> str:
 
 
 def _lumi_constraint(
-    likelihoods: list[Likelihood], named: set[str]
+    likelihoods: list[Likelihood], named: set[str], lookup: _Lookup
 ) -> _LumiConstraint | None:
     """The lumi constraint the likelihoods share, if any.
 
@@ -265,8 +309,9 @@ def _lumi_constraint(
 
     Raises:
         ValueError: For an aux distribution that is not a ``gaussian_dist`` on
-            parameter ``lumi`` with numeric ``x`` and ``sigma``, or
-            likelihoods that differ in whether they constrain ``lumi``.
+            parameter ``lumi`` with a constant ``sigma`` and a number or name
+            as ``x``, or likelihoods that differ in whether they constrain
+            ``lumi``.
     """
     constraints: dict[str, _LumiConstraint | None] = {}
     for lk in likelihoods:
@@ -282,16 +327,16 @@ def _lumi_constraint(
             constraints[lk.name] = None
             continue
         (dist,) = aux
+        sigma = lookup.value(dist.sigma) if isinstance(dist, GaussianDist) else None
         if (
             not isinstance(dist, GaussianDist)
             or not isinstance(dist.mean, str)
-            or isinstance(dist.x, str)
-            or isinstance(dist.sigma, str)
+            or sigma is None
         ):
             msg = (
                 f"Likelihood '{lk.name}' has aux distribution '{_name(dist)}', "
                 f"which is not a lumi constraint: pyhf expresses a gaussian_dist "
-                f"with a parameter as mean and numbers as x and sigma"
+                f"with a parameter as mean and a constant sigma"
             )
             raise ValueError(msg)  # noqa: TRY004
         if dist.mean != "lumi":
@@ -300,7 +345,9 @@ def _lumi_constraint(
                 f"constrained by '{dist.name}' is '{dist.mean}'"
             )
             raise ValueError(msg)
-        constraints[lk.name] = _LumiConstraint(float(dist.x), float(dist.sigma))
+        constraints[lk.name] = _LumiConstraint(
+            dist.name, dist.x if isinstance(dist.x, str) else float(dist.x), sigma
+        )
     if len({c is None for c in constraints.values()}) > 1:
         msg = (
             f"Likelihoods {list(constraints)} differ in whether they constrain "
@@ -316,7 +363,8 @@ def _gauss_widths(
     """The ``sigma`` of each parameter's Gauss constraint, None for no constraint.
 
     pyhf's Gauss constraint is a ``gaussian_dist`` with the parameter as
-    ``mean`` and numbers as ``x`` (``x``, the auxiliary data) and ``sigma``.
+    ``mean``, an ``x`` of value ``x`` (the auxiliary data) and a constant
+    ``sigma``; see :meth:`_Lookup.value`.
 
     Raises:
         ValueError: For any other constraint.
@@ -328,20 +376,21 @@ def _gauss_widths(
         if dist is None:
             widths.append(None)
             continue
+        sigma = lookup.value(dist.sigma) if isinstance(dist, GaussianDist) else None
         if (
             not isinstance(dist, GaussianDist)
             or dist.mean != parameter
-            or isinstance(dist.x, str)
-            or dist.x != x
-            or isinstance(dist.sigma, str)
+            or lookup.value(dist.x) != x
+            or sigma is None
         ):
             msg = (
                 f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
                 f"constraint '{dist.name}' of '{parameter}' is not pyhf's Gauss, a "
-                f"gaussian_dist with mean '{parameter}', x = {x} and a number as sigma"
+                f"gaussian_dist with mean '{parameter}', x of value {x} and a "
+                f"constant sigma"
             )
             raise ValueError(msg)
-        widths.append(float(dist.sigma))
+        widths.append(sigma)
     return widths
 
 
@@ -351,8 +400,9 @@ def _poisson_taus(
     """The tau of each parameter's Poisson constraint, None for no constraint.
 
     pyhf's Poisson constraint on gamma is Pois(tau | gamma * tau): a
-    ``poisson_continuous_dist`` with a number tau as ``x`` and, as ``mean``,
-    a ``product`` function of gamma and tau.
+    ``poisson_continuous_dist`` with an ``x`` of value tau and, as ``mean``,
+    a ``product`` function of gamma and a factor of value tau; see
+    :meth:`_Lookup.value`.
 
     Raises:
         ValueError: For any other constraint.
@@ -364,26 +414,28 @@ def _poisson_taus(
         if dist is None:
             taus.append(None)
             continue
-        mean = (
-            lookup.functions.get(dist.mean)
-            if isinstance(dist, PoissonDist) and isinstance(dist.mean, str)
-            else None
-        )
+        tau: float | None = None
         if (
-            not isinstance(dist, PoissonDist)
-            or dist.type != "poisson_continuous_dist"
-            or isinstance(dist.x, str)
-            or not isinstance(mean, ProductFunction)
-            or sorted(map(str, mean.factors)) != sorted([parameter, str(dist.x)])
+            isinstance(dist, PoissonDist)
+            and dist.type == "poisson_continuous_dist"
+            and isinstance(dist.mean, str)
         ):
+            mean = lookup.functions.get(dist.mean)
+            factors = list(mean.factors) if isinstance(mean, ProductFunction) else []
+            if len(factors) == 2 and parameter in factors:
+                factors.remove(parameter)
+                tau = lookup.value(dist.x)
+                if tau is None or lookup.value(factors[0]) != tau:
+                    tau = None
+        if tau is None:
             msg = (
                 f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
                 f"constraint '{dist.name}' of '{parameter}' is neither pyhf's Gauss "
-                f"nor its Poisson, a poisson_continuous_dist with a number tau as x "
+                f"nor its Poisson, a poisson_continuous_dist with an x of value tau "
                 f"and the product function of '{parameter}' and tau as mean"
             )
             raise ValueError(msg)
-        taus.append(float(dist.x))
+        taus.append(tau)
     return taus
 
 
@@ -628,15 +680,18 @@ def _choose_poi(analysis: Analysis, poi: str | None) -> str:
 def _analysis_bounds(analysis: Analysis) -> dict[str, tuple[float, float]]:
     """Bounds of each parameter: the intersection over the analysis's domains.
 
-    A side an axis leaves open is infinite.
+    A side an axis leaves open is infinite. Fixed and categorical axes give
+    no bounds.
     """
     bounds: dict[str, tuple[float, float]] = {}
     for domain in analysis.domains:
         # The workspace resolves domain references, and product_domain is HS3
         # v0.3's only domain type.
         assert isinstance(domain, ProductDomain)
-        for name in domain.axis_names:
-            lo, hi = domain[name]
+        for axis in domain.axes:
+            if isinstance(axis, FixedAxis | CategoricalAxis):
+                continue
+            name, lo, hi = axis.name, axis.min, axis.max
             old_lo, old_hi = bounds.get(name, (-math.inf, math.inf))
             bounds[name] = (
                 old_lo if lo is None else max(old_lo, lo),
@@ -650,13 +705,14 @@ def _config_entry(
     parameter: _PyhfParameter,
     points: dict[str, ParameterPoint],
     bounds: dict[str, tuple[float, float]],
-    lumi: _LumiConstraint | None,
+    lumi: tuple[float, float] | None,
 ) -> dict[str, Any]:
     """pyhf's measurement-config entry for one parameter.
 
     Holds ``inits`` and ``bounds`` where they differ from pyhf's defaults, and
-    ``fixed`` when set. ``lumi`` always gets ``inits``, ``bounds``,
-    ``auxdata`` and ``sigmas``, which pyhf requires.
+    ``fixed`` when set. ``lumi``, given its constraint's ``(auxdata, sigma)``,
+    always gets ``inits``, ``bounds``, ``auxdata`` and ``sigmas``, which pyhf
+    requires.
 
     Raises:
         ValueError: For bounds that are open (or, for ``lumi``, missing), or
@@ -665,7 +721,7 @@ def _config_entry(
     """
     defaults = _DEFAULTS[parameter.modifier_type]
     hs3_names = parameter.hs3_names(name)
-    default_init = lumi.auxdata if lumi is not None else defaults.init
+    default_init = lumi[0] if lumi is not None else defaults.init
     inits = [float(points[n].value) if n in points else default_init for n in hs3_names]
     ranges: list[tuple[float, float]] = []
     for hs3_name in hs3_names:
@@ -692,8 +748,8 @@ def _config_entry(
     if lumi is not None or ranges != [defaults.bounds] * len(hs3_names):
         entry["bounds"] = [list(r) for r in ranges]
     if lumi is not None:
-        entry["auxdata"] = [lumi.auxdata]
-        entry["sigmas"] = [lumi.sigma]
+        entry["auxdata"] = [lumi[0]]
+        entry["sigmas"] = [lumi[1]]
     if fixed:
         entry["fixed"] = True
     return entry
@@ -772,17 +828,23 @@ def _measurement(
     poi: str | None,
 ) -> dict[str, Any]:
     """pyhf measurement of one analysis, named after it."""
-    points: dict[str, ParameterPoint] = {}
-    if parameter_set is not None:
-        points = {p.name: p for p in parameter_set}
+    points: dict[str, ParameterPoint] = {p.name: p for p in parameter_set or []}
     bounds = _analysis_bounds(analysis)
+    lumi_values = (
+        None
+        if lumi is None
+        else (
+            lumi.auxdata(_analysis_constants(analysis, parameter_set), analysis.name),
+            lumi.sigma,
+        )
+    )
     entries = [
         _config_entry(
             name,
             registry.parameters[name],
             points,
             bounds,
-            lumi if registry.parameters[name].modifier_type == "lumi" else None,
+            lumi_values if registry.parameters[name].modifier_type == "lumi" else None,
         )
         for name in sorted(registry.parameters)
     ]
@@ -792,6 +854,40 @@ def _measurement(
             "poi": _choose_poi(analysis, poi),
             "parameters": [entry for entry in entries if len(entry) > 1],
         },
+    }
+
+
+def _analysis_constants(
+    analysis: Analysis, parameter_set: ParameterSet | None
+) -> dict[str, float]:
+    """The numeric values an analysis holds constant.
+
+    A name is constant when it is ``const`` in ``parameter_set`` or has a
+    fixed axis in the analysis's domains (HS3 v0.3,
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.5_domains.md).
+    """
+    constants = {
+        point.name: float(point.value)
+        for point in parameter_set or []
+        if point.const and not isinstance(point.value, str)
+    }
+    for domain in analysis.domains:
+        # The workspace resolves domain references, and product_domain is HS3
+        # v0.3's only domain type.
+        assert isinstance(domain, ProductDomain)
+        constants.update(
+            (axis.name, axis.value) for axis in domain.axes if isinstance(axis, FixedAxis)
+        )
+    return constants
+
+
+def _shared_constants(constants: list[dict[str, float]]) -> dict[str, float]:
+    """The names every analysis holds constant, at one and the same value."""
+    first, *others = constants
+    return {
+        name: value
+        for name, value in first.items()
+        if all(other.get(name) == value for other in others)
     }
 
 
@@ -941,7 +1037,7 @@ def to_hifa(
     constraint pyhf puts on it, a ``gaussian_dist`` with ``x`` = 0, ``mean``
     = ``alpha`` and ``sigma`` = 1. A ``shapefactor`` without constraints maps
     to pyhf ``shapefactor``. One whose constraints are Pois(tau | gamma * tau)
-    (a ``poisson_continuous_dist`` with a number tau as ``x`` and the
+    (a ``poisson_continuous_dist`` with an ``x`` of value tau and the
     ``product`` function of gamma and tau as ``mean``) maps to pyhf
     ``shapesys`` with uncertainties nu / sqrt(tau), and one whose
     constraints are Gauss(1 | gamma, sigma) to a single-sample pyhf
@@ -951,6 +1047,13 @@ def to_hifa(
     the Gauss(1 | gamma, sigma) pyhf derives from them. A ``normfactor`` on
     ``lumi`` with a ``gaussian_dist`` on ``lumi`` in the likelihood's
     ``aux_distributions`` that no modifier names maps to pyhf ``lumi``.
+
+    **Values in constraints.** The ``x``, the ``sigma`` and a ``product``
+    factor tau of a constraint are each a number, or a name that every
+    converted analysis holds constant at one value: ``const`` in its
+    parameter point, or a fixed axis of its domains (HS3 v0.3, section 2.4).
+    ``x`` of the lumi constraint may differ between analyses, and gives each
+    measurement its ``auxdata``.
 
     **Measurement config.** ``poi`` is the analysis's one parameter of
     interest, or ``poi`` when given. Initial values and ``const`` flags come
@@ -997,7 +1100,7 @@ def to_hifa(
             distribution other than ``histfactory_dist`` or data other than
             ``binned``, or data whose bin count differs from its channel's;
             an aux distribution no modifier names other than one
-            ``gaussian_dist`` on ``lumi`` with numeric ``x`` and ``sigma``, or
+            ``gaussian_dist`` on ``lumi`` with a constant ``x`` and ``sigma``, or
             a lumi constraint with no ``normfactor`` on ``lumi``; a modifier
             parameter that is a function; a ``normsys`` or ``histosys``
             constraint other than Gauss(0 | alpha, 1); ``shapefactor``
@@ -1062,25 +1165,6 @@ def to_hifa(
     likelihoods = _select_likelihoods(ws, likelihood)
     channels = _channels(likelihoods[0])
     _modifier_settings(channels)
-    lookup = _Lookup(ws.distributions or Distributions(), ws.functions or Functions())
-    named = {
-        constraint
-        for c in channels
-        for sample in c.dist.samples
-        for modifier in sample.modifiers
-        for constraint in modifier.constraints or []
-        if constraint is not None
-    }
-    lumi = _lumi_constraint(likelihoods, named)
-    registry = _Registry({f.name for f in ws.functions or []})
-    pyhf_channels = [
-        _convert_channel(c, lumi is not None, registry, lookup) for c in channels
-    ]
-    registry.check()
-    if lumi is not None and "lumi" not in registry.parameters:
-        msg = "The likelihood constrains 'lumi', but no normfactor uses it"
-        raise ValueError(msg)
-
     names = {lk.name for lk in likelihoods}
     analyses = [a for a in ws.analyses or [] if _name(a.likelihood) in names]
     if not analyses:
@@ -1090,6 +1174,34 @@ def to_hifa(
         )
         raise ValueError(msg)
     parameter_sets = [_parameter_set(ws, a, parameter_set) for a in analyses]
+    lookup = _Lookup(
+        ws.distributions or Distributions(),
+        ws.functions or Functions(),
+        _shared_constants(
+            [
+                _analysis_constants(a, pset)
+                for a, pset in zip(analyses, parameter_sets, strict=True)
+            ]
+        ),
+    )
+    named = {
+        constraint
+        for c in channels
+        for sample in c.dist.samples
+        for modifier in sample.modifiers
+        for constraint in modifier.constraints or []
+        if constraint is not None
+    }
+    lumi = _lumi_constraint(likelihoods, named, lookup)
+    registry = _Registry({f.name for f in ws.functions or []})
+    pyhf_channels = [
+        _convert_channel(c, lumi is not None, registry, lookup) for c in channels
+    ]
+    registry.check()
+    if lumi is not None and "lumi" not in registry.parameters:
+        msg = "The likelihood constrains 'lumi', but no normfactor uses it"
+        raise ValueError(msg)
+
     measurements = [
         _measurement(a, pset, registry, lumi, poi)
         for a, pset in zip(analyses, parameter_sets, strict=True)

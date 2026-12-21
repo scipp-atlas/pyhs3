@@ -41,13 +41,13 @@ from pyhs3.hifa._schema import (
     _ShapeSys,
     _StatError,
 )
+from pyhs3.metadata import HS3_VERSION
 from pyhs3.workspace import Workspace
 
 __all__ = ["from_hifa"]
 
 log = logging.getLogger(__name__)
 
-HS3_VERSION = "0.3"
 
 # The auxiliary data and widths from_hifa writes for a Gauss constraint.
 _GAUSS_AUX: dict[str, list[float] | None] = {"auxdata": [0.0], "sigmas": [1.0]}

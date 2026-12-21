@@ -223,7 +223,7 @@ that names that ``type`` then loads your class:
     ...
     >>> registered_functions["doubled"] = DoubledFunction
     >>> ws = pyhs3.Workspace(
-    ...     metadata={"hs3_version": "0.2"},
+    ...     metadata={"hs3_version": "0.3"},
     ...     functions=[{"name": "twice_mu", "type": "doubled", "x": "mu"}],
     ... )
     >>> type(ws.functions["twice_mu"]).__name__

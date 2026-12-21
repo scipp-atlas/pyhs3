@@ -359,7 +359,7 @@ class TestSumFunction:
             ],
             "distributions": [],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1259,7 +1259,7 @@ class TestProcessNormalizationFunction:
             ],
             "distributions": [],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1520,7 +1520,7 @@ class TestFunctionIntegration:
         function by name would fail during model building.
         """
         test_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "parameter_points": [
                 {
                     "name": "test_params",
@@ -2385,7 +2385,7 @@ class TestFunctionsUniqueness:
     def test_histogram_function_in_workspace_raises_clean_validation_error(self):
         """A workspace using 'histogram' function type should get a clean unknown-type ValidationError."""
         ws_json = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "functions": [
                 {
                     "name": "my_hist",

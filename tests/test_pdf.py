@@ -21,7 +21,7 @@ def test_workspace_load_from_file(datadir):
 
     # Verify the workspace loaded correctly
     assert workspace is not None
-    assert workspace.metadata.hs3_version == "0.2"
+    assert workspace.metadata.hs3_version == "0.3"
     assert len(workspace.domains) == 2
     assert len(workspace.parameter_points) == 2
 
@@ -297,7 +297,7 @@ def test_workspace_validation_error_with_named_fields(tmp_path):
     """Test WorkspaceValidationError with named fields to cover readable_loc conditional."""
     # Create invalid workspace with named distributions to trigger the readable_loc branch
     invalid_workspace = {
-        "metadata": {"hs3_version": "0.2"},  # Valid metadata to get to distributions
+        "metadata": {"hs3_version": "0.3"},  # Valid metadata to get to distributions
         "distributions": [
             {
                 "name": "named_dist",  # This name should appear in error formatting

@@ -17,7 +17,7 @@ from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoint, ParameterSet
 
 _WS_DICT: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "sig",

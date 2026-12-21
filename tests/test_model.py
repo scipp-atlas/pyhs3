@@ -36,7 +36,7 @@ from pyhs3.parameter_points import ParameterPoint, ParameterSet
 def simple_workspace():
     """Create a simple workspace for testing Model functionality."""
     workspace_data = {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "distributions": [
             {
                 "name": "gauss",
@@ -88,7 +88,7 @@ class TestSharedTensorRenaming:
         if bounded:
             axes.append({"name": "mu", "min": -2.0, "max": 2.0})
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "gauss",
@@ -607,7 +607,7 @@ class TestModelWithoutParameterPoints:
     def workspace_no_params(self):
         """Create a workspace without parameter_points for testing parameter discovery."""
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "gauss",
@@ -680,7 +680,7 @@ class TestModelWithoutParameterPoints:
     def test_observable_parameter_defaults_to_vector_kind(self):
         """Test that observable parameters default to vector kind even with ParameterPoint(kind=None)."""
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "signal",
@@ -723,7 +723,7 @@ class TestModelWithoutParameterPoints:
     def test_parameter_kind_override_warns(self):
         """Test that overriding observable parameter kind to scalar emits a warning."""
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "signal",
@@ -776,7 +776,7 @@ class TestModelWithoutParameterPoints:
     def test_parameter_kind_override_no_warns_when_default(self):
         """Test that overriding observable parameter kind to vector emits no warning."""
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "signal",
@@ -819,7 +819,7 @@ class TestModelWithoutParameterPoints:
     def test_non_observable_parameter_stays_scalar(self):
         """Test that non-observable parameters stay scalar even with ParameterPoint(kind=None)."""
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "gauss",
@@ -861,7 +861,7 @@ class TestModelWithoutParameterPoints:
     def test_mixed_parameter_sources(self):
         """Test model with some parameters in parameterset and others discovered."""
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "gauss",
@@ -917,7 +917,7 @@ class TestWorkspaceWithLikelihoodsAndAnalyses:
     def workspace_with_likelihoods_analyses(self):
         """Create a workspace with likelihoods and analyses for testing."""
         workspace_data = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "signal_dist",
@@ -1382,7 +1382,7 @@ class TestConstParameters:
     @pytest.fixture
     def workspace_with_const(self):
         return hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "gauss",
@@ -1442,7 +1442,7 @@ class TestConstParameters:
         model_const = workspace_with_const.model(0)
 
         workspace_free = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "gauss",
@@ -1481,7 +1481,7 @@ class TestConstParameters:
     def test_const_outside_domain_warns(self):
         """const value outside domain emits a warning; the stored value is unchanged."""
         ws = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "gauss",
@@ -1533,7 +1533,7 @@ class TestWorkspaceModelDispatch:
     def ws(self):
         """Workspace with one analysis, one likelihood, one param set, two domains."""
         return hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "sig",
@@ -1640,7 +1640,7 @@ class TestWorkspaceModelDispatch:
     def test_analysis_no_init_no_override_uses_empty_default(self):
         """Analysis without init + no parameter_set override → empty ParameterSet, so free parameters lack values."""
         ws_no_init = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "sig",
@@ -1680,7 +1680,7 @@ class TestWorkspaceModelDispatch:
         """parameter_set given but workspace has no parameter_points → ValueError."""
 
         ws_no_params = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "sig",
@@ -1802,7 +1802,7 @@ class TestWorkspaceModelDispatch:
     def test_int_target_parameterset_unresolvable_raises(self):
         """int path: parameter_set given but no parameter_points → ValueError."""
         ws_no_params = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "g",
@@ -1826,7 +1826,7 @@ class TestWorkspaceModelDispatch:
     def test_likelihood_target_parameterset_unresolvable_raises(self):
         """Likelihood path: parameter_set given but no parameter_points → ValueError."""
         ws_no_params = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "sig",
@@ -1853,7 +1853,7 @@ class TestWorkspaceModelDispatch:
     def test_str_legacy_parameterset_unresolvable_raises(self):
         """str-legacy path: parameter_set given but no parameter_points → ValueError."""
         ws_no_params = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "g",
@@ -1926,7 +1926,7 @@ class TestObservedSuffixHeuristic:
         because '_observed' appeared as a substring, producing wrong tensor shapes.
         """
         ws = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "gauss",
@@ -1985,7 +1985,7 @@ class TestObservedSuffixHeuristic:
         _select_parameterset.
         """
         ws_no_domains = hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "g",
@@ -2096,7 +2096,7 @@ class TestModelParameterContext:
     def _workspace(axes):
         """Workspace of one Gaussian in ``x`` with free ``mu`` and ``sigma`` and domain ``axes``."""
         return hs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "g",

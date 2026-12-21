@@ -85,7 +85,7 @@ def _workspace(duplicates: tuple[tuple[str, str], ...] = ()) -> pyhs3.Workspace:
         for ch, values in (("g0", [4.1, 5.0, 1.3, 2.2]), ("g1", [6.0, 0.7, 5.5]))
     ]
     return pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         parameter_points=[{"name": "init", "parameters": parameters}],
         distributions=distributions,
         domains=[
@@ -232,7 +232,7 @@ def _twin_products(cls: type[BatchableGaussian]) -> pyhs3.Workspace:
             }
         )
     return pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         parameter_points=[
             {
                 "name": "init",

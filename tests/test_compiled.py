@@ -22,7 +22,7 @@ _EVENTS = [0.4, 1.1, 1.9, 2.3, 2.8, 3.6]
 def _workspace(extra_parameters: list[dict] | None = None) -> Workspace:
     """Unbinned Gaussian with free mean and width on [-10, 10]."""
     return Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {
                 "name": "g",

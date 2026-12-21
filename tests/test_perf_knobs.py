@@ -16,7 +16,7 @@ import pyhs3 as hs3
 def simple_workspace():
     """Minimal workspace with one Gaussian distribution."""
     return hs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {
                 "name": "gauss",

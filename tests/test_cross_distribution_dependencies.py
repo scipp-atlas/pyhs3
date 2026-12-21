@@ -11,7 +11,7 @@ def test_cross_distribution_parameter_sharing():
     # Create workspace with cross-distribution parameter sharing
     # mean2 parameter is shared between gaussian_dist and histfactory normfactor modifier
     test_workspace_data = {
-        "metadata": {"hs3_version": "0.1.0"},
+        "metadata": {"hs3_version": "0.3"},
         "parameter_points": [
             {
                 "name": "default_values",
@@ -128,7 +128,7 @@ def test_histfactory_modifier_unique_naming():
     """Test that modifiers get unique names in dependency graph to avoid parameter conflicts."""
 
     test_workspace_data = {
-        "metadata": {"hs3_version": "0.1.0"},
+        "metadata": {"hs3_version": "0.3"},
         "parameter_points": [
             {
                 "name": "default_values",

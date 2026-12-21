@@ -372,7 +372,7 @@ class TestWorkspaceFKResolution:
 
         # Build workspace programmatically with preresolved objects
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=Distributions([dist1]),
             data=Data([datum1]),
             likelihoods=Likelihoods([likelihood1]),

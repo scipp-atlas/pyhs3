@@ -176,7 +176,7 @@ class TestWorkspaceNormalization:
         """Workspace._compute_observables extracts observables from likelihoods+data."""
         # Create a minimal workspace with likelihoods and data
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.3.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=Distributions(
                 [GenericDist(name="test_dist", expression="exp(c*x)")]
             ),
@@ -220,7 +220,7 @@ class TestWorkspaceNormalization:
         """Workspace.model() creates Model with observables, normalizing GenericDist."""
         # Create a minimal workspace with likelihoods and data
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.3.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=Distributions(
                 [GenericDist(name="test_dist", expression="exp(c*x)")]
             ),
@@ -276,7 +276,7 @@ class TestWorkspaceNormalization:
         """Workspace without likelihoods doesn't compute observables."""
         # Create a minimal workspace without likelihoods
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.3.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=Distributions(
                 [GenericDist(name="test_dist", expression="exp(c*x)")]
             ),
@@ -330,7 +330,7 @@ class TestWorkspaceNormalization:
 
         # Create a minimal workspace with likelihoods and data
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.3.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=Distributions([gaussian_dist]),
             data=Data(
                 [

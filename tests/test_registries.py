@@ -63,7 +63,7 @@ def registered(monkeypatch):
 
 def _workspace_dict() -> dict:
     return {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "functions": [
             {"name": "mean", "type": "scaled_function", "x": "mu", "factor": 2.0}
         ],

@@ -85,7 +85,7 @@ This is how you use the ``pyhs3`` Python API to build a statistical model direct
    >>> from pyhs3.metadata import Metadata
    >>>
    >>> # Create metadata
-   >>> metadata = Metadata(hs3_version="0.2")
+   >>> metadata = Metadata(hs3_version="0.3")
    >>>
    >>> # Create a Gaussian distribution
    >>> gaussian_dist = GaussianDist(name="model", x="x", mean="mu", sigma="sigma")
@@ -150,7 +150,7 @@ This is the same model built using HS3 JSON-like dictionary format:
    >>> import math
    >>> import numpy as np
    >>> workspace_data = {
-   ...     "metadata": {"hs3_version": "0.2"},
+   ...     "metadata": {"hs3_version": "0.3"},
    ...     "distributions": [
    ...         {
    ...             "name": "model",
@@ -205,7 +205,7 @@ This is the same model built using HS3 JSON-like dictionary format:
    >>> # Round-trip: serialize workspace back to dictionary
    >>> serialized_dict = ws.model_dump()
    >>> print("Round-trip successful:", serialized_dict["metadata"]["hs3_version"])
-   Round-trip successful: 0.2
+   Round-trip successful: 0.3
    >>>
    >>> # Can recreate workspace from serialized dictionary
    >>> ws_roundtrip = pyhs3.Workspace(**serialized_dict)

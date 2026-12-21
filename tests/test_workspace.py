@@ -25,7 +25,7 @@ class TestWorkspaceNoneCollections:
     def test_workspace_with_likelihoods_none(self):
         """Test Workspace with likelihoods=None (branch coverage for line 103)."""
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
             likelihoods=None,
         )
         assert workspace.likelihoods is None
@@ -33,7 +33,7 @@ class TestWorkspaceNoneCollections:
     def test_workspace_with_analyses_none(self):
         """Test Workspace with analyses=None (branch coverage for line 108)."""
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
             analyses=None,
         )
         assert workspace.analyses is None
@@ -41,7 +41,7 @@ class TestWorkspaceNoneCollections:
     def test_workspace_with_distributions_none(self):
         """Test Workspace with distributions=None (branch coverage for line 146)."""
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=None,
         )
         assert workspace.distributions is None
@@ -49,7 +49,7 @@ class TestWorkspaceNoneCollections:
     def test_workspace_with_data_none(self):
         """Test Workspace with data=None (branch coverage for line 159)."""
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
             data=None,
         )
         assert workspace.data is None
@@ -57,7 +57,7 @@ class TestWorkspaceNoneCollections:
     def test_workspace_with_domains_none(self):
         """Test Workspace with domains=None (branch coverage for line 182)."""
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
             domains=None,
         )
         assert workspace.domains is None
@@ -72,7 +72,7 @@ class TestWorkspaceFKResolutionWithNoneCollections:
             WorkspaceValidationError, match="references unknown distributions"
         ):
             Workspace(
-                metadata=Metadata(hs3_version="0.1.0"),
+                metadata=Metadata(hs3_version="0.3"),
                 likelihoods=Likelihoods(
                     [
                         Likelihood(
@@ -93,7 +93,7 @@ class TestWorkspaceFKResolutionWithNoneCollections:
         ):
             Workspace.model_validate(
                 {
-                    "metadata": {"hs3_version": "0.2"},
+                    "metadata": {"hs3_version": "0.3"},
                     "distributions": [
                         {
                             "name": "gauss1",
@@ -161,7 +161,7 @@ class TestWorkspaceFKResolutionWithNoneCollections:
         """Test error when likelihood references data but data=None."""
         with pytest.raises(WorkspaceValidationError, match="references unknown data"):
             Workspace(
-                metadata=Metadata(hs3_version="0.1.0"),
+                metadata=Metadata(hs3_version="0.3"),
                 likelihoods=Likelihoods(
                     [
                         Likelihood(
@@ -181,7 +181,7 @@ class TestWorkspaceFKResolutionWithNoneCollections:
             WorkspaceValidationError, match="references unknown likelihood"
         ):
             Workspace(
-                metadata=Metadata(hs3_version="0.1.0"),
+                metadata=Metadata(hs3_version="0.3"),
                 analyses=Analyses(
                     [
                         Analysis(
@@ -198,7 +198,7 @@ class TestWorkspaceFKResolutionWithNoneCollections:
         """Test error when analysis references domains but domains=None."""
         with pytest.raises(WorkspaceValidationError, match="references unknown domain"):
             Workspace(
-                metadata=Metadata(hs3_version="0.1.0"),
+                metadata=Metadata(hs3_version="0.3"),
                 likelihoods=Likelihoods(
                     [
                         Likelihood(
@@ -233,7 +233,7 @@ class TestPerLikelihoodObservables:
     ) -> Workspace:
         """Build a workspace with one likelihood per entry, each with an 'x' axis."""
         return Workspace(
-            metadata=Metadata(hs3_version="0.3.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=Distributions(
                 [
                     GenericDist(name=f"dist_{name}", expression="exp(-x)")
@@ -307,7 +307,7 @@ class TestWorkspaceRepr:
     def test_workspace_repr(self):
         """Test Workspace.__repr__() returns expected format."""
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
         )
         repr_str = repr(workspace)
         # Verify the repr contains key information
@@ -344,7 +344,7 @@ class TestWorkspaceRepr:
 def test_categorical_data_axis_not_implemented_in_model(datum):
     """Categorical data axes parse (HS3 v0.3 section 2.3), but a model cannot use them yet."""
     ws = Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {"name": "g", "type": "gaussian_dist", "x": "x", "mean": "mu", "sigma": 1.0}
         ],

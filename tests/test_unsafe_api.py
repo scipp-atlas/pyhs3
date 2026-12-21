@@ -18,7 +18,7 @@ from pyhs3.tensorutils import ensure_array
 def simple_workspace():
     """Create a simple workspace for testing unsafe API."""
     workspace_data = {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "distributions": [
             {
                 "name": "gauss",

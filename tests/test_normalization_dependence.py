@@ -17,7 +17,7 @@ def _workspace(
 ) -> Workspace:
     """Gaussian in ``x`` whose mean is ``dist_mean``; unbinned data over ``data_axes``."""
     return Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         functions=[
             {
                 "name": "fy",

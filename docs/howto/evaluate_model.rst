@@ -12,7 +12,7 @@ density (or log-density) values at one or more parameter points.
     >>> import pyhs3
     >>> import numpy as np
     >>> workspace_json = {
-    ...     "metadata": {"hs3_version": "0.2"},
+    ...     "metadata": {"hs3_version": "0.3"},
     ...     "distributions": [
     ...         {
     ...             "name": "gauss",
@@ -131,7 +131,7 @@ extra (``pip install pyhs3[jax]``):
 .. doctest:: fit-example
 
     >>> analysis_workspace = {
-    ...     "metadata": {"hs3_version": "0.2"},
+    ...     "metadata": {"hs3_version": "0.3"},
     ...     "distributions": [
     ...         {
     ...             "name": "gauss",

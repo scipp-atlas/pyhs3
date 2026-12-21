@@ -2166,7 +2166,7 @@ class Model:
         Examples:
             >>> import pyhs3
             >>> ws = pyhs3.Workspace(
-            ...     metadata={"hs3_version": "0.2"},
+            ...     metadata={"hs3_version": "0.3"},
             ...     distributions=[
             ...         {
             ...             "name": "gauss",

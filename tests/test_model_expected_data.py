@@ -92,7 +92,7 @@ def _workspace(*, gaussian: bool = False) -> pyhs3.Workspace:
             }
         )
     return pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=distributions,
         data=data,
         domains=[
@@ -132,7 +132,7 @@ def _workspace(*, gaussian: bool = False) -> pyhs3.Workspace:
 def _gaussian_workspace() -> pyhs3.Workspace:
     """A single Gaussian in ``x`` with mean ``mu``: no HistFactory channel."""
     return pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {
                 "name": "gauss",

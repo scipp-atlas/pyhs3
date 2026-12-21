@@ -15,7 +15,7 @@ By default, most parameters are scalar tensors. However, parameters identified a
     >>> import numpy as np
     >>> # Create workspace with a simple Gaussian
     >>> workspace_data = {
-    ...     "metadata": {"hs3_version": "0.2"},
+    ...     "metadata": {"hs3_version": "0.3"},
     ...     "distributions": [
     ...         {
     ...             "mean": "mu",
@@ -153,7 +153,7 @@ Here's a complete working example:
     >>> import warnings
     >>> # Define workspace
     >>> workspace_data = {
-    ...     "metadata": {"hs3_version": "0.2"},
+    ...     "metadata": {"hs3_version": "0.3"},
     ...     "distributions": [
     ...         {
     ...             "mean": "mu",

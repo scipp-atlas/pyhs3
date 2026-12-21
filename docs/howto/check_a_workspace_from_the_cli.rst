@@ -46,7 +46,7 @@ computation graph:
 .. code-block:: console
 
    $ pyhs3 inspect --no-json workspace.json
-   HS3 workspace (hs3_version 0.2)
+   HS3 workspace (hs3_version 0.3)
    Distributions
    ┏━━━━━━━┳━━━━━━━━━━━━━━━┓
    ┃ name  ┃ type          ┃

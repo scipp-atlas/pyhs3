@@ -18,7 +18,7 @@ Use ``Workspace.load()``, passing the file's path:
     >>> import tempfile
     >>> import pyhs3
     >>> workspace_json = {
-    ...     "metadata": {"hs3_version": "0.2"},
+    ...     "metadata": {"hs3_version": "0.3"},
     ...     "distributions": [
     ...         {
     ...             "name": "gauss",

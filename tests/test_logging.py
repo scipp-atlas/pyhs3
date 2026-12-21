@@ -131,7 +131,7 @@ class TestCommandLine:
         monkeypatch.setattr(pyhs3.cli, "setup", lambda **kw: calls.append(kw))
         path = tmp_path / "workspace.json"
         path.write_text(
-            json.dumps({"metadata": {"hs3_version": "0.2"}}), encoding="utf-8"
+            json.dumps({"metadata": {"hs3_version": "0.3"}}), encoding="utf-8"
         )
 
         result = CliRunner().invoke(app, ["validate", str(path)])

@@ -281,15 +281,15 @@ class TestNormSys:
     def test_observation_name_clash_raises(self):
         """A pyhf parameter named like a generated observed value is rejected.
 
-        The workspace does not catch it: the parameter point would list the
-        name twice, and the normfactor would read the constraint's value.
+        The parameter point would name it twice, and the normfactor would
+        read the constraint's value.
         """
         spec = make_spec([NORMSYS])
         add_signal_modifiers(
             spec, {"name": "nom_bkg_norm", "type": "normfactor", "data": None}
         )
         with pytest.raises(
-            ValueError, match=r"'meas'.*\['nom_bkg_norm'\].*observed value"
+            ValidationError, match=r"'meas_init'.*duplicate.*'nom_bkg_norm'"
         ):
             from_hifa(spec)
 
@@ -298,7 +298,9 @@ class TestNormSys:
         add_signal_modifiers(
             spec, {"name": "nom_lumi", "type": "normfactor", "data": None}
         )
-        with pytest.raises(ValueError, match=r"\['nom_lumi'\]"):
+        with pytest.raises(
+            ValidationError, match=r"'meas_init'.*duplicate.*'nom_lumi'"
+        ):
             from_hifa(spec)
 
     def test_defaults(self):

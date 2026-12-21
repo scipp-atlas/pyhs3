@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal
 import hist
 import numpy as np
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -30,6 +31,16 @@ from pyhs3.axes import (
 )
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.exceptions import custom_error_msg
+
+
+def _unique_axis_names[AxisT: Axis](axes: list[AxisT]) -> list[AxisT]:
+    """Require each axis name once: an axis name identifies one variate."""
+    names = [axis.name for axis in axes]
+    for name in names:
+        if names.count(name) > 1:
+            msg = f"the axes list the axis name {name!r} more than once"
+            raise ValueError(msg)
+    return axes
 
 
 class GaussianUncertainty(BaseModel):
@@ -179,7 +190,9 @@ class UnbinnedData(Datum):
 
     type: Literal["unbinned"] = Field(default="unbinned", repr=False)
     entries: list[list[float | str]] = Field(..., repr=False)
-    axes: list[UnbinnedDataAxis] = Field(..., repr=False)
+    axes: Annotated[list[UnbinnedDataAxis], AfterValidator(_unique_axis_names)] = Field(
+        ..., repr=False
+    )
     weights: list[float] | None = Field(default=None, repr=False)
     entries_uncertainties: list[list[float]] | None = Field(default=None, repr=False)
 
@@ -361,7 +374,9 @@ class BinnedData(Datum):
 
     type: Literal["binned"] = Field(default="binned", repr=False)
     contents: list[float] = Field(..., repr=False)
-    axes: list[BinnedDataAxis] = Field(..., repr=False)
+    axes: Annotated[list[BinnedDataAxis], AfterValidator(_unique_axis_names)] = Field(
+        ..., repr=False
+    )
     uncertainty: GaussianUncertainty | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")

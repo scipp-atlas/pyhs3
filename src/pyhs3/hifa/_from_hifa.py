@@ -824,14 +824,6 @@ def _emit_measurement(
                 "sigma": lumi.sigmas[0],
             }
         )
-    clashes = sorted(values.keys() & {point["name"] for point in points})
-    if clashes:
-        msg = (
-            f"Measurement '{name}': pyhf parameters {clashes} have the names "
-            f"from_hifa gives the observed value of a constraint "
-            f"({_OBSERVATION_PREFIX}<parameter>)"
-        )
-        raise ValueError(msg)
     points.extend(
         {"name": observation, "value": value, "const": True}
         for observation, value in values.items()
@@ -943,7 +935,8 @@ def from_hifa(
     name ``nom_p``, as ROOT writes it, whose value, pyhf's auxdata, every
     parameter point holds ``const`` (`section 2.4
     <https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md>`_).
-    A pyhf parameter named ``nom_p`` would clash with it and raises. A
+    A pyhf parameter named ``nom_p`` would clash with it: the parameter
+    point would name it twice, which the workspace rejects. A
     ``normsys`` or ``histosys`` parameter ``p`` is constrained by the
     ``gaussian_dist`` ``p_constraint`` with ``x`` = ``nom_p`` of value 0,
     ``mean`` = ``p`` and ``sigma`` = 1.
@@ -1004,8 +997,11 @@ def from_hifa(
         The HS3 workspace.
 
     Raises:
-        pydantic_core.ValidationError: If ``spec`` does not follow pyhf's schema, or
-            ``modifier_settings`` names an unknown modifier type, key or code.
+        pydantic_core.ValidationError: If ``spec`` does not follow pyhf's schema,
+            ``modifier_settings`` names an unknown modifier type, key or code,
+            or a pyhf parameter is named as the observed value of a
+            constraint, ``nom_p``, which the parameter point would then name
+            twice.
         ValueError: For duplicate channel, observation, measurement or
             config-parameter names; a channel without an observation; bin counts that disagree within a
             channel, including a ``histosys``, ``shapesys`` or ``staterror``'s
@@ -1034,8 +1030,7 @@ def from_hifa(
             constraint term) for ``staterror``; a ``lumi`` whose config lacks ``inits``,
             ``bounds``, ``auxdata`` or ``sigmas``, sets more than one value
             for any of them, sets ``factors``, or sets a non-positive
-            ``sigmas``; a pyhf parameter named as the observed value of a
-            constraint, ``nom_p``.
+            ``sigmas``.
 
     Examples:
         >>> import pyhs3

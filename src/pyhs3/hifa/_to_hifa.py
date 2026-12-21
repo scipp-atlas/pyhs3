@@ -41,7 +41,12 @@ from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import AnalysisParameterError, UnlistedParameterError
 from pyhs3.functions import Functions, ProductFunction
 from pyhs3.hifa._defaults import _CHANNEL_PREFIX, _DEFAULTS, _PYHF_INTERPOLATIONS
-from pyhs3.hifa._parameters import _PerBinType, _PyhfParameter, _Registry
+from pyhs3.hifa._parameters import (
+    _Observation,
+    _PerBinType,
+    _PyhfParameter,
+    _Registry,
+)
 from pyhs3.hifa._schema import (
     HistoSysInterpolation,
     NormSysInterpolation,
@@ -149,16 +154,30 @@ class _LumiConstraint:
         Raises:
             ValueError: For an ``x`` the analysis does not hold constant.
         """
-        if not isinstance(self.x, str):
-            return self.x
-        if self.x not in constants:
-            msg = (
-                f"The lumi constraint '{self.name}' takes x from '{self.x}', which "
-                f"analysis '{analysis}' does not hold const; pyhf's lumi auxdata "
-                f"is a number"
-            )
-            raise ValueError(msg)
-        return constants[self.x]
+        return _observed_value(
+            f"lumi constraint '{self.name}'", self.x, constants, analysis
+        )
+
+
+def _observed_value(
+    constraint: str, x: float | str, constants: Mapping[str, float], analysis: str
+) -> float:
+    """The value of a constraint's ``x`` in ``analysis``: pyhf's auxdata.
+
+    ``constants`` holds the values the analysis holds constant.
+
+    Raises:
+        ValueError: For an ``x`` the analysis does not hold constant.
+    """
+    if not isinstance(x, str):
+        return x
+    if x not in constants:
+        msg = (
+            f"The {constraint} takes x from '{x}', which analysis '{analysis}' "
+            f"does not hold const; pyhf's auxdata is a number"
+        )
+        raise ValueError(msg)
+    return constants[x]
 
 
 def _select_likelihoods(
@@ -387,14 +406,40 @@ def _lumi_constraint(
     return next(iter(constraints.values()))
 
 
+def _observe(
+    registry: _Registry,
+    name: str,
+    modifier: Modifier,
+    lookup: _Lookup,
+    defaults: list[float],
+) -> None:
+    """Record the ``x`` of each parameter's constraint as pyhf's auxdata of its bin.
+
+    ``defaults`` holds pyhf's default auxdata of each parameter's bin of
+    pyhf parameter ``name``; the caller has checked each constraint is
+    pyhf's Gauss or Poisson.
+    """
+    for parameter, dist, default in zip(
+        modifier.parameters, lookup.constraints(modifier), defaults, strict=True
+    ):
+        if dist is None:
+            continue
+        assert isinstance(dist, GaussianDist | PoissonDist)
+        x = dist.x if isinstance(dist.x, str) else float(dist.x)
+        # The workspace has each parameter named with one constraint.
+        registry.parameters[name].observations[parameter] = _Observation(
+            dist.name, x, default
+        )
+
+
 def _gauss_widths(
-    modifier: Modifier, lookup: _Lookup, x: float, channel: str
+    modifier: Modifier, lookup: _Lookup, channel: str
 ) -> list[float | None]:
     """The ``sigma`` of each parameter's Gauss constraint, None for no constraint.
 
     pyhf's Gauss constraint is a ``gaussian_dist`` with the parameter as
-    ``mean``, an ``x`` of value ``x`` (the auxiliary data) and a constant
-    ``sigma``; see :meth:`_Lookup.value`.
+    ``mean`` and a constant ``sigma``; see :meth:`_Lookup.value`. Its ``x``
+    is the auxdata, which each measurement sets (:func:`_observe`).
 
     Raises:
         ValueError: For any other constraint.
@@ -410,14 +455,12 @@ def _gauss_widths(
         if (
             not isinstance(dist, GaussianDist)
             or dist.mean != parameter
-            or lookup.value(dist.x) != x
             or sigma is None
         ):
             msg = (
                 f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
                 f"constraint '{dist.name}' of '{parameter}' is not pyhf's Gauss, a "
-                f"gaussian_dist with mean '{parameter}', x of value {x} and a "
-                f"constant sigma"
+                f"gaussian_dist with mean '{parameter}' and a constant sigma"
             )
             raise ValueError(msg)
         widths.append(sigma)
@@ -429,10 +472,11 @@ def _poisson_taus(
 ) -> list[float | None]:
     """The tau of each parameter's Poisson constraint, None for no constraint.
 
-    pyhf's Poisson constraint on gamma is Pois(tau | gamma * tau): a
-    ``poisson_continuous_dist`` with an ``x`` of value tau and, as ``mean``,
-    a ``product`` function of gamma and a factor of value tau; see
-    :meth:`_Lookup.value`.
+    pyhf's Poisson constraint on gamma is Pois(auxdata | gamma * tau): a
+    ``poisson_continuous_dist`` with, as ``mean``, a ``product`` function of
+    gamma and a constant factor tau; see :meth:`_Lookup.value`. Its ``x`` is
+    the auxdata, tau by default, which each measurement sets
+    (:func:`_observe`).
 
     Raises:
         ValueError: For any other constraint.
@@ -454,15 +498,13 @@ def _poisson_taus(
             factors = list(mean.factors) if isinstance(mean, ProductFunction) else []
             if len(factors) == 2 and parameter in factors:
                 factors.remove(parameter)
-                tau = lookup.value(dist.x)
-                if tau is None or lookup.value(factors[0]) != tau:
-                    tau = None
+                tau = lookup.value(factors[0])
         if tau is None:
             msg = (
                 f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
                 f"constraint '{dist.name}' of '{parameter}' is neither pyhf's Gauss "
-                f"nor its Poisson, a poisson_continuous_dist with an x of value tau "
-                f"and the product function of '{parameter}' and tau as mean"
+                f"nor its Poisson, a poisson_continuous_dist with the product "
+                f"function of '{parameter}' and a constant tau as mean"
             )
             raise ValueError(msg)
         taus.append(tau)
@@ -477,10 +519,10 @@ def _require_unit_gauss(
     Raises:
         ValueError: For any other constraint, or none.
     """
-    if _gauss_widths(modifier, lookup, 0.0, channel) != [1.0]:
+    if _gauss_widths(modifier, lookup, channel) != [1.0]:
         msg = (
             f"{modifier.type} '{modifier.name}' in channel '{channel}': pyhf "
-            f"constrains {modifier.type} with a gaussian_dist of x = 0 and sigma = 1"
+            f"constrains {modifier.type} with a gaussian_dist of sigma = 1"
         )
         raise ValueError(msg)
 
@@ -519,6 +561,7 @@ def _convert_modifier(
     if isinstance(modifier, NormSysModifier):
         name = registry.add_scalar("normsys", modifier.parameter)
         _require_unit_gauss(modifier, lookup, channel)
+        _observe(registry, name, modifier, lookup, [0.0])
         return {
             "name": name,
             "type": "normsys",
@@ -527,6 +570,7 @@ def _convert_modifier(
     if isinstance(modifier, HistoSysModifier):
         name = registry.add_scalar("histosys", modifier.parameter)
         _require_unit_gauss(modifier, lookup, channel)
+        _observe(registry, name, modifier, lookup, [0.0])
         return {
             "name": name,
             "type": "histosys",
@@ -550,10 +594,11 @@ def _convert_modifier(
     modifier_type: _PerBinType
     if isinstance(first, GaussianDist):
         modifier_type = "staterror"
-        widths = _gauss_widths(modifier, lookup, 1.0, channel)
+        widths = _gauss_widths(modifier, lookup, channel)
         deltas = [
             0.0 if w is None else w * nu for w, nu in zip(widths, nominal, strict=True)
         ]
+        auxdata = [1.0] * len(widths)
     else:
         modifier_type = "shapesys"
         taus = _poisson_taus(modifier, lookup, channel)
@@ -561,9 +606,11 @@ def _convert_modifier(
             0.0 if t is None else nu / math.sqrt(t)
             for t, nu in zip(taus, nominal, strict=True)
         ]
+        auxdata = [1.0 if t is None else t for t in taus]
     name = registry.add_per_bin(
         modifier_type, modifier.name, modifier.parameters, channel
     )
+    _observe(registry, name, modifier, lookup, auxdata)
     registry.parameters[name].auto_fixed.update(
         p for p, delta in zip(modifier.parameters, deltas, strict=True) if delta == 0
     )
@@ -610,7 +657,7 @@ def _lite_staterror(channel: _Channel, lookup: _Lookup) -> tuple[list[str], set[
     # Shape (nbins,): pyhf's width, 0 for a bin it leaves unconstrained.
     width = np.divide(sigma, nominal, out=np.zeros_like(sigma), where=nominal > 0)
     for modifier in staterrors:
-        widths = _gauss_widths(modifier, lookup, 1.0, channel.name)
+        widths = _gauss_widths(modifier, lookup, channel.name)
         given = np.array([0.0 if w is None else w for w in widths])
         if any(
             (w is None) != (pyhf == 0) for w, pyhf in zip(widths, width, strict=True)
@@ -644,6 +691,9 @@ def _convert_channel(
                     "staterror", modifier.name, lite, channel.name, lite=True
                 )
                 registry.parameters[name].auto_fixed.update(lite_unconstrained)
+                _observe(
+                    registry, name, modifier, lookup, [1.0] * len(modifier.parameters)
+                )
                 modifiers.append(
                     {
                         "name": name,
@@ -732,18 +782,23 @@ def _config_entry(
     points: dict[str, ParameterPoint],
     bounds: dict[str, tuple[float, float]],
     lumi: tuple[float, float] | None,
+    constants: Mapping[str, float],
+    analysis: str,
 ) -> dict[str, Any]:
-    """pyhf's measurement-config entry for one parameter.
+    """pyhf's measurement-config entry for one parameter in ``analysis``.
 
-    Holds ``inits`` and ``bounds`` where they differ from pyhf's defaults, and
-    ``fixed`` when set. ``lumi``, given its constraint's ``(auxdata, sigma)``,
-    always gets ``inits``, ``bounds``, ``auxdata`` and ``sigmas``, which pyhf
-    requires.
+    Holds ``inits``, ``bounds`` and ``auxdata`` where they differ from pyhf's
+    defaults, and ``fixed`` when set. The ``auxdata`` of a constrained bin is
+    the value of its constraint's ``x`` among ``constants``, the values the
+    analysis holds constant; a bin pyhf fixes keeps pyhf's 1. ``lumi``, given
+    its constraint's ``(auxdata, sigma)``, always gets ``inits``, ``bounds``,
+    ``auxdata`` and ``sigmas``, which pyhf requires.
 
     Raises:
-        ValueError: For bounds that are open (or, for ``lumi``, missing), or
-            a per-bin parameter whose bins are only partly ``const`` (other
-            than bins pyhf fixes itself).
+        ValueError: For bounds that are open (or, for ``lumi``, missing), a
+            per-bin parameter whose bins are only partly ``const`` (other
+            than bins pyhf fixes itself), or a constraint ``x`` the analysis
+            does not hold constant.
     """
     defaults = _DEFAULTS[parameter.modifier_type]
     hs3_names = parameter.hs3_names(name)
@@ -773,6 +828,18 @@ def _config_entry(
         entry["inits"] = inits
     if lumi is not None or ranges != [defaults.bounds] * len(hs3_names):
         entry["bounds"] = [list(r) for r in ranges]
+    if parameter.observations:
+        observations = [parameter.observations.get(n) for n in hs3_names]
+        auxdata = [
+            1.0
+            if o is None
+            else _observed_value(
+                f"constraint '{o.constraint}'", o.x, constants, analysis
+            )
+            for o in observations
+        ]
+        if auxdata != [1.0 if o is None else o.default for o in observations]:
+            entry["auxdata"] = auxdata
     if lumi is not None:
         entry["auxdata"] = [lumi[0]]
         entry["sigmas"] = [lumi[1]]
@@ -856,13 +923,9 @@ def _measurement(
     """pyhf measurement of one analysis, named after it."""
     points: dict[str, ParameterPoint] = {p.name: p for p in parameter_set or []}
     bounds = _analysis_bounds(analysis)
+    constants = _analysis_constants(analysis, parameter_set)
     lumi_values = (
-        None
-        if lumi is None
-        else (
-            lumi.auxdata(_analysis_constants(analysis, parameter_set), analysis.name),
-            lumi.sigma,
-        )
+        None if lumi is None else (lumi.auxdata(constants, analysis.name), lumi.sigma)
     )
     entries = [
         _config_entry(
@@ -871,6 +934,8 @@ def _measurement(
             points,
             bounds,
             lumi_values if registry.parameters[name].modifier_type == "lumi" else None,
+            constants,
+            analysis.name,
         )
         for name in sorted(registry.parameters)
     ]
@@ -1065,26 +1130,26 @@ def to_hifa(
 
     **Modifiers.** ``normfactor``, ``normsys`` and ``histosys`` map to the
     same pyhf type; a ``normsys`` or ``histosys`` on ``alpha`` must name the
-    constraint pyhf puts on it, a ``gaussian_dist`` with ``x`` = 0, ``mean``
-    = ``alpha`` and ``sigma`` = 1. A ``shapefactor`` without constraints maps
-    to pyhf ``shapefactor``. One whose constraints are Pois(tau | gamma * tau)
-    (a ``poisson_continuous_dist`` with an ``x`` of value tau and the
-    ``product`` function of gamma and tau as ``mean``) maps to pyhf
-    ``shapesys`` with uncertainties nu / sqrt(tau), and one whose
-    constraints are Gauss(1 | gamma, sigma) to a single-sample pyhf
+    constraint pyhf puts on it, a ``gaussian_dist`` with ``mean`` =
+    ``alpha`` and ``sigma`` = 1. A ``shapefactor`` without constraints maps
+    to pyhf ``shapefactor``. One whose constraints are Pois(x | gamma * tau)
+    (a ``poisson_continuous_dist`` with the ``product`` function of gamma
+    and tau as ``mean``) maps to pyhf ``shapesys`` with uncertainties
+    nu / sqrt(tau), and one whose constraints are Gauss(x | gamma, sigma)
+    to a single-sample pyhf
     ``staterror`` with uncertainties sigma * nu; a bin without constraint
     gets uncertainty 0. A ``staterror`` maps to pyhf ``staterror``, with each
     sample's ``data.errors`` as its uncertainties; its constraints must be
-    the Gauss(1 | gamma, sigma) pyhf derives from them. A ``normfactor`` on
+    the Gauss(x | gamma, sigma) with the sigma pyhf derives from them. A ``normfactor`` on
     ``lumi`` with a ``gaussian_dist`` on ``lumi`` in the likelihood's
     ``aux_distributions`` that no modifier names maps to pyhf ``lumi``.
 
-    **Values in constraints.** The ``x``, the ``sigma`` and a ``product``
-    factor tau of a constraint are each a number, or a name that every
-    converted analysis holds constant at one value: ``const`` in its
-    parameter point, or a fixed axis of its domains (HS3 v0.3, section 2.4).
-    ``x`` of the lumi constraint may differ between analyses, and gives each
-    measurement its ``auxdata``.
+    **Values in constraints.** The ``sigma`` and a ``product`` factor tau of
+    a constraint are each a number, or a name that every converted analysis
+    holds constant at one value: ``const`` in its parameter point, or a
+    fixed axis of its domains (HS3 v0.3, section 2.4). The ``x`` is a
+    number, or a name each analysis holds constant, at a value that may
+    differ between analyses: it gives each measurement its ``auxdata``.
 
     **Measurement config.** ``poi`` is the analysis's one parameter of
     interest, or ``poi`` when given. Initial values and ``const`` flags come
@@ -1096,8 +1161,9 @@ def to_hifa(
     :class:`~pyhs3.exceptions.UnlistedParameterError` suggests, and logs a
     warning naming it. Bounds come from the analysis's domains (intersected
     when a parameter is in several). The config lists only
-    ``inits`` and ``bounds`` that differ from pyhf's defaults (see
-    :func:`~pyhs3.from_hifa`) and ``fixed: true`` for ``const`` parameters,
+    ``inits``, ``bounds`` and ``auxdata`` that differ from pyhf's defaults
+    (see :func:`~pyhs3.from_hifa`; a bin pyhf fixes on its own keeps
+    ``auxdata`` 1) and ``fixed: true`` for ``const`` parameters,
     plus, for ``lumi``, the ``inits``, ``bounds``, ``auxdata`` and ``sigmas``
     pyhf requires (``auxdata`` and ``sigmas`` are the constraint's ``x`` and
     ``sigma``; ``inits`` defaults to ``x``). A parameter missing from the
@@ -1134,7 +1200,7 @@ def to_hifa(
             ``gaussian_dist`` on ``lumi`` with a constant ``x`` and ``sigma``, or
             a lumi constraint with no ``normfactor`` on ``lumi``; a modifier
             parameter that is a function; a ``normsys`` or ``histosys``
-            constraint other than Gauss(0 | alpha, 1); ``shapefactor``
+            constraint other than Gauss(x | alpha, 1); ``shapefactor``
             constraints other than the Gauss or Poisson above; ``staterror``
             constraints other than the Gauss pyhf derives from the samples'
             errors, or ``staterror`` modifiers on different parameters in one
@@ -1149,7 +1215,8 @@ def to_hifa(
             pyhf name used by modifier types with different pyhf defaults; one
             modifier type with mixed interpolation codes, or an interpolation
             descriptor no pyhf code gives; a per-bin parameter
-            only partly ``const``; or a parameter with an open bound in the
+            only partly ``const``; a constraint ``x`` that an analysis does
+            not hold constant; or a parameter with an open bound in the
             analysis's domains, or ``lumi`` with none. Also for ambiguous
             input: likelihoods pairing the channels with different data (or
             differing in their lumi constraint) without ``likelihood``, an

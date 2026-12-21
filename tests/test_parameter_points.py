@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytensor.tensor as pt
 import pytest
+from pydantic import ValidationError
 
 from pyhs3.parameter_points import ParameterPoint, ParameterPoints, ParameterSet
 
@@ -131,6 +132,23 @@ class TestParameterSet:
 
         param_names = [param.name for param in param_set]
         assert param_names == ["mu", "sigma"]
+
+    def test_duplicate_names_raise(self):
+        """A parameter point names each parameter once.
+
+        A second entry would silently shadow the first in name lookups.
+        """
+        with pytest.raises(
+            ValidationError, match=r"'test_set'.*duplicate parameter name.*'mu'"
+        ):
+            ParameterSet(
+                name="test_set",
+                parameters=[
+                    {"name": "mu", "value": 0.0},
+                    {"name": "sigma", "value": 1.0},
+                    {"name": "mu", "value": 2.0},
+                ],
+            )
 
 
 class TestParameterPoints:

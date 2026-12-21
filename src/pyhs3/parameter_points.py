@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from pydantic import Field, PrivateAttr
+from pydantic import Field, PrivateAttr, model_validator
 
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.typing.aliases import TensorVar
@@ -58,6 +58,31 @@ class ParameterSet(NamedModel):
 
     parameters: list[ParameterPoint] = Field(default_factory=list, repr=False)
     _points: dict[str, ParameterPoint] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check_unique_names(self) -> ParameterSet:
+        """Reject a parameter named twice.
+
+        A second entry would silently shadow the first in name lookups, so
+        which value a parameter takes would depend on list order.
+
+        Raises:
+            ValueError: If two parameters share a name.
+        """
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for param in self.parameters:
+            if param.name in seen and param.name not in duplicates:
+                duplicates.append(param.name)
+            seen.add(param.name)
+        if duplicates:
+            names = ", ".join(repr(name) for name in duplicates)
+            msg = (
+                f"Parameter point '{self.name}' contains duplicate parameter "
+                f"name(s): {names}"
+            )
+            raise ValueError(msg)
+        return self
 
     def model_post_init(self, __context: Any, /) -> None:
         """Build the name-to-parameter mapping once after validation."""

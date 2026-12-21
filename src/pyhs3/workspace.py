@@ -191,6 +191,7 @@ class Workspace(BaseModel):
                     dist.check_parameter_dependencies(self._referenced_names)
         except ValueError as exc:
             errors.append(str(exc))
+        factored_likelihoods: list[Likelihood] = []
         if len(errors) == count:
             for likelihood in resolved:
                 try:
@@ -199,10 +200,13 @@ class Workspace(BaseModel):
                     self._check_aux_distributions_use_no_data(factored)
                 except (TypeError, ValueError) as exc:
                     errors.append(str(exc))
+                else:
+                    factored_likelihoods.append(factored)
 
-        # Validate the constraints the HistFactory modifiers name
+        # Validate the constraints the HistFactory modifiers name, counted
+        # on the factored likelihoods
         try:
-            self._validate_histfactory_constraints()
+            self._validate_histfactory_constraints(factored_likelihoods)
         except ValueError as exc:
             errors.append(str(exc))
 
@@ -240,7 +244,7 @@ class Workspace(BaseModel):
                 resolved.append(ref)
         return resolved
 
-    def _validate_histfactory_constraints(self) -> None:
+    def _validate_histfactory_constraints(self, likelihoods: list[Likelihood]) -> None:
         """Check the constraints the HistFactory modifiers name.
 
         HS3 v0.3
@@ -250,7 +254,10 @@ class Workspace(BaseModel):
         parameter [...] must name the same constraint term". A modifier
         without ``constraints`` names none for each of its parameters. Every
         likelihood containing the HistFactory model must have each named
-        constraint "contribute a factor exactly once".
+        constraint "contribute a factor exactly once"; ``likelihoods`` are
+        the likelihoods of the workspace with their combined and array
+        distributions replaced by their factors
+        (:meth:`_factor_likelihood`).
 
         Raises:
             ValueError: For a constraint that is no distribution of the
@@ -292,7 +299,7 @@ class Workspace(BaseModel):
                                 "parameter must name the same constraint"
                             )
                             raise ValueError(msg)
-        for likelihood in self.likelihoods or []:
+        for likelihood in likelihoods:
             self._check_constraints_listed_once(likelihood, named)
 
     def _referenced_names(self, roots: Iterable[str]) -> list[str]:
@@ -333,15 +340,25 @@ class Workspace(BaseModel):
     ) -> None:
         """Require each constraint the likelihood's HistFactory models name once.
 
-        The likelihood contains a HistFactory model when one of its
-        distributions is a ``histfactory_dist`` or depends, directly or
-        through other functions, on a ``histfactory`` function. A container
-        such as an ``array_dist`` counts by its own name.
+        ``likelihood`` is factored (:meth:`_factor_likelihood`), so a
+        channel or constraint under a key of a combined distribution counts
+        when the key has a sub-data set, and not otherwise (HS3 v0.3,
+        section 2.1.2: such a key "contributes no factor"). The likelihood
+        contains a HistFactory model when one of its distributions is a
+        ``histfactory_dist`` or depends, directly or through other
+        functions, on a ``histfactory`` function. An ``array_dist``
+        constraint contributes through its factors, so it counts as often
+        as the least listed of them.
         """
+        distributions = self.distributions or Distributions()
         listed = likelihood.distribution_names()
         for name in self._referenced_names(listed):
             for constraint, where in named.get(name, {}).items():
-                count = listed.count(constraint)
+                target = distributions[constraint]
+                factors = target.factors if isinstance(target, ArrayDist) else [target]
+                count = min(
+                    (listed.count(factor.name) for factor in factors), default=0
+                )
                 if count == 1:
                     continue
                 if count == 0:

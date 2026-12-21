@@ -537,6 +537,174 @@ class TestEveryConstraintListedOnce:
             )
 
 
+GAUSS_ALPHAS = {
+    "type": "array_dist",
+    "name": "alpha_constraints",
+    "component_type": "gaussian_dist",
+    "default_parameters": {"sigma": 1.0},
+    "components": [{"x": "nom_alpha", "mean": "alpha"}],
+}
+
+
+def _combined(
+    modifier: dict,
+    others: list[dict],
+    components: dict[str, str],
+    sub_data: dict[str, str],
+    aux: list[str] | None = None,
+) -> Workspace:
+    """The channel SR and ``others`` under the combined_dist ``model``, paired with ``obs``.
+
+    ``components`` maps each key to its distribution and ``sub_data`` each
+    key with a sub-data set to that data set.
+    """
+    return Workspace(
+        metadata={"hs3_version": "0.3"},
+        distributions=[
+            _channel([modifier]),
+            *others,
+            {
+                "name": "model",
+                "type": "combined_dist",
+                "columns": ["channel"],
+                "components": [
+                    {"key": [key], "dist": dist} for key, dist in components.items()
+                ],
+            },
+        ],
+        data=[
+            {
+                "type": "binned",
+                "name": "obs_SR",
+                "axes": _channel([])["axes"],
+                "contents": [50.0, 60.0],
+            },
+            {"type": "point", "name": "nominal", "value": 0.0},
+            {
+                "type": "point",
+                "name": "nom_point",
+                "value": 0.0,
+                "axes": [{"name": "nom_alpha", "min": -5.0, "max": 5.0}],
+            },
+            {
+                "name": "obs",
+                "type": "combined",
+                "columns": ["channel"],
+                "components": [
+                    {"key": [key], "dataset": dataset}
+                    for key, dataset in sub_data.items()
+                ],
+            },
+        ],
+        domains=[
+            {
+                "name": "labels",
+                "type": "product_domain",
+                "axes": [{"name": "channel", "categories": list(components)}],
+            }
+        ],
+        likelihoods=[
+            {
+                "name": "L",
+                "distributions": ["model"],
+                "data": ["obs"],
+                "aux_distributions": aux or [],
+            }
+        ],
+    )
+
+
+NAMED_ARRAY_NORMSYS = {**NAMED_NORMSYS, "constraints": ["alpha_constraints"]}
+
+
+class TestConstraintsOfCombinedChannels:
+    """A combined distribution contributes the factors of the keys with a sub-data set."""
+
+    def test_constraint_under_a_key_counts(self):
+        """The constraint is a factor of the combined distribution, which contributes it once."""
+        ws = _combined(
+            NAMED_NORMSYS,
+            [GAUSS_ALPHA],
+            {"SR": "SR", "AUX": "alpha_constraint"},
+            {"SR": "obs_SR", "AUX": "nominal"},
+        )
+        assert ws.likelihoods["L"].distribution_names() == ["model"]
+
+    def test_constraint_under_a_key_and_in_aux_raises(self):
+        """Under a key and in aux_distributions, the constraint contributes twice."""
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' lists the constraint 'alpha_constraint' that "
+            r"modifier 'SR/bkg/n' names 2 times",
+        ):
+            _combined(
+                NAMED_NORMSYS,
+                [GAUSS_ALPHA],
+                {"SR": "SR", "AUX": "alpha_constraint"},
+                {"SR": "obs_SR", "AUX": "nominal"},
+                aux=["alpha_constraint"],
+            )
+
+    def test_channel_without_sub_data_set_needs_no_constraint(self):
+        """A key without a sub-data set contributes no factor, so its channel is no term."""
+        other = {**GAUSS_ALPHA, "name": "other", "mean": "mu"}
+        ws = _combined(
+            NAMED_NORMSYS,
+            [GAUSS_ALPHA, other],
+            {"SR": "SR", "OTHER": "other"},
+            {"OTHER": "nominal"},
+        )
+        assert ws.likelihoods["L"].distribution_names() == ["model"]
+
+    def test_channel_with_sub_data_set_needs_its_constraint(self):
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' does not list the constraint 'alpha_constraint'",
+        ):
+            _combined(
+                NAMED_NORMSYS,
+                [GAUSS_ALPHA],
+                {"SR": "SR"},
+                {"SR": "obs_SR"},
+            )
+
+    def test_array_constraint_in_aux_counts(self):
+        ws = _combined(
+            NAMED_ARRAY_NORMSYS,
+            [GAUSS_ALPHAS],
+            {"SR": "SR"},
+            {"SR": "obs_SR"},
+            aux=["alpha_constraints"],
+        )
+        assert ws.likelihoods["L"].distribution_names() == [
+            "model",
+            "alpha_constraints",
+        ]
+
+    def test_array_constraint_under_a_key_counts(self):
+        ws = _combined(
+            NAMED_ARRAY_NORMSYS,
+            [GAUSS_ALPHAS],
+            {"SR": "SR", "AUX": "alpha_constraints"},
+            {"SR": "obs_SR", "AUX": "nom_point"},
+        )
+        assert ws.likelihoods["L"].distribution_names() == ["model"]
+
+    def test_array_constraint_in_aux_twice_raises(self):
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L' lists the constraint 'alpha_constraints' that "
+            r"modifier 'SR/bkg/n' names 2 times",
+        ):
+            _combined(
+                NAMED_ARRAY_NORMSYS,
+                [GAUSS_ALPHAS],
+                {"SR": "SR"},
+                {"SR": "obs_SR"},
+                aux=["alpha_constraints", "alpha_constraints"],
+            )
+
+
 SHAPESYS = {
     "name": "s",
     "type": "shapesys",

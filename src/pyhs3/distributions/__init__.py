@@ -44,6 +44,8 @@ LandauDist = basic.LandauDist
 # Composite distributions
 MixtureDist = composite.MixtureDist
 ProductDist = composite.ProductDist
+CombinedDist = composite.CombinedDist
+ArrayDist = composite.ArrayDist
 
 # Histogram distributions
 HistogramDist = histogram.HistogramDist
@@ -72,10 +74,12 @@ FastVerticalInterpHistPdf2D2Dist = cms.FastVerticalInterpHistPdf2D2Dist
 # Export all distribution classes
 __all__ = [
     "ArgusDist",
+    "ArrayDist",
     "AsymmetricCrystalBallDist",
     "BatchableDistribution",
     "BernsteinPolyDist",
     "BukinDist",
+    "CombinedDist",
     "CrystalBallDist",
     "Distribution",
     "Distributions",

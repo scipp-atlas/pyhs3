@@ -661,6 +661,67 @@ class TestWorkspaceReferentialIntegrity:
         ):
             Workspace(**ws_dict)
 
+    def test_likelihood_data_set_paired_twice_is_accepted(self):
+        """Data sets that agree on an axis and its values give the model one input.
+
+        A term listed twice enters twice (HS3 v0.3, section 2.4), and a data set
+        may be paired with two distributions.
+        """
+        lk = Likelihood(
+            name="L",
+            distributions=["g1", "g2"],
+            data=[
+                UnbinnedData(
+                    name="d1",
+                    axes=[{"name": "x_obs", "min": -10.0, "max": 10.0}],
+                    entries=[[1.0]],
+                ),
+                UnbinnedData(
+                    name="d1_copy",
+                    axes=[{"name": "x_obs", "min": -10.0, "max": 10.0}],
+                    entries=[[1.0]],
+                ),
+            ],
+        )
+        lk.validate_unique_axis_names()
+
+    def test_likelihood_data_reference_without_workspace_is_skipped(self):
+        """Without a workspace to resolve it, a data set named by reference has no axes to check."""
+        lk = Likelihood(
+            name="L",
+            distributions=["g1", "g2"],
+            data=[
+                "d_ref",
+                UnbinnedData(
+                    name="d1",
+                    axes=[{"name": "x_obs", "min": -10.0, "max": 10.0}],
+                    entries=[[1.0]],
+                ),
+            ],
+        )
+        lk.validate_unique_axis_names()
+
+    def test_likelihood_axis_with_different_bounds_raises(self):
+        """The same values on an axis of other bounds are another observable."""
+        lk = Likelihood(
+            name="L",
+            distributions=["g1", "g2"],
+            data=[
+                UnbinnedData(
+                    name="d1",
+                    axes=[{"name": "x_obs", "min": -10.0, "max": 10.0}],
+                    entries=[[1.0]],
+                ),
+                UnbinnedData(
+                    name="d2",
+                    axes=[{"name": "x_obs", "min": -5.0, "max": 5.0}],
+                    entries=[[1.0]],
+                ),
+            ],
+        )
+        with pytest.raises(ValueError, match="duplicate observable axis names"):
+            lk.validate_unique_axis_names()
+
 
 class TestDataArraysEmptyEntries:
     """Regression tests for data_arrays() crashing on empty UnbinnedData (bug: IndexError)."""

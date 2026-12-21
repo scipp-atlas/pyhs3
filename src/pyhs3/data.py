@@ -2,22 +2,32 @@
 HS3 Data implementations.
 
 Provides Pydantic classes for handling HS3 data specifications
-including point data, unbinned data, and binned data with uncertainties.
+including point data, unbinned data, binned data with uncertainties, and
+combined data sets.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from collections.abc import Sequence
+from typing import Annotated, Any, Literal
 
 import hist
 import numpy as np
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
+    PrivateAttr,
     model_validator,
 )
 
-from pyhs3.axes import BinnedDataAxis, CategoricalAxis, UnbinnedAxis, UnbinnedDataAxis
+from pyhs3.axes import (
+    Axis,
+    BinnedDataAxis,
+    CategoricalAxis,
+    UnbinnedAxis,
+    UnbinnedDataAxis,
+)
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.exceptions import custom_error_msg
 
@@ -67,6 +77,41 @@ class Datum(NamedModel):
 
     type: str = Field(..., repr=False)
 
+    def axis_values(self) -> dict[str, tuple[Axis, tuple[Any, ...]]]:
+        """The observed values of each axis, keyed by axis name.
+
+        Two data sets that agree on an axis and on these values supply the
+        same observed values for it. A data set without axes has none.
+        """
+        return {}
+
+
+def check_selection_keys(
+    owner: str, columns: Sequence[str], keys: Sequence[Sequence[str]]
+) -> None:
+    """Require one label per column in every key, and no key twice.
+
+    HS3 v0.3, Selection keys
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.5_domains.md):
+    a ``key`` holds one label per entry of ``columns``, and no two
+    ``components`` of a structure may have the same ``key``.
+
+    Raises:
+        ValueError: For a key of the wrong length or a repeated key.
+    """
+    seen: set[tuple[str, ...]] = set()
+    for key in keys:
+        if len(key) != len(columns):
+            msg = (
+                f"{owner}: key {list(key)} has {len(key)} label(s), but columns "
+                f"{list(columns)} need one per column"
+            )
+            raise ValueError(msg)
+        if tuple(key) in seen:
+            msg = f"{owner}: key {list(key)} is listed more than once"
+            raise ValueError(msg)
+        seen.add(tuple(key))
+
 
 class PointData(Datum):
     """
@@ -107,6 +152,10 @@ class PointData(Datum):
         if self.axes is None:
             return None
         return [[self.value]]
+
+    def axis_values(self) -> dict[str, tuple[Axis, tuple[Any, ...]]]:
+        """The value of the point for its axis, if it has one."""
+        return {axis.name: (axis, (self.value,)) for axis in self.axes or []}
 
 
 class UnbinnedData(Datum):
@@ -195,6 +244,13 @@ class UnbinnedData(Datum):
                 elif isinstance(value, str):
                     msg = f"Entry[{i}] column '{axis.name}' must hold a number, got {value!r}"
                     raise ValueError(msg)  # noqa: TRY004
+
+    def axis_values(self) -> dict[str, tuple[Axis, tuple[Any, ...]]]:
+        """The column of each axis, one value per entry."""
+        return {
+            axis.name: (axis, tuple(entry[i] for entry in self.entries))
+            for i, axis in enumerate(self.axes)
+        }
 
     @property
     def weighted_entries(self) -> np.ndarray:
@@ -331,6 +387,15 @@ class BinnedData(Datum):
 
         return self
 
+    def axis_values(self) -> dict[str, tuple[Axis, tuple[Any, ...]]]:
+        """The bin contents, for each axis.
+
+        The observed values of binned data are its bin counts, which no
+        single axis holds.
+        """
+        contents = tuple(self.contents)
+        return {axis.name: (axis, contents) for axis in self.axes}
+
     def to_hist(self) -> hist.Hist[hist.storage.Weight | hist.storage.Double]:
         """
         Convert to scikit-hep hist.Hist object for visualization.
@@ -389,8 +454,74 @@ class BinnedData(Datum):
         return h
 
 
+class CombinedDataComponent(BaseModel):
+    """
+    One sub-data set of a combined data set.
+
+    Attributes:
+        key: One label per entry of the combined data set's ``columns``
+        dataset: Name of the referenced data set
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: list[str]
+    dataset: str
+    _target: Datum | None = PrivateAttr(default=None)
+
+    @property
+    def target(self) -> Datum:
+        """The data set ``dataset`` names, as the workspace resolved it."""
+        if self._target is None:
+            msg = f"The data set '{self.dataset}' is not resolved; a Workspace resolves it"
+            raise RuntimeError(msg)
+        return self._target
+
+    def resolve(self, target: Datum) -> None:
+        """Set the data set ``dataset`` names."""
+        self._target = target
+
+
+class CombinedData(Datum):
+    """
+    Combined data set: sub-data sets selected by key.
+
+    HS3 v0.3, Combined data set
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.3_data.md):
+    each entry of ``components`` assigns a data set to one ``key``, for the
+    component of a ``combined_dist`` with the same ``key``. The labels of
+    each column are the ``categories`` of a categorical axis of that name in
+    the domains, which introduces no observable. A combined data set has no
+    ``axes`` of its own, and its ``components`` need not cover every key.
+
+    Attributes:
+        name: Custom string identifier
+        type: Must be "combined"
+        columns: Names of the selection columns
+        components: The sub-data set of each key
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["combined"] = Field(default="combined", repr=False)
+    columns: list[str] = Field(..., repr=False)
+    components: list[CombinedDataComponent] = Field(..., repr=False)
+
+    @model_validator(mode="after")
+    def validate_keys(self) -> CombinedData:
+        """Require one label per column in each key, and each key once."""
+        check_selection_keys(
+            f"Combined data '{self.name}'",
+            self.columns,
+            [component.key for component in self.components],
+        )
+        return self
+
+
 # Type alias for all data types using discriminated union
-DataType = Annotated[PointData | UnbinnedData | BinnedData, Field(discriminator="type")]
+DataType = Annotated[
+    PointData | UnbinnedData | BinnedData | CombinedData, Field(discriminator="type")
+]
 
 
 class Data(NamedCollection[DataType]):
@@ -405,7 +536,7 @@ class Data(NamedCollection[DataType]):
         list[DataType],
         custom_error_msg(
             {
-                "union_tag_not_found": "Data entry missing required 'type' field. Expected one of: 'point', 'unbinned', 'binned'",
+                "union_tag_not_found": "Data entry missing required 'type' field. Expected one of: 'point', 'unbinned', 'binned', 'combined'",
                 "union_tag_invalid": "Unknown data type '{tag}' does not match any of the expected types: {expected_tags}",
             }
         ),

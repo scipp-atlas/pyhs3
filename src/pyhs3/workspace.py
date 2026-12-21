@@ -11,13 +11,20 @@ from functools import singledispatchmethod
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
-from pyhs3.data import Data, DataType
-from pyhs3.distributions import Distributions, HistFactoryDistChannel
+from pyhs3.data import CombinedData, Data, DataType, Datum
+from pyhs3.distributions import (
+    ArrayDist,
+    CombinedDist,
+    Distribution,
+    Distributions,
+    HistFactoryDistChannel,
+)
+from pyhs3.distributions.composite import pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
@@ -27,6 +34,7 @@ from pyhs3.exceptions import (
     WorkspaceValidationError,
 )
 from pyhs3.functions import Functions
+from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata
 from pyhs3.model import Model
@@ -82,6 +90,22 @@ class Workspace(BaseModel):
     likelihoods: Likelihoods | None = Field(default_factory=lambda: Likelihoods([]))
     analyses: Analyses | None = Field(default_factory=lambda: Analyses([]))
     misc: dict[str, Any] | None = Field(default_factory=dict)
+
+    @field_validator("distributions", "functions")
+    @classmethod
+    def _require_identifier_names(
+        cls, collection: Distributions | Functions | None
+    ) -> Distributions | Functions | None:
+        """Require the names of the document's distributions and functions to be identifiers.
+
+        Generic expressions can refer to them (HS3 v0.3, "Identifiers",
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/1_introduction.md).
+        The rule applies to the names the document defines, not to internal
+        nodes such as the factors of an ``array_dist``.
+        """
+        for item in collection or []:
+            check_identifier(item.name)
+        return collection
 
     def model_post_init(self, __context: Any, /) -> None:
         """Check the global namespace, then resolve foreign key references."""
@@ -146,17 +170,33 @@ class Workspace(BaseModel):
         errors: list[str] = []
 
         # Resolve Likelihood fields first (analyses reference likelihoods)
-        if self.likelihoods is not None:
-            for likelihood in self.likelihoods:
-                self._resolve_likelihood_fields(likelihood, errors)
+        resolved: list[Likelihood] = []
+        for likelihood in self.likelihoods or []:
+            count = len(errors)
+            self._resolve_likelihood_fields(likelihood, errors)
+            if len(errors) == count:
+                resolved.append(likelihood)
 
-        # Validate observable axis uniqueness after FK resolution
-        if self.likelihoods is not None:
-            for likelihood in self.likelihoods:
+        # Resolve the components of the combined distributions and data sets,
+        # check them and the arrays, then the pairs of each resolved
+        # likelihood, with its combined and array distributions replaced by
+        # their factors
+        count = len(errors)
+        self._resolve_combined_components(errors)
+        try:
+            self._validate_selection_columns()
+            for dist in self.distributions or []:
+                if isinstance(dist, ArrayDist):
+                    dist.check_parameter_dependencies(self._referenced_names)
+        except ValueError as exc:
+            errors.append(str(exc))
+        if len(errors) == count:
+            for likelihood in resolved:
                 try:
-                    likelihood.validate_unique_axis_names(self)
-                    self._check_aux_distributions_use_no_data(likelihood)
-                except ValueError as exc:
+                    factored = self._factor_likelihood(likelihood)
+                    factored.validate_unique_axis_names(self)
+                    self._check_aux_distributions_use_no_data(factored)
+                except (TypeError, ValueError) as exc:
                     errors.append(str(exc))
 
         # Validate the constraints the HistFactory modifiers name
@@ -322,14 +362,17 @@ class Workspace(BaseModel):
                 through other components, to an axis of the likelihood's data.
         """
         axes = {
-            axis.name
+            name
             for datum in likelihood.data or []
             if not isinstance(datum, str | float)
-            for axis in datum.axes or []
+            for name in datum.axis_values()
         }
         for aux in likelihood.aux_distributions or []:
             aux_name = aux if isinstance(aux, str) else aux.name
-            used = [name for name in self._referenced_names([aux_name]) if name in axes]
+            # The factors of an array_dist are no top-level distributions, so
+            # the walk starts from what each refers to.
+            roots = [aux] if isinstance(aux, str) else sorted(aux.parameters)
+            used = [name for name in self._referenced_names(roots) if name in axes]
             if used:
                 msg = (
                     f"Likelihood '{likelihood.name}': aux distribution '{aux_name}' "
@@ -339,6 +382,138 @@ class Workspace(BaseModel):
                     "not from data"
                 )
                 raise ValueError(msg)
+
+    def _resolve_combined_components(self, errors: list[str]) -> None:
+        """Resolve the components of the combined distributions and data sets."""
+        distributions = self.distributions or Distributions()
+        data = self.data or Data([])
+        for dist in distributions:
+            if isinstance(dist, CombinedDist):
+                for component in dist.components:
+                    for target in self._resolve_fk_list(
+                        [component.dist],
+                        distributions,
+                        f"combined_dist '{dist.name}'",
+                        "distribution",
+                        errors,
+                    ):
+                        component.resolve(target)
+        for datum in data:
+            if isinstance(datum, CombinedData):
+                for sub in datum.components:
+                    for target in self._resolve_fk_list(
+                        [sub.dataset],
+                        data,
+                        f"combined data '{datum.name}'",
+                        "data",
+                        errors,
+                    ):
+                        sub.resolve(target)
+
+    def _validate_selection_columns(self) -> None:
+        """Check the columns and keys of the combined distributions and data sets.
+
+        HS3 v0.3, Selection keys
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.5_domains.md):
+        each column is a categorical axis that "must be declared in a domain
+        of the document; if several domains declare an axis of the same
+        name, their categories must agree", and "key[i] must be one of the
+        categories of the axis named in position i".
+
+        Raises:
+            ValueError: For domains disagreeing on a categorical axis, a
+                column no domain declares, or a label outside its column's
+                categories.
+        """
+        # column -> (domain, categories) of its first declaration
+        categories: dict[str, tuple[str, list[str]]] = {}
+        for domain in self.domains or []:
+            for axis in domain.axes:
+                if not isinstance(axis, CategoricalAxis):
+                    continue
+                first, labels = categories.setdefault(
+                    axis.name, (domain.name, axis.categories)
+                )
+                if labels != axis.categories:
+                    msg = (
+                        f"Domains '{first}' and '{domain.name}' declare the "
+                        f"categorical axis '{axis.name}' with different categories"
+                    )
+                    raise ValueError(msg)
+
+        selections = [
+            (f"combined_dist '{item.name}'", item)
+            for item in self.distributions or []
+            if isinstance(item, CombinedDist)
+        ] + [
+            (f"combined data '{item.name}'", item)
+            for item in self.data or []
+            if isinstance(item, CombinedData)
+        ]
+        for owner, item in selections:
+            for column in item.columns:
+                if column not in categories:
+                    msg = (
+                        f"The column '{column}' of {owner} is declared by no "
+                        "categorical axis in the domains"
+                    )
+                    raise ValueError(msg)
+            for component in item.components:
+                for label, column in zip(component.key, item.columns, strict=True):
+                    allowed = categories[column][1]
+                    if label not in allowed:
+                        msg = (
+                            f"The key {component.key} of {owner}: '{label}' is "
+                            f"not one of the categories {allowed} of '{column}'"
+                        )
+                        raise ValueError(msg)
+
+    def _factor_likelihood(self, likelihood: Likelihood) -> Likelihood:
+        """The likelihood with its combined and array distributions replaced by their factors.
+
+        HS3 v0.3, Composition of factors
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md):
+        a combined distribution paired with a combined data set becomes the
+        pairs of its factors with their sub-data sets, identical ones once
+        (:meth:`~pyhs3.distributions.CombinedDist.factor_pairs`); an array
+        distribution becomes its factors, each paired with the array's data.
+        Union composition applies within a listed distribution, not across
+        the terms of the likelihood (section 2.4), so a term listed twice
+        still enters twice. Every other pair, and every other aux
+        distribution, is kept as it is.
+
+        Raises:
+            TypeError: For a combined_dist listed in ``aux_distributions``,
+                or a pairing of combined and other data or distributions.
+            ValueError: For a pairing the combined distribution rejects.
+        """
+        aux: list[Distribution] = []
+        for dist in cast(list[Distribution], likelihood.aux_distributions or []):
+            if isinstance(dist, CombinedDist):
+                msg = (
+                    f"Likelihood '{likelihood.name}': combined_dist '{dist.name}' "
+                    "is listed in aux_distributions, but a combined_dist is "
+                    "evaluated only paired with combined data"
+                )
+                raise TypeError(msg)
+            aux.extend(dist.factors if isinstance(dist, ArrayDist) else [dist])
+        update: dict[str, Any] = {
+            "aux_distributions": None if likelihood.aux_distributions is None else aux
+        }
+        if likelihood.data is not None:
+            pairs: list[tuple[Distribution, Datum | float]] = []
+            for dist, datum in zip(
+                cast(list[Distribution], likelihood.distributions),
+                cast(list[Datum | float], likelihood.data),
+                strict=True,
+            ):
+                if isinstance(dist, CombinedDist):
+                    pairs.extend(dist.factor_pairs(datum, self._referenced_names))
+                else:
+                    pairs.extend(pairs_of(dist, datum))
+            update["distributions"] = [dist for dist, _ in pairs]
+            update["data"] = [datum for _, datum in pairs]
+        return likelihood.model_copy(update=update)
 
     @staticmethod
     def _check_constraint_target(
@@ -579,9 +754,9 @@ class Workspace(BaseModel):
             return {}
 
         first = self.likelihoods[0]
-        observables = self._extract_observables(first)
+        observables = self._extract_observables(self._factor_likelihood(first))
         for likelihood in self.likelihoods:
-            candidate = self._extract_observables(likelihood)
+            candidate = self._extract_observables(self._factor_likelihood(likelihood))
             if candidate != observables:
                 msg = (
                     f"Cannot determine observables for a model built without a "
@@ -604,8 +779,10 @@ class Workspace(BaseModel):
         """
         observables: dict[str, tuple[float, float]] = {}
         for datum in likelihood.data or []:
-            # Unresolved references and numbers given in-line have no axes.
-            if isinstance(datum, str | float):
+            # Unresolved references and numbers given in-line have no axes,
+            # and neither has combined data, whose sub-data sets the likelihood
+            # pairs once its combined distributions are factored.
+            if isinstance(datum, str | float | CombinedData):
                 continue
             for axis in datum.axes or []:
                 if isinstance(axis, CategoricalAxis):
@@ -899,7 +1076,7 @@ class Workspace(BaseModel):
             raise ValueError(msg)
 
         # _resolve_foreign_keys guarantees both are resolved objects by construction.
-        likelihood_obj = cast(Likelihood, target.likelihood)
+        likelihood_obj = self._factor_likelihood(cast(Likelihood, target.likelihood))
         domains = cast(Domains, target.domains)
 
         if len(domains) == 1:
@@ -1014,6 +1191,13 @@ class Workspace(BaseModel):
         - ``int`` — legacy path: ``target`` indexes into workspace domains and
           the complete workspace graph is built.
 
+        In the likelihood of the analysis and likelihood paths, a
+        ``combined_dist`` paired with combined data enters as its components,
+        each paired with the sub-data set of its key and identical ones once,
+        and an ``array_dist`` as its factors (see
+        :class:`~pyhs3.distributions.CombinedDist` and
+        :class:`~pyhs3.distributions.ArrayDist`).
+
         Args:
             target: Dispatch key.  Pass an
                 :class:`~pyhs3.analyses.Analysis` or
@@ -1053,7 +1237,7 @@ class Workspace(BaseModel):
         mode: str = "CVM",
     ) -> Model:
         # _resolve_foreign_keys guarantees the likelihood is a resolved object.
-        likelihood_obj = cast(Likelihood, target.likelihood)
+        likelihood_obj = self._factor_likelihood(cast(Likelihood, target.likelihood))
         context = self.parameter_context(target, parameter_set=parameter_set)
 
         return Model(
@@ -1079,14 +1263,15 @@ class Workspace(BaseModel):
         context = self.parameter_context(
             target, parameter_set=parameter_set, domain=domain
         )
+        likelihood = self._factor_likelihood(target)
         return Model(
             context=context,
             distributions=self.distributions or Distributions(),
             functions=self.functions or Functions(),
             progress=progress,
             mode=mode,
-            observables=self._extract_observables(target),
-            likelihood=target,
+            observables=self._extract_observables(likelihood),
+            likelihood=likelihood,
         )
 
     @model.register

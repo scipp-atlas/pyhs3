@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from pyhs3 import Workspace
+from pyhs3.distributions import GaussianDist
 from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.generic_parse import RESERVED_NAMES
 
@@ -199,6 +200,15 @@ class TestIdentifiers:
         spec = _workspace()
         spec["functions"].append({"name": "f.1", "type": "sum", "summands": ["mu"]})
         with pytest.raises(ValidationError, match=r"'f\.1' is not an identifier"):
+            Workspace(**spec)
+
+    def test_rule_applies_to_the_document(self):
+        """A distribution object outside a document may carry any name; the workspace checks it."""
+        dist = GaussianDist(name="a.b", x="x", mean=0.0, sigma=1.0)
+        assert dist.name == "a.b"
+        spec = _workspace()
+        spec["distributions"].append(dist.model_dump())
+        with pytest.raises(ValidationError, match=r"'a\.b' is not an identifier"):
             Workspace(**spec)
 
     @pytest.mark.parametrize("axis", [{"min": 0.0, "max": 1.0}, {"value": 1.0}])

@@ -19,8 +19,9 @@ from pydantic import (
     model_validator,
 )
 
+from pyhs3.axes import Axis
 from pyhs3.collections import NamedCollection, NamedModel
-from pyhs3.data import BinnedData, DataType, Datum
+from pyhs3.data import BinnedData, CombinedData, DataType, Datum
 
 if TYPE_CHECKING:
     from pyhs3.workspace import Workspace
@@ -88,13 +89,20 @@ class Likelihood(NamedModel):
         return dumped
 
     def validate_unique_axis_names(self, workspace: Workspace | None = None) -> None:
-        """Raise ValueError if any observable axis name appears more than once.
+        """Raise ValueError if data sets disagree on an observable axis of the same name.
+
+        A model has one input per observable, so an axis name may occur in
+        several data sets only with the same axis and the same observed
+        values (:meth:`~pyhs3.data.Datum.axis_values`), as for a data set
+        paired twice or for the variates of identical factors of a combined
+        distribution (HS3 v0.3, section 2.3,
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.3_data.md).
 
         When *workspace* is provided, unresolved string FK references in ``data``
         are resolved via ``workspace.data`` before checking.  Without a workspace,
         string entries are skipped.
         """
-        seen: dict[str, str] = {}
+        seen: dict[str, tuple[str, tuple[Axis, tuple[Any, ...]]]] = {}
         duplicates: list[str] = []
         for entry in self.data or []:
             if isinstance(entry, str):
@@ -108,17 +116,17 @@ class Likelihood(NamedModel):
                 continue
             else:
                 datum = entry
-            for axis in datum.axes or []:
-                if axis.name in seen:
+            for name, observed in datum.axis_values().items():
+                if name not in seen:
+                    seen[name] = (datum.name, observed)
+                elif seen[name][1] != observed:
                     duplicates.append(
-                        f"'{axis.name}' in '{datum.name}' and '{seen[axis.name]}'"
+                        f"'{name}' in '{datum.name}' and '{seen[name][0]}'"
                     )
-                else:
-                    seen[axis.name] = datum.name
         if duplicates:
             msg = (
-                f"Likelihood '{self.name}' has duplicate observable axis names: "
-                + ", ".join(duplicates)
+                f"Likelihood '{self.name}' has duplicate observable axis names "
+                "with different axes or observed values: " + ", ".join(duplicates)
             )
             raise ValueError(msg)
 
@@ -136,8 +144,9 @@ class Likelihood(NamedModel):
         result: dict[str, npt.NDArray[np.float64]] = {}
         # self.data is guaranteed FK-resolved (no string entries after workspace construction).
         for datum in self.data or []:
-            # A number given in-line has no axes.
-            if isinstance(datum, str | float) or datum.axes is None:
+            # A number given in-line has no axes, and neither has combined
+            # data: Workspace.model pairs its sub-data sets instead.
+            if isinstance(datum, str | float | CombinedData) or datum.axes is None:
                 continue
             entries = getattr(datum, "entries", None)
             if entries is None:

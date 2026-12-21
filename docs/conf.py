@@ -135,9 +135,6 @@ nitpick_ignore_regex = [
     # neither function is a documented object.
     ("py:class", r"pyhs3\.axes\._axis_discriminator"),
     ("py:class", r"pyhs3\.exceptions\.custom_error_msg\.<locals>\._validator"),
-    # Sphinx renders the AfterValidator metadata of the Identifier alias as a
-    # class; check_identifier is documented, but as a function.
-    ("py:class", r"pyhs3\.identifiers\.check_identifier"),
 ]
 
 # Render a docstring's "Attributes:" section as fields of the class, so that

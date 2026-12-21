@@ -16,7 +16,6 @@ from pydantic import ConfigDict, Field, PrivateAttr, model_validator
 
 from pyhs3.collections import NamedModel
 from pyhs3.context import Context
-from pyhs3.identifiers import Identifier
 from pyhs3.typing.aliases import TensorVar
 
 
@@ -160,7 +159,7 @@ class Evaluable(NamedModel, ABC):
 
     model_config = ConfigDict(serialize_by_alias=True)
 
-    name: Identifier = Field(..., json_schema_extra={"preprocess": False}, repr=True)
+    name: str = Field(..., json_schema_extra={"preprocess": False}, repr=True)
     type: str = Field(..., json_schema_extra={"preprocess": False}, repr=False)
     _parameters: dict[str, str] = PrivateAttr(default_factory=dict)
     _constants_values: dict[str, float | int] = PrivateAttr(default_factory=dict)

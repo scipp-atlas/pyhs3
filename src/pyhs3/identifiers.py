@@ -11,9 +11,6 @@ reserve
 from __future__ import annotations
 
 import re
-from typing import Annotated
-
-from pydantic import AfterValidator
 
 from pyhs3.generic_parse import RESERVED_NAMES
 
@@ -48,7 +45,4 @@ def check_identifier(name: str) -> str:
     return name
 
 
-#: A name that generic expressions can refer to, see :func:`check_identifier`.
-type Identifier = Annotated[str, AfterValidator(check_identifier)]
-
-__all__ = ("Identifier", "check_identifier")
+__all__ = ("check_identifier",)

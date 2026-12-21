@@ -13,6 +13,7 @@ from typing import Annotated, Any
 import typer
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
@@ -63,21 +64,26 @@ def validate(
     try:
         spec = read_spec(workspace)
     except json.JSONDecodeError as exc:
-        _err_console.print(f"[red]Invalid JSON in {source}:[/red] {exc}")
+        _err_console.print(
+            f"[red]Invalid JSON in {escape(source)}:[/red] {escape(str(exc))}"
+        )
         raise typer.Exit(code=1) from None
     except typer.BadParameter as exc:
-        _err_console.print(f"[red]Invalid workspace spec in {source}:[/red] {exc}")
+        _err_console.print(
+            f"[red]Invalid workspace spec in {escape(source)}:[/red] {escape(str(exc))}"
+        )
         raise typer.Exit(code=1) from None
 
     try:
         Workspace(**spec)
     except ValidationError as exc:
         summary = Workspace.format_validation_error(exc, source, verbose)
-        _err_console.print(summary)
+        _err_console.print(summary, markup=False)
         raise typer.Exit(code=1) from None
     except WorkspaceValidationError as exc:
         _err_console.print(
-            f"[red]Workspace validation failed for {source}:[/red]\n{exc}"
+            f"[red]Workspace validation failed for {escape(source)}:[/red]\n"
+            f"{escape(str(exc))}"
         )
         raise typer.Exit(code=1) from None
 
@@ -192,7 +198,7 @@ def _render_table(summary: dict[str, Any], verbose: bool = False) -> None:
     """
     console = Console()
     version = summary["metadata"]["hs3_version"]
-    console.print(f"[bold]HS3 workspace[/bold] (hs3_version {version})")
+    console.print(f"[bold]HS3 workspace[/bold] (hs3_version {escape(version)})")
 
     dist_table = Table(title="Distributions", title_justify="left")
     dist_table.add_column("name")

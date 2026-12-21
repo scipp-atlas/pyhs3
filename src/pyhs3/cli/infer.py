@@ -14,6 +14,7 @@ import typer
 from pytensor.compile.maker import function
 from pytensor.graph.traversal import explicit_graph_inputs
 from rich.console import Console
+from rich.markup import escape
 
 from pyhs3.analyses import Analysis
 from pyhs3.cli._shared import load_workspace, parse_param
@@ -139,12 +140,12 @@ def _compute_nll(
     for name, value in overrides.items():
         if name in data:
             _err_console.print(
-                f"[yellow]warning:[/yellow] --param {name!r} names observable data, not a free parameter; ignoring"
+                f"[yellow]warning:[/yellow] --param {escape(repr(name))} names observable data, not a free parameter; ignoring"
             )
             continue
         if name not in inputs_map:
             _err_console.print(
-                f"[yellow]warning:[/yellow] --param {name!r} is not a free parameter of this model; ignoring"
+                f"[yellow]warning:[/yellow] --param {escape(repr(name))} is not a free parameter of this model; ignoring"
             )
             continue
         params[name] = value

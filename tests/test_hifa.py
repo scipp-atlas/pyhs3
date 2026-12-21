@@ -837,7 +837,7 @@ class TestPerBinMeasurementConfig:
 
     @pytest.mark.parametrize(
         ("key", "value"),
-        [("auxdata", [100.0, 50.0]), ("factors", [1.0, 1.0]), ("sigmas", [0.1, 0.1])],
+        [("factors", [1.0, 1.0]), ("sigmas", [0.1, 0.1])],
     )
     def test_shapesys_non_default_aux_raises(self, key, value):
         with pytest.raises(ValueError, match=rf"'bkg_unc'.*{key}"):
@@ -873,7 +873,7 @@ class TestPerBinMeasurementConfig:
 
     @pytest.mark.parametrize(
         ("key", "value"),
-        [("auxdata", [0.0, 0.0]), ("sigmas", [0.1, 0.1]), ("factors", [1.0, 1.0])],
+        [("sigmas", [0.1, 0.1]), ("factors", [1.0, 1.0])],
     )
     def test_staterror_non_default_aux_raises(self, key, value):
         with pytest.raises(ValueError, match=rf"'staterror_SR'.*{key}"):
@@ -983,7 +983,7 @@ class TestMeasurementConfig:
 
     @pytest.mark.parametrize(
         ("key", "value"),
-        [("auxdata", [0.5]), ("sigmas", [2.0]), ("factors", [1.0])],
+        [("sigmas", [2.0]), ("factors", [1.0])],
     )
     def test_constrained_non_default_keys_raise(self, key, value):
         with pytest.raises(ValueError, match=rf"'bkg_norm'.*{key}"):
@@ -999,6 +999,86 @@ class TestMeasurementConfig:
             )
         )
         assert points_of(ws)["bkg_norm"] == {"value": 0.0, "const": False}
+
+
+class TestMeasurementAuxdata:
+    """Config ``auxdata`` is each measurement's observed value ``nom_p``."""
+
+    @pytest.mark.parametrize(
+        ("modifier", "auxdata", "expected"),
+        [
+            (NORMSYS, [0.5], {"nom_bkg_norm": 0.5}),
+            (HISTOSYS, [-0.3], {"nom_bkg_shape": -0.3}),
+            (
+                STATERROR,
+                [1.1, 0.95],
+                {"nom_staterror_SR_bin_0": 1.1, "nom_staterror_SR_bin_1": 0.95},
+            ),
+            # The default is tau = (nominal / delta)^2 = 100.
+            (
+                SHAPESYS,
+                [93.0, 108.0],
+                {"nom_bkg_unc_bin_0": 93.0, "nom_bkg_unc_bin_1": 108.0},
+            ),
+        ],
+        ids=["normsys", "histosys", "staterror", "shapesys"],
+    )
+    def test_per_measurement(self, modifier, auxdata, expected):
+        spec = make_spec([modifier])
+        spec["measurements"].append(
+            {
+                "name": "shifted",
+                "config": {
+                    "poi": "mu",
+                    "parameters": [{"name": modifier["name"], "auxdata": auxdata}],
+                },
+            }
+        )
+        ws = from_hifa(spec)
+        shifted, default = points_of(ws, "shifted"), points_of(ws, "meas")
+        for name, value in expected.items():
+            assert shifted[name] == {"value": value, "const": True}
+            assert default[name]["value"] != value
+
+    def test_shapesys_factor_stays_tau(self):
+        """pyhf's Poisson rate is gamma * factors, which auxdata leaves at tau."""
+        ws = from_hifa(
+            make_spec(
+                [SHAPESYS], parameters=[{"name": "bkg_unc", "auxdata": [93.0, 108.0]}]
+            )
+        )
+        product = constraint_of(ws, "bkg_unc_bin_0_constraint")["mean"]
+        assert product["factors"] == ["bkg_unc_bin_0", 100.0]
+
+    @pytest.mark.parametrize(
+        ("modifier", "name", "auxdata"),
+        [
+            ({**STATERROR, "data": [2.0, 0.0]}, "staterror_SR", [1.1, 0.5]),
+            ({**SHAPESYS, "data": [5.0, 0.0]}, "bkg_unc", [93.0, 0.5]),
+        ],
+        ids=["staterror", "shapesys"],
+    )
+    def test_unconstrained_bin_raises(self, modifier, name, auxdata):
+        """A bin without a constraint term has no observed value to set."""
+        with pytest.raises(ValueError, match=rf"'{name}'.*auxdata.*bins \[1\]"):
+            from_hifa(
+                make_spec([modifier], parameters=[{"name": name, "auxdata": auxdata}])
+            )
+
+    @pytest.mark.parametrize(
+        ("modifier", "name", "auxdata"),
+        [
+            ({**STATERROR, "data": [2.0, 0.0]}, "staterror_SR", [1.1, 1.0]),
+            ({**SHAPESYS, "data": [5.0, 0.0]}, "bkg_unc", [93.0, 1.0]),
+        ],
+        ids=["staterror", "shapesys"],
+    )
+    def test_unconstrained_bin_default_accepted(self, modifier, name, auxdata):
+        ws = from_hifa(
+            make_spec([modifier], parameters=[{"name": name, "auxdata": auxdata}])
+        )
+        assert points_of(ws)[f"nom_{name}_bin_0"]["value"] == auxdata[0]
+        assert f"nom_{name}_bin_1" not in points_of(ws)
 
 
 class TestModifierSettings:

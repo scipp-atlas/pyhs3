@@ -660,6 +660,38 @@ def _check_auxdata(
         raise ValueError(msg)
 
 
+def _check_aux_entry(
+    where: str, parameter: _ParameterSet, key: str, values: list[float]
+) -> None:
+    """Check the config ``auxdata``, ``sigmas`` or ``factors`` of one parameter.
+
+    Raises:
+        ValueError: For a key the modifier does not use, non-positive
+            ``sigmas``, or values from_hifa cannot express.
+    """
+    if key not in parameter.aux:
+        msg = f"{where} is a {parameter.modifier_type}, which does not use {key}"
+        raise ValueError(msg)
+    expected = parameter.aux[key]
+    if key == "auxdata" and expected is not None:
+        _check_auxdata(where, parameter, values, expected)
+        return
+    if expected is None:
+        if key == "sigmas" and min(values) <= 0:
+            # pyhf evaluates the constraint to NaN instead of raising.
+            msg = f"{where} sets sigmas={list(values)}, which must be positive"
+            raise ValueError(msg)
+        return
+    if len(values) != len(expected) or not np.allclose(
+        values, expected, rtol=_AUX_RTOL, atol=0.0
+    ):
+        msg = (
+            f"{where} sets {key}={list(values)}; from_hifa only expresses "
+            f"pyhf's default {key}={expected}"
+        )
+        raise ValueError(msg)
+
+
 def _resolve_parameter(
     measurement: str,
     name: str,
@@ -704,29 +736,8 @@ def _resolve_parameter(
             raise ValueError(msg)
     for key in ("auxdata", "sigmas", "factors"):
         values = getattr(entry, key)
-        if values is None:
-            continue
-        if key not in parameter.aux:
-            msg = f"{where} is a {parameter.modifier_type}, which does not use {key}"
-            raise ValueError(msg)
-        expected = parameter.aux[key]
-        if key == "auxdata" and expected is not None:
-            _check_auxdata(where, parameter, values, expected)
-            continue
-        if expected is None:
-            if key == "sigmas" and min(values) <= 0:
-                # pyhf evaluates the constraint to NaN instead of raising.
-                msg = f"{where} sets sigmas={list(values)}, which must be positive"
-                raise ValueError(msg)
-            continue
-        if len(values) != len(expected) or not np.allclose(
-            values, expected, rtol=_AUX_RTOL, atol=0.0
-        ):
-            msg = (
-                f"{where} sets {key}={list(values)}; from_hifa only expresses "
-                f"pyhf's default {key}={expected}"
-            )
-            raise ValueError(msg)
+        if values is not None:
+            _check_aux_entry(where, parameter, key, values)
     if entry.fixed is False and any(parameter.unconstrained):
         bins = [i for i, u in enumerate(parameter.unconstrained) if u]
         msg = (

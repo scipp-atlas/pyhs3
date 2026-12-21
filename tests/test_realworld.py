@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -34,12 +35,6 @@ def test_workspace_loading(ws_workspace):
 class TestDiHiggsIssue41Workspace:
     """Test DiHiggs issue #41 workspace with expected NLL values."""
 
-    @pytest.fixture
-    def expected_nll_data(self):
-        """Load expected NLL values from ROOT fits."""
-        nll_path = Path(__file__).parent.parent / "json_test" / "exp_sys" / "mu_HH.json"
-        return json.loads(nll_path.read_text(encoding="utf-8"))
-
     def test_workspace_loads_successfully(self, ws_workspace):
         """Test that the workspace loads without errors."""
         assert ws_workspace is not None
@@ -54,37 +49,6 @@ class TestDiHiggsIssue41Workspace:
 
         # Should have various distribution types
         assert len(dist_types) > 0
-
-    @pytest.mark.slow
-    @pytest.mark.xfail(reason="No expected nlls added in yet")
-    def test_nll_validation_against_root(self, ws_workspace, expected_nll_data):
-        """Test NLL values match expected ROOT results."""
-        # This test is expected to fail until dependency graph construction is fixed
-        mu_HH_values = expected_nll_data["mu_HH"]
-        expected_nll_values = expected_nll_data["nll"]
-
-        # Find parameters and model
-        param_collection = ws_workspace.parameter_points[0]  # default_values
-        domain_collection = ws_workspace.domains[0]  # default_domain
-
-        # Create model with mu_HH set to specific value
-        # Note: This will fail due to dependency graph issues
-        model = ws_workspace.model(
-            0, parameter_set=param_collection, domain=domain_collection
-        )
-
-        # Evaluate NLL at this mu_HH value
-        # This is where the test should validate against expected_nll
-        # For now, we'll just check that we can create the model
-        assert model is not None
-
-        for i, _mu_HH_val in enumerate(mu_HH_values):
-            expected_nll = expected_nll_values[i]
-
-            assert expected_nll == 0
-
-            # TODO: Implement actual NLL calculation and comparison
-            # when dependency graph construction is fixed
 
     def test_workspace_parameter_structure(self, ws_workspace):
         """Test that workspace has expected parameter structure."""
@@ -111,3 +75,107 @@ class TestDiHiggsIssue41Workspace:
             0, parameter_set=param_collection, domain=domain_collection
         )
         assert model is not None
+
+
+# ROOT 6.42.02 reference NLLs of the analysis ModelConfig_combData of this
+# workspace (scikit-hep-testdata 0.7.0), evaluated without fitting. ROOT read
+# the file with RooJSONFactoryWSTool::importJSON and evaluated
+# CombinedPdf.createNLL(combData, Offset("none"), EvalBackend("cpu")).getVal().
+# CombinedPdf already holds the 148 Gaussian constraint terms the likelihood
+# lists in aux_distributions. Each point starts from the parameter point
+# default_values and changes only the parameters named in _root_point.
+ROOT_NLL = {
+    "default": 2115.1959101441757,
+    "mu_HH_0": 2115.5907583268113,
+    "mu_HH_2": 2115.611945313797,
+    "constrained_shift": 2133.348193975899,
+    "unconstrained_shift": 2118.0901201347087,
+}
+ANALYSIS = "ModelConfig_combData"
+
+
+def _root_point(label, spec):
+    """The parameters changed from default_values at the ROOT point ``label``."""
+    if label == "default":
+        return {}
+    if label in {"mu_HH_0", "mu_HH_2"}:
+        return {"mu_HH": float(label[-1])}
+    analysis = next(a for a in spec["analyses"] if a["name"] == ANALYSIS)
+    likelihood = next(
+        lk for lk in spec["likelihoods"] if lk["name"] == analysis["likelihood"]
+    )
+    dists = {d["name"]: d for d in spec["distributions"]}
+    constrained = sorted(dists[a]["x"] for a in likelihood["aux_distributions"])
+    if label == "constrained_shift":
+        # Every constrained nuisance parameter, sorted by name, at +-0.5 in turn.
+        return {name: 0.5 * (-1) ** i for i, name in enumerate(constrained)}
+    # The unconstrained nuisance parameters: the background yields nbkg_* up
+    # by 10%, the background shapes BKG_p0_* up by 1%.
+    (nuisance_domain,) = [
+        d for d in spec["domains"] if d["name"] == f"{ANALYSIS}_nuisance_parameters"
+    ]
+    defaults = {
+        p["name"]: p["value"]
+        for p in next(
+            pp for pp in spec["parameter_points"] if pp["name"] == "default_values"
+        )["parameters"]
+    }
+    return {
+        axis["name"]: defaults[axis["name"]]
+        * (1.1 if axis["name"].startswith("nbkg_") else 1.01)
+        for axis in nuisance_domain["axes"]
+        if axis["name"] not in constrained
+    }
+
+
+@pytest.fixture(scope="module")
+def bbyy_nll():
+    """The NLL of ModelConfig_combData, with mu_HH free, and the spec it came from.
+
+    ``mu_HH`` is const in ``default_values``; freeing it lets one compiled
+    NLL cover the points that move it. The value at a point does not depend
+    on which parameters are free.
+    """
+    fpath = Path(skhep_testdata_path("test_hs3_unbinned_pyhs3_validation_issue41.json"))
+    spec = json.loads(fpath.read_text(encoding="utf-8"))
+    free = copy.deepcopy(spec)
+    default_values = next(
+        pp for pp in free["parameter_points"] if pp["name"] == "default_values"
+    )
+    for parameter in default_values["parameters"]:
+        if parameter["name"] == "mu_HH":
+            parameter["const"] = False
+    model = hs3.Workspace(**free).model(
+        ANALYSIS, parameter_set="default_values", progress=False
+    )
+    return model.compile_nll(gradient=False), spec
+
+
+@pytest.mark.slow
+@pytest.mark.filterwarnings("ignore:.*has per-event weights:UserWarning")
+@pytest.mark.parametrize("label", [k for k in ROOT_NLL if k != "default"])
+def test_nll_differences_match_root(bbyy_nll, label):
+    """pyhs3's NLL changes from default_values as ROOT 6.42.02's does.
+
+    The absolute values differ by a constant, about 1694.27 at every point,
+    which the test removes by comparing differences from default_values.
+    It is sum(w) * log(14) to within 1e-4, sum(w) = 642 the summed event
+    weights of combData:
+    ROOT's RooSimultaneous normalizes over its 14-state channel index as one
+    more observable, and pyhs3 composes the channels as a union (HS3 v0.3,
+    Composition of factors,
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md).
+    Both include the Gaussian normalization of the 148 constraint terms.
+    """
+    nll, spec = bbyy_nll
+    names = list(nll.parameter_names)
+
+    def value(overrides):
+        x = nll.initial.copy()
+        for name, val in overrides.items():
+            x[names.index(name)] = val
+        return nll.value(x)
+
+    pyhs3_diff = value(_root_point(label, spec)) - value({})
+    root_diff = ROOT_NLL[label] - ROOT_NLL["default"]
+    assert pyhs3_diff == pytest.approx(root_diff, abs=1e-6)

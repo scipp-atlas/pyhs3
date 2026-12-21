@@ -11,7 +11,7 @@ distribution isn't there, or you need to see what pyhs3 actually compiled.
 
     >>> import pyhs3
     >>> workspace_json = {
-    ...     "metadata": {"hs3_version": "0.2"},
+    ...     "metadata": {"hs3_version": "0.3"},
     ...     "distributions": [
     ...         {
     ...             "name": "gauss",

@@ -76,7 +76,7 @@ def _simple_workspace(channels: list[dict], params: list[dict]) -> Workspace:
     param_points = [ParameterPoint(name=p["name"], value=p["value"]) for p in params]
 
     return Workspace(
-        metadata=Metadata(hs3_version="0.3.0"),
+        metadata=Metadata(hs3_version="0.3"),
         distributions=Distributions(distributions),
         data=Data(data),
         likelihoods=Likelihoods(

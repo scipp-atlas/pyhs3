@@ -13,7 +13,7 @@ from pyhs3 import model as model_module
 def gauss_model():
     """Gaussian with a derived mean function and a literal (constant) sigma."""
     ws = pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {
                 "name": "gauss",
@@ -85,7 +85,7 @@ class TestEntityTypeAfterPruning:
     def pruned_model(self):
         """Likelihood over ``g``; the distribution ``h`` is not part of the model."""
         ws = pyhs3.Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": name,

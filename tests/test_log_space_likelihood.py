@@ -185,7 +185,7 @@ def _underflow_workspace() -> tuple[Workspace, np.ndarray]:
         contents=contents,
     )
     ws = Workspace(
-        metadata=Metadata(hs3_version="0.3.0"),
+        metadata=Metadata(hs3_version="0.3"),
         distributions=Distributions([channel]),
         data=Data([binned]),
         likelihoods=Likelihoods(
@@ -242,7 +242,7 @@ def test_log_prob_is_finite_under_underflow():
 def test_logpdf_matches_log_pdf_for_gaussian():
     """For a representable Gaussian model, logpdf equals log(pdf)."""
     ws = hs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {
                 "name": "gauss",
@@ -304,7 +304,7 @@ def test_zero_bin_logprob_is_not_nan():
         ],
     )
     ws = Workspace(
-        metadata=Metadata(hs3_version="0.3.0"),
+        metadata=Metadata(hs3_version="0.3"),
         distributions=Distributions([channel]),
         data=Data([]),
         likelihoods=Likelihoods([]),
@@ -806,7 +806,7 @@ def _normsys_workspace(alpha_value: float) -> Workspace:
         name="alpha_lumi_constraint", x=0.0, mean="alpha_lumi", sigma=1.0
     )
     return Workspace(
-        metadata=Metadata(hs3_version="0.3.0"),
+        metadata=Metadata(hs3_version="0.3"),
         distributions=Distributions([channel, constraint]),
         data=Data([binned]),
         likelihoods=Likelihoods(
@@ -1630,7 +1630,7 @@ def _composite_workspace() -> hs3.Workspace:
         {"name": "prod", "type": "product_dist", "factors": ["g1", "g2"]},
     ]
     return hs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[*gaussians, *composites],
         domains=[
             {

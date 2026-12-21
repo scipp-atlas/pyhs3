@@ -18,7 +18,7 @@ Use ``Workspace.load()``, passing the file's path:
     >>> import tempfile
     >>> import pyhs3
     >>> workspace_json = {
-    ...     "metadata": {"hs3_version": "0.2"},
+    ...     "metadata": {"hs3_version": "0.3"},
     ...     "distributions": [
     ...         {
     ...             "name": "gauss",
@@ -42,6 +42,8 @@ Use ``Workspace.load()``, passing the file's path:
 ``Workspace.load()`` reads and parses the JSON, then validates it exactly as
 ``pyhs3.Workspace(**data)`` does. It is a convenience for the common case of
 starting from a file instead of an in-memory dictionary.
+
+For the HS3 versions pyhs3 reads, see :class:`~pyhs3.metadata.Metadata`.
 
 Handle a workspace that fails to validate
 -------------------------------------------

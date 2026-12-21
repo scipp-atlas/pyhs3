@@ -45,7 +45,7 @@ from pyhs3.parameter_points import ParameterSet
 # ---------------------------------------------------------------------------
 
 _WS_DICT: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "gauss1",
@@ -883,7 +883,7 @@ def test_nll_jaxify_matches_truncnorm():
 # ---------------------------------------------------------------------------
 
 _WS_BINNED: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "signal",
@@ -913,7 +913,7 @@ _WS_BINNED: dict = {
 }
 
 _WS_AUX: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "gauss1",
@@ -972,7 +972,7 @@ _WS_AUX: dict = {
 
 
 _WS_POINT: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {"name": "g", "type": "gaussian_dist", "x": "x", "mean": "mu", "sigma": "s"}
     ],
@@ -1286,7 +1286,7 @@ def test_log_prob_weighted_data_sums_weighted_logpdf():
 # ---------------------------------------------------------------------------
 
 _WS_PRODUCT_CONSTRAINT: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "shape1",
@@ -1451,7 +1451,7 @@ def test_log_prob_term_listed_twice_enters_twice():
 # ---------------------------------------------------------------------------
 
 _WS_EXTENDED_MIXTURE: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "sig",
@@ -1638,7 +1638,7 @@ def test_log_prob_product_extended_mixture_with_constraint():
 # ---------------------------------------------------------------------------
 
 _WS_EXTENDED_MIXTURE_FAR_TAILS: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "sig",

@@ -713,7 +713,7 @@ class TestExpressionCodeInjection:
     def test_workspace_with_injection_fails_to_load(self):
         """A generic function carrying the payload fails validation instead of running it."""
         spec = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "functions": [
                 {
                     "name": "mu2",

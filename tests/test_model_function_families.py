@@ -116,7 +116,7 @@ def _workspace() -> pyhs3.Workspace:
         for ch, values in (("g0", [4.1, 5.0, 6.3]), ("g1", [6.0, 7.2]))
     ]
     return pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         parameter_points=[{"name": "init", "parameters": parameters}],
         functions=functions,
         distributions=distributions,

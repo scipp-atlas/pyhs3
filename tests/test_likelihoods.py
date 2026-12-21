@@ -379,7 +379,7 @@ class TestWorkspaceFKResolution:
 
         # Build workspace programmatically with preresolved objects
         workspace = Workspace(
-            metadata=Metadata(hs3_version="0.1.0"),
+            metadata=Metadata(hs3_version="0.3"),
             distributions=Distributions([dist1]),
             data=Data([datum1]),
             likelihoods=Likelihoods(
@@ -410,7 +410,7 @@ class TestWorkspaceReferentialIntegrity:
         with pytest.raises(WorkspaceValidationError, match="unknown distribution"):
             Workspace.model_validate(
                 {
-                    "metadata": {"hs3_version": "0.1.0"},
+                    "metadata": {"hs3_version": "0.3"},
                     "likelihoods": [
                         {
                             "name": "likelihood1",
@@ -428,7 +428,7 @@ class TestWorkspaceReferentialIntegrity:
         with pytest.raises(WorkspaceValidationError, match="unknown data"):
             Workspace.model_validate(
                 {
-                    "metadata": {"hs3_version": "0.1.0"},
+                    "metadata": {"hs3_version": "0.3"},
                     "likelihoods": [
                         {
                             "name": "likelihood1",
@@ -446,7 +446,7 @@ class TestWorkspaceReferentialIntegrity:
         with pytest.raises(WorkspaceValidationError, match="unknown likelihood"):
             Workspace.model_validate(
                 {
-                    "metadata": {"hs3_version": "0.1.0"},
+                    "metadata": {"hs3_version": "0.3"},
                     "analyses": [
                         {
                             "name": "analysis1",
@@ -463,7 +463,7 @@ class TestWorkspaceReferentialIntegrity:
         with pytest.raises(WorkspaceValidationError, match="unknown domain"):
             Workspace.model_validate(
                 {
-                    "metadata": {"hs3_version": "0.1.0"},
+                    "metadata": {"hs3_version": "0.3"},
                     "analyses": [
                         {
                             "name": "analysis1",
@@ -499,7 +499,7 @@ class TestWorkspaceReferentialIntegrity:
         ) as exc_info:
             Workspace.model_validate(
                 {
-                    "metadata": {"hs3_version": "0.1.0"},
+                    "metadata": {"hs3_version": "0.3"},
                     "analyses": [
                         {
                             "name": "analysis1",
@@ -536,7 +536,7 @@ class TestWorkspaceReferentialIntegrity:
         # Workspace where d1 and d2 each have axis "x_obs" but only d1 is in the
         # likelihood, so workspace construction succeeds.
         ws = Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "g1",
@@ -578,7 +578,7 @@ class TestWorkspaceReferentialIntegrity:
     def test_validate_unique_axis_names_skips_unresolvable_string_ref(self):
         """String datum ref not found in workspace.data is silently skipped."""
         ws = Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "g1",
@@ -613,7 +613,7 @@ class TestWorkspaceReferentialIntegrity:
     def test_likelihood_duplicate_axis_names_raises(self):
         """Workspace raises when two data entries share an observable axis name."""
         ws_dict = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "g1",

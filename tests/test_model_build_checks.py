@@ -26,7 +26,7 @@ def _histfactory_workspace(
     gammas = modifier.get("parameters", [])
     axis = {"name": "obs_x_c", "min": 0.0, "max": 2.0, "nbins": 2}
     return Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {
                 "type": "histfactory_dist",

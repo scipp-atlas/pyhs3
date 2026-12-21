@@ -168,7 +168,7 @@ def hs3_workspace(
     if aux:
         likelihood["aux_distributions"] = [d["name"] for d in aux]
     return pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[channel, *(aux or [])],
         data=[
             {
@@ -361,7 +361,7 @@ class TestSharedGlobalObservables:
 def product_workspace() -> pyhs3.Workspace:
     """An unbinned ProductDist channel: a Gaussian in x times a constraint on mu."""
     return pyhs3.Workspace(
-        metadata={"hs3_version": "0.2"},
+        metadata={"hs3_version": "0.3"},
         distributions=[
             {
                 "name": "shape",

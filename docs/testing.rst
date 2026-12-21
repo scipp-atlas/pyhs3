@@ -226,7 +226,7 @@ Test interactions between components:
        def test_workspace_model_creation(self):
            """Test creating a model from workspace."""
            ws = pyhs3.Workspace(
-               metadata={"hs3_version": "0.2"},
+               metadata={"hs3_version": "0.3"},
                distributions=[GaussianDist(name="model", x="x", mean="mu", sigma="sigma")],
                parameter_points=[
                    ParameterSet(
@@ -405,7 +405,7 @@ Use pytest fixtures for common test setup:
    def simple_workspace():
        """Create a simple workspace for testing."""
        return Workspace(
-           metadata={"hs3_version": "0.2"},
+           metadata={"hs3_version": "0.3"},
            distributions=[...],
        )
 

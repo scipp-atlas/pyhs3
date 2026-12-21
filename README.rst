@@ -55,11 +55,13 @@ pure-python implementation of HS3
    :target: https://github.com/scipp-atlas/pyhs3/actions/workflows/cd.yml?query=branch%3Amain
 
 
-pyhs3 implements version 0.2 of HS3, the HEP Statistics Serialization Standard
-(`HS3 v0.2 specification
-<https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/releases/tag/v0.2>`_).
-You load an HS3 v0.2 JSON workspace with pyhs3 and evaluate or fit the
-statistical model it describes.
+pyhs3 implements version 0.3 of HS3, the HEP Statistics Serialization Standard
+(`HS3 v0.3 specification
+<https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/releases/tag/v0.3>`_).
+You load an HS3 v0.3 JSON workspace with pyhs3 and evaluate or fit the
+statistical model it describes. pyhs3 validates categorical data axes and
+categorical parameters but cannot build a model that uses them. For HS3 v0.2
+workspaces, use pyhs3 0.5.0.
 
 
 Hello World
@@ -85,7 +87,7 @@ This is how you use the ``pyhs3`` Python API to build a statistical model direct
    >>> from pyhs3.metadata import Metadata
    >>>
    >>> # Create metadata
-   >>> metadata = Metadata(hs3_version="0.2")
+   >>> metadata = Metadata(hs3_version="0.3")
    >>>
    >>> # Create a Gaussian distribution
    >>> gaussian_dist = GaussianDist(name="model", x="x", mean="mu", sigma="sigma")
@@ -150,7 +152,7 @@ This is the same model built using HS3 JSON-like dictionary format:
    >>> import math
    >>> import numpy as np
    >>> workspace_data = {
-   ...     "metadata": {"hs3_version": "0.2"},
+   ...     "metadata": {"hs3_version": "0.3"},
    ...     "distributions": [
    ...         {
    ...             "name": "model",
@@ -205,7 +207,7 @@ This is the same model built using HS3 JSON-like dictionary format:
    >>> # Round-trip: serialize workspace back to dictionary
    >>> serialized_dict = ws.model_dump()
    >>> print("Round-trip successful:", serialized_dict["metadata"]["hs3_version"])
-   Round-trip successful: 0.2
+   Round-trip successful: 0.3
    >>>
    >>> # Can recreate workspace from serialized dictionary
    >>> ws_roundtrip = pyhs3.Workspace(**serialized_dict)

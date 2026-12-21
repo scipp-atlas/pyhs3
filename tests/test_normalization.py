@@ -1168,7 +1168,7 @@ class TestUnboundedObservable:
     def test_workspace_model_raises(self):
         """An unbounded data axis reaches normalization through Workspace.model."""
         ws = Workspace(
-            metadata={"hs3_version": "0.2"},
+            metadata={"hs3_version": "0.3"},
             distributions=[
                 {
                     "name": "g",

@@ -25,7 +25,7 @@ one directly as a pyhs3 object:
    >>> from pyhs3.parameter_points import ParameterPoint, ParameterSet
    >>> from pyhs3.domains import ProductDomain
    >>>
-   >>> metadata = Metadata(hs3_version="0.2")
+   >>> metadata = Metadata(hs3_version="0.3")
    >>> gaussian = GaussianDist(name="gauss", x="x", mean="mu", sigma="sigma")
    >>> parameter_set = ParameterSet(
    ...     name="default_values",

@@ -1462,7 +1462,7 @@ class TestPoissonDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1545,7 +1545,7 @@ class TestPoissonContinuousDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1712,7 +1712,7 @@ class TestNumericParameters:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         # This should not raise "Unknown entity referenced: '1.0'" error
@@ -1755,7 +1755,7 @@ class TestDependencyGraphErrors:
             ],
             "distributions": [],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1794,7 +1794,7 @@ class TestDependencyGraphErrors:
                 }
             ],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1826,7 +1826,7 @@ class TestCollectionMethods:
             "distributions": [],
             "domains": [],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1868,7 +1868,7 @@ class TestCollectionMethods:
             "distributions": [],
             "domains": [],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1912,7 +1912,7 @@ class TestCollectionMethods:
                 },
             ],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -1953,7 +1953,7 @@ class TestCollectionMethods:
                 }
             ],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -2006,7 +2006,7 @@ class TestCrossDependencies:
                 }
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -2046,7 +2046,7 @@ class TestCrossDependencies:
                 }
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -2098,7 +2098,7 @@ class TestCrossDependencies:
                 },
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -2239,7 +2239,7 @@ class TestUniformDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -2449,7 +2449,7 @@ class TestExponentialDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -2673,7 +2673,7 @@ class TestLogNormalDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -2841,7 +2841,7 @@ class TestPolynomialDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -3064,7 +3064,7 @@ class TestArgusDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -3351,7 +3351,7 @@ class TestBukinDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
@@ -3979,7 +3979,7 @@ class TestGenNormalDist:
                 }
             ],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
         ws = Workspace(**test_data)
         model = ws.model(0, domain="test_domain", parameter_set="pset")
@@ -5320,7 +5320,7 @@ class TestDistributionsUniqueness:
     def test_histogram_dist_in_workspace_raises_clean_validation_error(self):
         """A workspace using 'histogram_dist' should get a clean unknown-type ValidationError."""
         ws_json = {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "name": "my_hist",
@@ -5610,7 +5610,7 @@ class TestRelativisticBreitWignerWorkspace:
     @staticmethod
     def _workspace(channels, resonance, lower, upper):
         return {
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
             "distributions": [
                 {
                     "type": "relativistic_breit_wigner_dist",

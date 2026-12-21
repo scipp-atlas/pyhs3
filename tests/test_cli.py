@@ -25,6 +25,7 @@ from typer.testing import CliRunner
 from pyhs3.cli import app
 from pyhs3.cli._shared import _stdin_is_tty, read_spec, stdout_is_interactive
 from pyhs3.cli.infer import _select_target
+from pyhs3.cli.spec import _render_table
 from pyhs3.hifa import from_hifa
 from pyhs3.workspace import Workspace
 
@@ -36,7 +37,7 @@ runner = CliRunner()
 # ---------------------------------------------------------------------------
 
 _WS_DICT: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "distributions": [
         {
             "name": "gauss1",
@@ -142,7 +143,7 @@ def _make_large_ws_dict(n: int) -> dict:
         for i in range(n)
     ]
     return {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "distributions": distributions,
         "domains": [
             {
@@ -231,7 +232,7 @@ def test_validate_schema_error(tmp_path):
     """A distribution missing required fields fails pydantic schema validation
     (distinct from the FK-resolution WorkspaceValidationError path)."""
     spec = {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "distributions": [{"name": "g", "type": "gaussian_dist", "x": "x"}],
     }
     path = tmp_path / "schema_bad.json"
@@ -249,6 +250,63 @@ def test_validate_non_object_json_root(tmp_path, root):
     result = runner.invoke(app, ["validate", str(path)])
     assert result.exit_code == 1
     assert "object" in result.output.lower()
+
+
+# Text from the document, the path or the command line that Rich would read
+# as markup: an unbalanced closing tag raises, a balanced one restyles.
+_MARKUP = "[/bold]x[red]y"
+
+
+def test_validate_shows_a_rejected_version_literally(tmp_path):
+    path = tmp_path / "version.json"
+    path.write_text(json.dumps({"metadata": {"hs3_version": _MARKUP}}))
+    result = runner.invoke(app, ["validate", str(path)])
+    assert result.exit_code == 1
+    assert f"hs3_version '{_MARKUP}'" in _plain(result.output)
+
+
+def test_validate_shows_an_unresolved_reference_literally(tmp_path):
+    spec = json.loads(json.dumps(_WS_DICT))
+    spec["likelihoods"][0]["distributions"] = [_MARKUP, "gauss2"]
+    path = tmp_path / "reference.json"
+    path.write_text(json.dumps(spec))
+    result = runner.invoke(app, ["validate", str(path)])
+    assert result.exit_code == 1
+    assert _MARKUP in _plain(result.output)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [("{not valid json", "Invalid JSON in"), ("[]", "Invalid workspace spec in")],
+)
+def test_validate_shows_the_source_path_literally(tmp_path, content, message):
+    # A file name cannot hold the "/" of a closing tag; an opening one restyles.
+    path = tmp_path / "[red]ws.json"
+    path.write_text(content)
+    result = runner.invoke(app, ["validate", str(path)])
+    assert result.exit_code == 1
+    assert message in _plain(result.output)
+    # Rich may wrap the long temporary path anywhere, even inside the name.
+    assert "[red]ws.json" in "".join(_plain(result.output).split())
+
+
+def test_inspect_table_shows_the_version_literally(capsys):
+    summary = {
+        "metadata": {"hs3_version": _MARKUP},
+        **{
+            key: []
+            for key in (
+                "distributions",
+                "domains",
+                "data",
+                "parameter_points",
+                "likelihoods",
+                "analyses",
+            )
+        },
+    }
+    _render_table(summary)
+    assert f"(hs3_version {_MARKUP})" in _plain(capsys.readouterr().out)
 
 
 # ---------------------------------------------------------------------------
@@ -427,6 +485,14 @@ def test_nll_param_override(good_workspace):
     assert result.exit_code == 0, result.output
     value = float(result.output.strip().splitlines()[-1])
     assert value == pytest.approx(_expected_nll(1.5), rel=1e-6)
+
+
+def test_nll_param_warning_shows_the_name_literally(good_workspace):
+    result = runner.invoke(
+        app, ["nll", str(good_workspace), "--param", f"{_MARKUP}=1.0"]
+    )
+    assert result.exit_code == 0, result.output
+    assert f"--param '{_MARKUP}' is not a free parameter" in _plain(result.output)
 
 
 def test_nll_params_file(good_workspace, tmp_path):
@@ -794,7 +860,7 @@ def test_select_target_no_analyses_or_likelihoods():
     """Direct unit test: a workspace with no distributions/likelihoods/analyses
     at all is still a legal (if useless) Workspace; _select_target must still
     report a clean error rather than crash."""
-    ws = Workspace(metadata={"hs3_version": "0.2"})
+    ws = Workspace(metadata={"hs3_version": "0.3"})
     with pytest.raises(typer.BadParameter, match="no analyses or likelihoods"):
         _select_target(ws, None)
 
@@ -841,7 +907,7 @@ requires_matplotlib = pytest.mark.skipif(
 )
 
 _BINNED_WS_DICT: dict = {
-    "metadata": {"hs3_version": "0.2"},
+    "metadata": {"hs3_version": "0.3"},
     "data": [
         {
             "name": "hist_data",
@@ -965,7 +1031,7 @@ def test_plot_unsupported_fmt(binned_workspace):
 def test_plot_binned_2d_heatmap(tmp_path, monkeypatch):
     """2D BinnedData renders as a pcolormesh heatmap (docs/visualization.rst)."""
     spec = {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "data": [
             {
                 "name": "hist2d",
@@ -1004,7 +1070,7 @@ def test_plot_binned_2d_heatmap(tmp_path, monkeypatch):
 @requires_matplotlib
 def test_plot_binned_3d_not_supported(tmp_path):
     spec = {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "data": [
             {
                 "name": "hist3d",
@@ -1029,7 +1095,7 @@ def test_plot_binned_3d_not_supported(tmp_path):
 @requires_matplotlib
 def test_plot_unbinned_2d_not_supported(tmp_path):
     spec = {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "data": [
             {
                 "name": "points2d",
@@ -1054,7 +1120,7 @@ def test_plot_unbinned_2d_not_supported(tmp_path):
 def test_plot_point_data_not_supported(tmp_path):
     """PointData is a real HS3 data type plot() doesn't (yet) render."""
     spec = {
-        "metadata": {"hs3_version": "0.2"},
+        "metadata": {"hs3_version": "0.3"},
         "data": [{"name": "single", "type": "point", "value": 42.0}],
     }
     path = tmp_path / "point.json"

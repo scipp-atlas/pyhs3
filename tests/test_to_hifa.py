@@ -905,6 +905,25 @@ class TestUnsupportedContent:
         with pytest.raises(ValueError, match=r"'g' is a gaussian_dist"):
             convert(hs3)
 
+    def test_histfactory_function_channel_raises(self):
+        """A distribution of a ``histfactory`` function's yields is no pyhf channel.
+
+        HS3 v0.3 lets any distribution depend on the function; pyhf holds only
+        the Poisson model of ``histfactory_dist``.
+        """
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        hs3["functions"] = [{**dist(hs3), "name": "pred_SR", "type": "histfactory"}]
+        hs3["distributions"].append(
+            {"name": "pois_SR", "type": "poisson_dist", "x": "n_SR", "mean": "pred_SR"}
+        )
+        hs3["likelihoods"][0]["distributions"] = ["pois_SR"]
+        hs3["likelihoods"][0]["data"] = [53.0]
+        with pytest.raises(
+            ValueError,
+            match=r"'pois_SR' is a poisson_dist; pyhf expresses only histfactory_dist",
+        ):
+            convert(hs3)
+
     def test_unbinned_data_raises(self):
         hs3 = hs3_of(make_spec())
         hs3["data"][0] = {

@@ -64,7 +64,9 @@ def validate(
     try:
         spec = read_spec(workspace)
     except json.JSONDecodeError as exc:
-        _err_console.print(f"[red]Invalid JSON in {escape(source)}:[/red] {escape(str(exc))}")
+        _err_console.print(
+            f"[red]Invalid JSON in {escape(source)}:[/red] {escape(str(exc))}"
+        )
         raise typer.Exit(code=1) from None
     except typer.BadParameter as exc:
         _err_console.print(

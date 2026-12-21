@@ -819,8 +819,12 @@ class CombinedDist(Distribution):
             kept[identity] = (factor, sub, variates)
         return [(factor, sub) for factor, sub, _ in kept.values()]
 
-    def expand(self, datum: Datum | float) -> list[tuple[Distribution, Datum]]:
-        """Pair each factor with its sub-data set of ``datum``, recursively.
+    def expand(
+        self,
+        datum: Datum | float,
+        memo: dict[tuple[str, str], list[tuple[Distribution, Datum]]] | None = None,
+    ) -> list[tuple[Distribution, Datum]]:
+        """Pair each factor with its sub-data set of ``datum``, recursively, each pair once.
 
         HS3 v0.3, Combined distribution
         (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md):
@@ -829,6 +833,11 @@ class CombinedDist(Distribution):
         key that has no entry in components"; a component that is itself a
         combined distribution pairs with a combined sub-data set. A key
         without a sub-data set contributes no factor.
+
+        A component paired with a sub-data set is expanded once, however many
+        keys share them: ``memo`` holds the pairs of each (component, sub-data
+        set) by name, so components shared through many levels of nesting do
+        not multiply out.
 
         Raises:
             TypeError: For ``datum`` that is no combined data, or a pairing
@@ -852,7 +861,9 @@ class CombinedDist(Distribution):
             )
             raise ValueError(msg)
         by_key = {tuple(c.key): c for c in self.components}
-        pairs: list[tuple[Distribution, Datum]] = []
+        memo = {} if memo is None else memo
+        # (factor name, data set name) -> the pair
+        pairs: dict[tuple[str, str], tuple[Distribution, Datum]] = {}
         for sub in datum.components:
             component = by_key.get(tuple(sub.key))
             if component is None:
@@ -862,13 +873,17 @@ class CombinedDist(Distribution):
                     f"'{self.name}'"
                 )
                 raise ValueError(msg)
-            pairs.extend(
-                cast(
+            shared = (component.dist, sub.dataset)
+            if shared not in memo:
+                memo[shared] = cast(
                     list[tuple[Distribution, Datum]],
-                    pairs_of(component.target, sub.target),
+                    pairs_of(component.target, sub.target, memo),
                 )
-            )
-        return pairs
+            for factor, factor_datum in memo[shared]:
+                pairs.setdefault(
+                    (factor.name, factor_datum.name), (factor, factor_datum)
+                )
+        return list(pairs.values())
 
     def _component_names(self) -> list[str]:
         """Each distinct component name once, in order."""
@@ -1093,13 +1108,16 @@ class ArrayDist(Distribution, HasInternalNodes):
 
 
 def pairs_of(
-    dist: Distribution, datum: Datum | float
+    dist: Distribution,
+    datum: Datum | float,
+    memo: dict[tuple[str, str], list[tuple[Distribution, Datum]]] | None = None,
 ) -> list[tuple[Distribution, Datum | float]]:
     """The factors of ``dist``, each paired with its data set of ``datum``.
 
     A combined distribution pairs its factors with the sub-data sets of
-    ``datum`` (:meth:`CombinedDist.expand`), an array distribution each of
-    its factors with ``datum``, and any other distribution itself.
+    ``datum`` (:meth:`CombinedDist.expand`, passing on ``memo``), an array
+    distribution each of its factors with ``datum``, and any other
+    distribution itself.
 
     Raises:
         TypeError: For combined data paired with a distribution that is no
@@ -1107,7 +1125,7 @@ def pairs_of(
             rejects.
     """
     if isinstance(dist, CombinedDist):
-        return cast(list[tuple[Distribution, Datum | float]], dist.expand(datum))
+        return cast(list[tuple[Distribution, Datum | float]], dist.expand(datum, memo))
     if isinstance(datum, CombinedData):
         msg = (
             f"combined data '{datum.name}' is paired with '{dist.name}', "

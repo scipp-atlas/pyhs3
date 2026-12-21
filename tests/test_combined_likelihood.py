@@ -487,6 +487,68 @@ class TestUnionComposition:
         )
         assert _log_prob(ws, "L") == pytest.approx(expected, rel=1e-10)
 
+    @staticmethod
+    def _deep_nesting(depth: int) -> dict:
+        """Two combined distributions per level, each over both of the level below.
+
+        At level ``k`` both keys of ``p_k`` and ``q_k`` refer to ``p_{k-1}``
+        and ``q_{k-1}``, paired with the same sub-data set ``d_{k-1}``; level
+        0 is the Gaussian ``g`` paired with ``d_0``. Every path ends in the
+        one pair (``g``, ``d_0``), reached in ``2**depth`` ways.
+        """
+        spec = _base()
+        names = {"p": "g_sr", "q": "g_sr"}
+        data = "data_sr"
+        for level in range(1, depth + 1):
+            for name, other in (("p", "q"), ("q", "p")):
+                spec["distributions"].append(
+                    {
+                        "name": f"{name}_{level}",
+                        "type": "combined_dist",
+                        "columns": ["half"],
+                        "components": [
+                            {"key": ["a"], "dist": names[name]},
+                            {"key": ["b"], "dist": names[other]},
+                        ],
+                    }
+                )
+            spec["data"].append(
+                {
+                    "name": f"d_{level}",
+                    "type": "combined",
+                    "columns": ["half"],
+                    "components": [
+                        {"key": ["a"], "dataset": data},
+                        {"key": ["b"], "dataset": data},
+                    ],
+                }
+            )
+            names = {"p": f"p_{level}", "q": f"q_{level}"}
+            data = f"d_{level}"
+        spec["domains"][1]["axes"].append({"name": "half", "categories": ["a", "b"]})
+        spec["likelihoods"].append(
+            {"name": "deep", "distributions": [names["p"]], "data": [data]}
+        )
+        spec["likelihoods"].append(
+            {"name": "sr_only", "distributions": ["g_sr"], "data": ["data_sr"]}
+        )
+        return spec
+
+    def test_expand_pairs_each_shared_factor_once(self):
+        """Pairs shared by several keys are expanded and kept once."""
+        ws = Workspace(**self._deep_nesting(3))
+        pairs = ws.distributions["p_3"].expand(ws.data["d_3"])
+        assert [(factor.name, datum.name) for factor, datum in pairs] == [
+            ("g_sr", "data_sr")
+        ]
+
+    def test_deeply_shared_nesting_loads(self):
+        """25 levels of shared components expand without 2**25 pairs."""
+        ws = Workspace(**self._deep_nesting(25))
+        assert _log_prob(ws, "deep") == pytest.approx(
+            _log_prob(ws, "sr_only"), rel=1e-12
+        )
+
 
 def _array_spec() -> dict:
     """An array of Gaussian constraints, as a pair and as aux distributions."""
@@ -584,6 +646,44 @@ def _array_spec() -> dict:
             },
         ],
     }
+
+
+class TestArrayInAProduct:
+    """The factors of an array inside a product reach the variates of the product."""
+
+    @staticmethod
+    def _with_product(spec: dict) -> dict:
+        """Add ``prod``, a product of the array ``arr`` over ``x_sr``."""
+        spec["distributions"] += [
+            {
+                "name": "arr",
+                "type": "array_dist",
+                "component_type": "gaussian_dist",
+                "default_parameters": {"sigma": 1.0},
+                "components": [{"x": "x_sr", "mean": "mu"}],
+            },
+            {"name": "prod", "type": "product_dist", "factors": ["arr"]},
+        ]
+        return spec
+
+    def test_shares_a_variate_with_another_factor(self):
+        """'Two factors of such a set that are not identical must not share a variate'."""
+        spec = self._with_product(
+            TestUnionComposition._same_dist_under_two_keys(_SR_ENTRIES)
+        )
+        _distribution(spec, "model")["components"][0]["dist"] = "prod"
+        with pytest.raises(WorkspaceValidationError, match="share the variate 'x_sr'"):
+            Workspace(**spec)
+
+    def test_as_aux_distribution_refers_to_the_data(self):
+        """The names of an aux distribution take no values from the data (section 2.4)."""
+        spec = self._with_product(_base())
+        spec["likelihoods"][1]["aux_distributions"] = ["prod"]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"'direct'.*aux distribution 'prod'.*'x_sr'.*data",
+        ):
+            Workspace(**spec)
 
 
 class TestArrayEvaluation:

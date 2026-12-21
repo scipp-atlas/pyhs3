@@ -982,3 +982,35 @@ class TestBinnedFlattening:
             for i1 in range(3):
                 # k(i0, i1) = i0 * N1 + i1
                 assert values[i0, i1] == contents[i0 * 3 + i1]
+
+
+class TestUniqueAxisNames:
+    """A data set names each of its axes once (HS3 v0.3, section 2.3)."""
+
+    @pytest.mark.parametrize(
+        "datum",
+        [
+            {
+                "name": "events",
+                "type": "unbinned",
+                "entries": [[1.0, 2.0]],
+                "axes": [
+                    {"name": "x", "min": 0.0, "max": 5.0},
+                    {"name": "x", "min": 0.0, "max": 5.0},
+                ],
+            },
+            {
+                "name": "counts",
+                "type": "binned",
+                "contents": [1.0, 2.0, 3.0, 4.0],
+                "axes": [
+                    {"name": "x", "min": 0.0, "max": 2.0, "nbins": 2},
+                    {"name": "x", "min": 0.0, "max": 2.0, "nbins": 2},
+                ],
+            },
+        ],
+        ids=["unbinned", "binned"],
+    )
+    def test_rejects_an_axis_name_twice(self, datum):
+        with pytest.raises(ValidationError, match=r"axis name 'x' more than once"):
+            Data([datum])

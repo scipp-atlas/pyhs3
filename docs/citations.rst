@@ -4,8 +4,8 @@ Use and Citations
 Citation
 --------
 
-The preferred BibTeX entry for citation of ``pyhs3`` is the `Zenodo <https://zenodo.org/>`__
-archive:
+The preferred BibTeX entries for citation of ``pyhs3`` are the `Zenodo <https://zenodo.org/>`__
+archive and the paper describing it, `arXiv:2612.32371 <https://arxiv.org/abs/2612.32371>`__:
 
 .. literalinclude:: bib/preferred.bib
    :language: bibtex

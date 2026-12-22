@@ -267,8 +267,8 @@ class TestHistFactoryDist:
 
         context = Context({})  # Empty context for testing
 
-        with pytest.raises(ValueError, match="has 3 bins, expected 2"):
-            dist._process_sample(context, dist.samples[0], 2)
+        with pytest.raises(ValueError, match="Sample 'signal' has 3 bins, expected 2"):
+            dist._process_sample(context, dist.samples[0], "signal", 2)
 
 
 class TestHistFactoryExpression:
@@ -2034,11 +2034,13 @@ class TestOptionalNames:
         spec = self._channel(named=False)
         assert HistFactoryDistChannel(**spec).model_dump() == spec
 
-    def test_messages_name_an_unnamed_sample_by_position(self):
+    def test_messages_name_an_unnamed_sample_by_its_label(self):
         channel = self._channel(named=False)
         channel["samples"][1]["modifiers"][0]["interpolation"] = None
         channel["default_interpolation"] = None
-        with pytest.raises(ValidationError, match="In sample #1 of channel 'SR'"):
+        with pytest.raises(
+            ValidationError, match="In sample 'sample_1' of channel 'SR'"
+        ):
             HistFactoryDistChannel(**channel)
 
     def test_to_hist_names_unnamed_samples_by_position(self):

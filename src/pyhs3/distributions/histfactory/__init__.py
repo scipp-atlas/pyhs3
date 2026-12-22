@@ -133,17 +133,14 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         A modifier without its own ``interpolation`` takes the channel's
         ``default_interpolation``; HS3 v0.3 requires one of the two.
         """
-        for sample in self.samples:
+        for sample, label in zip(self.samples, self.samples.labels(), strict=True):
             for mod in sample.modifiers:
                 if not isinstance(mod, InterpolatedModifier):
                     continue
                 try:
                     mod.resolve_interpolation(self.default_interpolation)
                 except ValueError as err:
-                    msg = (
-                        f"In sample {self._describe_sample(sample)} of channel "
-                        f"'{self.name}': {err}"
-                    )
+                    msg = f"In sample {label!r} of channel '{self.name}': {err}"
                     raise ValueError(msg) from err
         return self
 
@@ -151,7 +148,7 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
     def _validate_per_bin_parameters(self) -> HistFactoryPrediction:
         """A ``shapefactor`` or ``staterror`` has one parameter for each bin."""
         total_bins = self.axes.get_total_bins()
-        for sample in self.samples:
+        for sample, label in zip(self.samples, self.samples.labels(), strict=True):
             for mod in sample.modifiers:
                 if (
                     isinstance(mod, ParametersModifier)
@@ -159,17 +156,11 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
                 ):
                     msg = (
                         f"{mod.type} modifier {mod.label} in sample "
-                        f"{self._describe_sample(sample)} of channel '{self.name}' has "
+                        f"{label!r} of channel '{self.name}' has "
                         f"{len(mod.parameters)} parameters for {total_bins} bins"
                     )
                     raise ValueError(msg)
         return self
-
-    def _describe_sample(self, sample: Sample) -> str:
-        """How messages refer to ``sample``: its quoted name, else ``#<position>``."""
-        if sample.name is not None:
-            return repr(sample.name)
-        return f"#{next(i for i, s in enumerate(self.samples) if s is sample)}"
 
     def get_internal_nodes(self) -> list[Any]:
         """
@@ -217,14 +208,14 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         total_rates = pt.zeros(total_bins)
 
         # Process each sample
-        for sample in self.samples:
-            sample_rates = self._process_sample(context, sample, total_bins)
+        for sample, label in zip(self.samples, self.samples.labels(), strict=True):
+            sample_rates = self._process_sample(context, sample, label, total_bins)
             total_rates = total_rates + sample_rates
 
         return cast(TensorVar, total_rates)
 
     def _process_sample(
-        self, context: Context, sample: Sample, total_bins: int
+        self, context: Context, sample: Sample, label: str, total_bins: int
     ) -> TensorVar:
         """Process a single sample with its modifiers.
 
@@ -234,13 +225,12 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         result. Applying modifiers sequentially against accumulating rates would
         cause histosys to compute its variation against already-scaled rates,
         violating the formula when a multiplicative modifier precedes it.
+        ``label`` names the sample in messages, from
+        :meth:`~pyhs3.distributions.histfactory.samples.Samples.labels`.
         """
         contents = sample.data.contents
         if len(contents) != total_bins:
-            msg = (
-                f"Sample {self._describe_sample(sample)} has {len(contents)} bins, "
-                f"expected {total_bins}"
-            )
+            msg = f"Sample {label!r} has {len(contents)} bins, expected {total_bins}"
             raise ValueError(msg)
 
         nominal_rates = pt.as_tensor_variable(contents)

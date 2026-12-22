@@ -39,8 +39,8 @@ class GaussianDist(SampleableDistribution):
 
         f(x; \mu, \sigma) = \frac{1}{\sigma\sqrt{2\pi}} \exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)
 
-    The HS3 type is ``gaussian_dist`` or, equivalently, ``normal_dist``; the
-    type a document uses is kept when the distribution is dumped.
+    The HS3 type is ``gaussian_dist``. HS3 v0.3 adds ``normal_dist`` as
+    another name for it, read as :class:`NormalDist`.
 
     Parameters:
         mean (str): Parameter name for the mean (μ).
@@ -54,7 +54,7 @@ class GaussianDist(SampleableDistribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.gaussiannormal-distribution"
 
-    type: Literal["gaussian_dist", "normal_dist"] = "gaussian_dist"
+    type: Literal["gaussian_dist"] = "gaussian_dist"
     mean: str | float | int
     sigma: str | float | int
     x: str | float | int
@@ -236,6 +236,20 @@ class GaussianDist(SampleableDistribution):
         return cast(TensorVar, 0.5 * (pt.erfc(z_near) - pt.erfc(z_far)))
 
 
+class NormalDist(GaussianDist):
+    """
+    The Gaussian distribution under the HS3 type ``normal_dist``.
+
+    HS3 v0.3 adds ``normal_dist`` as another name for ``gaussian_dist``. A
+    separate class records that the name is newer, and keeps the name when
+    the distribution is dumped. It evaluates as :class:`GaussianDist`.
+    """
+
+    hs3_since = "0.3"
+
+    type: Literal["normal_dist"] = "normal_dist"  # type: ignore[assignment]
+
+
 class UniformDist(Distribution):
     r"""
     Uniform (rectangular) probability distribution.
@@ -377,12 +391,9 @@ class PoissonDist(SampleableDistribution):
     in the domain of ``x`` (1 when the domain holds every non-negative
     integer), not its integral; see ``_normalization_integral``.
 
-    The HS3 type is ``poisson_dist`` or ``poisson_continuous_dist``; the type a
-    document uses is kept when the distribution is dumped. HS3 defines
-    ``poisson_dist`` for non-negative integer ``x`` and
-    ``poisson_continuous_dist`` for non-negative real ``x``, such as the counts
-    of an Asimov data set or the auxiliary observations of constraint terms;
-    both evaluate the expression above.
+    The HS3 type is ``poisson_dist``, for non-negative integer ``x``. HS3 v0.3
+    adds ``poisson_continuous_dist`` for non-negative real ``x``, read as
+    :class:`PoissonContinuousDist`, which evaluates the same expression.
 
     Parameters:
         mean (str): Parameter name for the rate parameter (λ).
@@ -396,7 +407,7 @@ class PoissonDist(SampleableDistribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.dist:poisson"
 
-    type: Literal["poisson_dist", "poisson_continuous_dist"] = "poisson_dist"
+    type: Literal["poisson_dist"] = "poisson_dist"
     mean: str | float | int
     x: str | float | int
 
@@ -557,6 +568,21 @@ class PoissonDist(SampleableDistribution):
                 Poisson.cdf(k_hi, mean) - Poisson.cdf(k_lo - 1.0, mean),
             ),
         )
+
+
+class PoissonContinuousDist(PoissonDist):
+    """
+    The Poisson distribution under the HS3 type ``poisson_continuous_dist``.
+
+    HS3 v0.3 adds ``poisson_continuous_dist`` for non-negative real ``x``,
+    such as the counts of an Asimov data set or the auxiliary observations of
+    constraint terms. It evaluates as :class:`PoissonDist`.
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.dist:poisson-continuous"
+
+    type: Literal["poisson_continuous_dist"] = "poisson_continuous_dist"  # type: ignore[assignment]
 
 
 class ExponentialDist(Distribution):
@@ -1154,10 +1180,10 @@ class GenNormalDist(Distribution):
 # Registry of basic distributions
 distributions: dict[str, type[Distribution]] = {
     "gaussian_dist": GaussianDist,
-    "normal_dist": GaussianDist,
+    "normal_dist": NormalDist,
     "uniform_dist": UniformDist,
     "poisson_dist": PoissonDist,
-    "poisson_continuous_dist": PoissonDist,
+    "poisson_continuous_dist": PoissonContinuousDist,
     "exponential_dist": ExponentialDist,
     "lognormal_dist": LogNormalDist,
     "generalized_normal_dist": GenNormalDist,
@@ -1171,6 +1197,8 @@ __all__ = [
     "GenNormalDist",
     "LandauDist",
     "LogNormalDist",
+    "NormalDist",
+    "PoissonContinuousDist",
     "PoissonDist",
     "UniformDist",
     "distributions",

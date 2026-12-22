@@ -29,6 +29,7 @@ from pyhs3.distributions.basic import (
     GenNormalDist,
     PoissonDist,
     UniformDist,
+    distributions,
 )
 from pyhs3.distributions.composite import MixtureDist
 from pyhs3.distributions.core import Distribution
@@ -928,7 +929,7 @@ class TestPoissonSumNormalization:
             observables={"x": (lower, upper)},
             views={"x": x[:, None]},
         )
-        dist = PoissonDist(name="p", type=dist_type, x="x", mean="mean")
+        dist = distributions[dist_type](name="p", x="x", mean="mean")
         total = dist._normalization_integral(context, "x", lower, upper)
         assert total is not None
         # shape (1, 1) for a scalar mean: one bound pair, one parameter point
@@ -1008,7 +1009,7 @@ class TestPoissonSumNormalization:
             observables={"x": (pt.constant(0.0), pt.constant(5.0))},
             views={"x": x[:, None]},
         )
-        dist = PoissonDist(name="p", type=dist_type, x="x", mean="mean")
+        dist = distributions[dist_type](name="p", x="x", mean="mean")
         counts = np.arange(6.0)
 
         pmf = function([x, mean], dist._expression(context))(counts, 3.0)
@@ -1029,7 +1030,7 @@ class TestPoissonSumNormalization:
             observables={"x": (pt.constant(0.0), pt.constant(20.0))},
             views={"x": x[:, None]},
         )
-        dist = PoissonDist(name="p", type="poisson_continuous_dist", x="x", mean="mean")
+        dist = distributions["poisson_continuous_dist"](name="p", x="x", mean="mean")
         counts = np.array([0.5, 1.0, 7.25])
 
         log_pmf = function([x, mean], dist.log_expression(context))(counts, 4.0)
@@ -1056,7 +1057,7 @@ class TestPoissonSumNormalization:
             },
             views={"x": x[:, None], "y": y[None, :]},
         )
-        dist = PoissonDist(name="p", type=dist_type, x="x", mean="mean")
+        dist = distributions[dist_type](name="p", x="x", mean="mean")
         lower, upper = context.observables["y"]
 
         assert dist._normalization_integral(context, "y", lower, upper) is None

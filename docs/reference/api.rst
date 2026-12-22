@@ -110,8 +110,10 @@ Distributions
    SampleableDistribution
    LogProbTerms
    GaussianDist
+   NormalDist
    UniformDist
    PoissonDist
+   PoissonContinuousDist
    ExponentialDist
    LogNormalDist
    LandauDist

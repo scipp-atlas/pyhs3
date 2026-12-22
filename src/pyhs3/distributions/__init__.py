@@ -34,8 +34,10 @@ from pyhs3.exceptions import custom_error_msg
 # Export distribution classes for backwards compatibility
 # Basic distributions
 GaussianDist = basic.GaussianDist
+NormalDist = basic.NormalDist
 UniformDist = basic.UniformDist
 PoissonDist = basic.PoissonDist
+PoissonContinuousDist = basic.PoissonContinuousDist
 ExponentialDist = basic.ExponentialDist
 LogNormalDist = basic.LogNormalDist
 GenNormalDist = basic.GenNormalDist
@@ -96,6 +98,8 @@ __all__ = [
     "LogNormalDist",
     "LogProbTerms",
     "MixtureDist",
+    "NormalDist",
+    "PoissonContinuousDist",
     "PoissonDist",
     "PolynomialDist",
     "ProductDist",

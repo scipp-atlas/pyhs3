@@ -708,7 +708,7 @@ class CombinedDistComponent(BaseModel):
 
 
 #: The names a list of names refers to, directly or through other components,
-#: those names included; :meth:`pyhs3.Workspace._referenced_names` is one.
+#: those names included; :meth:`pyhs3.Workspace._reference_walk` builds one.
 ReferencedNames = Callable[[Iterable[str]], Iterable[str]]
 
 

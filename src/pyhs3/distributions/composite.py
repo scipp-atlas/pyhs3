@@ -990,7 +990,7 @@ class ArrayDist(Distribution, HasInternalNodes):
     _factors: list[Distribution] = PrivateAttr(default_factory=list)
 
     @model_validator(mode="after")
-    def _build_factors(self, info: ValidationInfo) -> ArrayDist:
+    def _build_factors(self) -> ArrayDist:
         """Build one distribution of ``component_type`` per component."""
         kind = _FUNDAMENTAL_DISTRIBUTIONS.get(self.component_type)
         if kind is None:
@@ -1029,9 +1029,7 @@ class ArrayDist(Distribution, HasInternalNodes):
                         "type": self.component_type,
                         "x": component.x,
                         **parameters,
-                    },
-                    # The document's HS3 version applies to the factors too.
-                    context=info.context,
+                    }
                 )
             )
         self._factors = factors

@@ -13,13 +13,16 @@ to stand in for a later type.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import ValidationError, ValidationInfo, field_validator
 
 from pyhs3 import Workspace, metadata
-from pyhs3.collections import HS3Model
+from pyhs3.collections import DOCUMENT_HS3_VERSION, HS3Model
 from pyhs3.distributions import GaussianDist
 from pyhs3.distributions.histfactory.modifiers import NormSysModifier
 from pyhs3.exceptions import WorkspaceValidationError
@@ -77,6 +80,42 @@ def supports_0_4(monkeypatch):
     monkeypatch.setattr(metadata, "SUPPORTED_HS3_VERSIONS", ("0.3", "0.4"))
 
 
+@contextmanager
+def _declared(version: str) -> Iterator[None]:
+    """Validate as a workspace declaring ``version`` does."""
+    token = DOCUMENT_HS3_VERSION.set(version)
+    try:
+        yield
+    finally:
+        DOCUMENT_HS3_VERSION.reset(token)
+
+
+class _Recording(Workspace):
+    """A workspace that records, while it validates ``misc``, the version and context in force.
+
+    ``misc`` may hold an ``"inner"`` document, which it validates as a nested
+    workspace first.
+    """
+
+    @field_validator("misc")
+    @classmethod
+    def _record(cls, value: Any, info: ValidationInfo) -> Any:
+        if value and "inner" in value:
+            Workspace(**value["inner"])
+        RECORDED.append((DOCUMENT_HS3_VERSION.get(), info.context))
+        return value
+
+
+RECORDED: list[tuple[str | None, Any]] = []
+
+
+@pytest.fixture
+def recorded():
+    RECORDED.clear()
+    yield RECORDED
+    RECORDED.clear()
+
+
 def _locations(excinfo: pytest.ExceptionInfo[ValidationError]) -> list[tuple]:
     return [tuple(error["loc"]) for error in excinfo.value.errors()]
 
@@ -132,10 +171,64 @@ def test_model_validate_loads_the_introducing_version():
 
 
 @pytest.mark.usefixtures("normsys_since_0_4")
-def test_model_validate_checks_despite_a_callers_context():
-    """A caller's own context does not replace the document's version."""
+def test_model_validate_checks_with_a_callers_context():
+    """A caller's own context does not stop the check."""
     with pytest.raises(ValidationError, match=r"normsys was added in HS3 0\.4"):
         Workspace.model_validate(_workspace("0.3"), context={"other": 1})
+
+
+@pytest.mark.usefixtures("normsys_since_0_4")
+def test_model_validate_json_rejects_a_newer_type():
+    with pytest.raises(ValidationError, match=r"normsys was added in HS3 0\.4"):
+        Workspace.model_validate_json(json.dumps(_workspace("0.3")))
+
+
+@pytest.mark.usefixtures("normsys_since_0_4")
+def test_object_with_attributes_declares_the_version():
+    spec = _workspace("0.3")
+    source = SimpleNamespace(
+        metadata=SimpleNamespace(hs3_version="0.3"),
+        distributions=spec["distributions"],
+    )
+    with pytest.raises(ValidationError, match=r"normsys was added in HS3 0\.4"):
+        Workspace.model_validate(source, from_attributes=True)
+
+
+def test_existing_workspace_validates_as_itself():
+    ws = Workspace(**_workspace("0.3"))
+    assert Workspace.model_validate(ws) is ws
+    assert DOCUMENT_HS3_VERSION.get() is None
+
+
+def test_callers_context_reaches_nested_validators(recorded):
+    spec = _workspace("0.3")
+    spec["misc"] = {"note": 1}
+    _Recording.model_validate(spec, context={"mine": 1})
+    assert recorded == [("0.3", {"mine": 1})]
+
+
+@pytest.mark.usefixtures("supports_0_4")
+def test_nested_workspace_restores_the_outer_version(recorded):
+    spec = _workspace("0.3")
+    spec["misc"] = {"inner": {"metadata": {"hs3_version": "0.4"}}}
+    _Recording(**spec)
+    assert recorded == [("0.3", None)]
+    assert DOCUMENT_HS3_VERSION.get() is None
+
+
+@pytest.mark.usefixtures("normsys_since_0_4")
+def test_version_does_not_outlive_a_failed_validation():
+    with pytest.raises(ValidationError):
+        Workspace(**_workspace("0.3"))
+    assert DOCUMENT_HS3_VERSION.get() is None
+
+
+@pytest.mark.usefixtures("normsys_since_0_4")
+def test_non_string_version_reports_only_the_version():
+    """A number such as ``0.3`` is no version string; only the metadata fails."""
+    with pytest.raises(ValidationError) as excinfo:
+        Workspace(**_workspace(0.3))  # type: ignore[arg-type]
+    assert _locations(excinfo) == [("metadata", "hs3_version")]
 
 
 @pytest.mark.usefixtures("normsys_since_0_4")
@@ -196,21 +289,25 @@ def test_versions_compare_as_integers(monkeypatch):
     """A class added in 0.10 is newer than a 0.9 document, not older."""
     gaussian = {"name": "g", "x": "x", "mean": 0.0, "sigma": 1.0}
     monkeypatch.setattr(GaussianDist, "hs3_since", "0.10")
-    with pytest.raises(ValidationError, match=r"gaussian_dist was added in HS3 0\.10"):
-        GaussianDist.model_validate(gaussian, context={"hs3_version": "0.9"})
-    assert GaussianDist.model_validate(gaussian, context={"hs3_version": "0.10"})
+    with (
+        pytest.raises(ValidationError, match=r"gaussian_dist was added in HS3 0\.10"),
+        _declared("0.9"),
+    ):
+        GaussianDist.model_validate(gaussian)
+    with _declared("0.10"):
+        assert GaussianDist.model_validate(gaussian)
 
 
 def test_type_without_type_key_is_named_by_its_class(monkeypatch):
     monkeypatch.setattr(Likelihood, "hs3_since", "0.4")
-    with pytest.raises(
-        ValidationError,
-        match=r"Likelihood was added in HS3 0\.4; this document declares 0\.3",
+    with (
+        pytest.raises(
+            ValidationError,
+            match=r"Likelihood was added in HS3 0\.4; this document declares 0\.3",
+        ),
+        _declared("0.3"),
     ):
-        Likelihood.model_validate(
-            {"name": "L", "distributions": [], "data": []},
-            context={"hs3_version": "0.3"},
-        )
+        Likelihood.model_validate({"name": "L", "distributions": [], "data": []})
 
 
 def test_array_dist_factors_are_checked(monkeypatch):

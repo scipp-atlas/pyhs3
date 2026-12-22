@@ -30,17 +30,18 @@ def hs3_version_key(version: str) -> tuple[int, ...]:
 def declared_hs3_version(metadata: object) -> str | None:
     """Return the version a document's ``metadata`` declares, if pyhs3 reads it.
 
-    ``metadata`` is a :class:`Metadata` or the mapping it is validated from.
-    Anything else, or a version outside ``SUPPORTED_HS3_VERSIONS``, gives
-    ``None``: validating the metadata reports that error.
+    ``metadata`` is a mapping, a :class:`Metadata`, or another object with an
+    ``hs3_version`` attribute, unvalidated. Anything else, or a version that is
+    not a string in ``SUPPORTED_HS3_VERSIONS``, gives ``None``: validating the
+    metadata reports that error.
     """
-    if isinstance(metadata, Metadata):
-        version: object = metadata.hs3_version
-    elif isinstance(metadata, Mapping):
+    if isinstance(metadata, Mapping):
         version = metadata.get("hs3_version")
     else:
-        return None
-    return version if version in SUPPORTED_HS3_VERSIONS else None
+        version = getattr(metadata, "hs3_version", None)
+    if isinstance(version, str) and version in SUPPORTED_HS3_VERSIONS:
+        return version
+    return None
 
 
 class PackageInfo(BaseModel):

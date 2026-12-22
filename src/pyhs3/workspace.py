@@ -11,12 +11,21 @@ from functools import singledispatchmethod
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.base import HasInternalNodes
+from pyhs3.collections import DOCUMENT_HS3_VERSION
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
@@ -44,17 +53,6 @@ from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
 
 log = logging.getLogger(__name__)
-
-
-def _hs3_version_context(data: Mapping[str, Any]) -> dict[str, str] | None:
-    """Return the validation context naming the HS3 version ``data`` declares.
-
-    Each component checks its type against this version as pydantic builds it
-    (:class:`~pyhs3.collections.HS3Model`). A document without a version pyhs3
-    reads gets no context, and its metadata fails validation.
-    """
-    version = declared_hs3_version(data.get("metadata"))
-    return None if version is None else {"hs3_version": version}
 
 
 class Workspace(BaseModel):
@@ -119,18 +117,29 @@ class Workspace(BaseModel):
             check_identifier(item.name)
         return collection
 
-    def __init__(self, /, **data: Any) -> None:  # pylint: disable=super-init-not-called
-        """Validate ``data`` against the HS3 version its metadata declares.
+    @model_validator(mode="wrap")
+    @classmethod
+    def _bind_hs3_version(
+        cls, data: Any, handler: ModelWrapValidatorHandler[Workspace]
+    ) -> Workspace:
+        """Validate the document with its HS3 version in force.
 
-        ``Workspace.model_validate`` comes here too: pydantic validates a model
-        that defines its own ``__init__`` by calling it, without the caller's
-        ``context``.
+        Each component checks its type against the version as pydantic builds
+        it (:class:`~pyhs3.collections.HS3Model`). The version is read from
+        the input before the metadata is validated, so only a supported
+        version string is set; otherwise the metadata fails validation.
+        Resetting the token restores the version of an enclosing workspace.
         """
-        # pydantic's own __init__, with the document's version as context;
-        # BaseModel.__init__ takes no context to pass on.
-        self.__pydantic_validator__.validate_python(
-            data, self_instance=self, context=_hs3_version_context(data)
+        metadata = (
+            data.get("metadata")
+            if isinstance(data, Mapping)
+            else getattr(data, "metadata", None)
         )
+        token = DOCUMENT_HS3_VERSION.set(declared_hs3_version(metadata))
+        try:
+            return handler(data)
+        finally:
+            DOCUMENT_HS3_VERSION.reset(token)
 
     def model_post_init(self, __context: Any, /) -> None:
         """Check the global namespace, then resolve foreign key references."""

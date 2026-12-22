@@ -13,6 +13,8 @@ from sphinx.environment import BuildEnvironment
 from sphinx.ext import intersphinx
 from sphinx.util.typing import restify
 
+from pyhs3.collections import HS3Item
+
 project = "pyhs3"
 copyright = "2025, Giordon Stark"
 author = "Giordon Stark"
@@ -255,12 +257,46 @@ def _readable_root_type(
             lines[i] = f"**Root Type:** {restify(hints['root'], 'smart')}"
 
 
+def _hs3_notes(
+    _app: Sphinx,
+    what: str,
+    _name: str,
+    obj: Any,
+    _options: Any,
+    lines: list[str],
+) -> None:
+    """Note the HS3 version that introduced a component type, and its spec section.
+
+    The version note appears on every type whose ``hs3_since`` is set, the one
+    place the version is stored; a type the HS3 standard does not define has
+    none. Sphinx's ``versionadded`` stays for pyhs3's own versions.
+
+    The link to the type's section in the HS3 standard comes from
+    ``hs3_ref``, a label of the standard's Sphinx inventory. The nitpicky
+    build (``-n -W``) fails on a label the inventory lacks, which is how the
+    labels are checked.
+
+    Both notes go after the summary paragraph, above the field tables that
+    sphinxcontrib-pydantic appends.
+    """
+    if what != "class" or not (isinstance(obj, type) and issubclass(obj, HS3Item)):
+        return
+    notes: list[str] = []
+    if obj.hs3_since is not None:
+        notes += ["", f"Added in HS3 {obj.hs3_since}."]
+    if obj.hs3_ref is not None:
+        notes += ["", f"HS3 spec: :ref:`hs3:{obj.hs3_ref}`"]
+    end = lines.index("") if "" in lines else len(lines)
+    lines[end:end] = notes
+
+
 def setup(app: Sphinx) -> None:
     app.connect("missing-reference", _resolve_documented_target)
     app.connect("missing-reference", _resolve_pydantic_member)
     # Connected after sphinxcontrib-pydantic's own handler, so it runs after
     # that handler has written the root type line.
     app.connect("autodoc-process-docstring", _readable_root_type)
+    app.connect("autodoc-process-docstring", _hs3_notes)
     # Runs before doxylink's own builder-inited handler (default priority 500).
     app.connect("builder-inited", _drop_stale_doxylink_cache, priority=400)
 

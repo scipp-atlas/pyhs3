@@ -127,10 +127,10 @@ class CrystalBallDist(Distribution):
     Note:
         sigma and n must be positive. This is the standard single-sided
         Crystal Ball used widely in high-energy physics.
-
-    HS3 Reference:
-        :external+hs3:ref:`crystalball_dist <hs3.crystal-ball-distribution>`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.crystal-ball-distribution"
 
     type: Literal["crystalball_dist"] = "crystalball_dist"
     alpha: str | float
@@ -282,10 +282,10 @@ class AsymmetricCrystalBallDist(Distribution):
         approaches a single-sided Crystal Ball as one of the alpha parameters
         grows: that side's tail starts at ``alpha`` widths from the peak, so a
         large ``alpha`` leaves the side Gaussian over the observable's range.
-
-    HS3 Reference:
-        :external+hs3:ref:`crystalball_doublesided_dist <hs3.double-sided-crystal-ball-distribution>`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.double-sided-crystal-ball-distribution"
 
     type: Literal["crystalball_doublesided_dist"] = "crystalball_doublesided_dist"
     alpha_L: str | float
@@ -597,10 +597,10 @@ class ArgusDist(Distribution):
         The ARGUS distribution is used to model the invariant mass spectrum of
         combinatorial backgrounds in B meson decays. The resonance parameter
         typically corresponds to a kinematic endpoint.
-
-    HS3 Reference:
-        :external+hs3:ref:`argus_dist <hs3.argus-distribution>`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.argus-distribution"
 
     type: Literal["argus_dist"] = "argus_dist"
     mass: str | float | int
@@ -990,10 +990,10 @@ class RelativisticBreitWignerDist(Distribution):
         ``RooBreitWigner`` (a constant-width, non-relativistic Cauchy shape)
         and from ROOT's ``RooRelBreitWigner``, which uses its own
         parametrization of the running width and barrier factors.
-
-    HS3 Reference:
-        :external+hs3:ref:`relativistic_breit_wigner_dist <hs3.relativistic-breit-wigner-distribution>`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.relativistic-breit-wigner-distribution"
 
     type: Literal["relativistic_breit_wigner_dist"] = "relativistic_breit_wigner_dist"
     mass: str | float | int

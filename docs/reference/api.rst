@@ -57,6 +57,7 @@ Base Classes
    :nosignatures:
 
    base.Evaluable
+   collections.HS3Item
    collections.NamedModel
    collections.NamedCollection
    context.Context
@@ -109,8 +110,10 @@ Distributions
    SampleableDistribution
    LogProbTerms
    GaussianDist
+   NormalDist
    UniformDist
    PoissonDist
+   PoissonContinuousDist
    ExponentialDist
    LogNormalDist
    LandauDist

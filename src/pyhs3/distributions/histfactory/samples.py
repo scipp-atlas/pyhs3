@@ -22,6 +22,8 @@ from pyhs3.distributions.histfactory.modifiers import Modifiers
 class Sample(NamedModel):
     """HistFactory sample specification."""
 
+    hs3_since = "0.2"
+
     data: SampleData
     modifiers: Modifiers = Field(default_factory=Modifiers)
 

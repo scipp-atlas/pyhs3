@@ -11,12 +11,21 @@ from functools import partial, singledispatchmethod
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.base import Evaluable, HasInternalNodes
+from pyhs3.collections import DOCUMENT_HS3_VERSION
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
@@ -37,7 +46,7 @@ from pyhs3.exceptions import (
 from pyhs3.functions import Functions
 from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
-from pyhs3.metadata import Metadata
+from pyhs3.metadata import Metadata, declared_hs3_version
 from pyhs3.model import Model
 from pyhs3.networks import build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
@@ -107,6 +116,30 @@ class Workspace(BaseModel):
         for item in collection or []:
             check_identifier(item.name)
         return collection
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _bind_hs3_version(
+        cls, data: Any, handler: ModelWrapValidatorHandler[Workspace]
+    ) -> Workspace:
+        """Validate the document with its HS3 version in force.
+
+        Each component checks its type against the version as pydantic builds
+        it (:class:`~pyhs3.collections.HS3Item`). The version is read from
+        the input before the metadata is validated, so only a supported
+        version string is set; otherwise the metadata fails validation.
+        Resetting the token restores the version of an enclosing workspace.
+        """
+        metadata = (
+            data.get("metadata")
+            if isinstance(data, Mapping)
+            else getattr(data, "metadata", None)
+        )
+        token = DOCUMENT_HS3_VERSION.set(declared_hs3_version(metadata))
+        try:
+            return handler(data)
+        finally:
+            DOCUMENT_HS3_VERSION.reset(token)
 
     def model_post_init(self, __context: Any, /) -> None:
         """Check the global namespace, then resolve foreign key references."""

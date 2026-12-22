@@ -24,7 +24,7 @@ from pyhs3.axes import CategoricalAxis, FixedAxis
 from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions
-from pyhs3.distributions.basic import GaussianDist, PoissonDist
+from pyhs3.distributions.basic import GaussianDist, PoissonContinuousDist, PoissonDist
 from pyhs3.distributions.composite import ArrayDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.interpolations import Interpolation
@@ -489,11 +489,7 @@ def _poisson_taus(
             taus.append(None)
             continue
         tau: float | None = None
-        if (
-            isinstance(dist, PoissonDist)
-            and dist.type == "poisson_continuous_dist"
-            and isinstance(dist.mean, str)
-        ):
+        if isinstance(dist, PoissonContinuousDist) and isinstance(dist.mean, str):
             mean = lookup.functions.get(dist.mean)
             factors = list(mean.factors) if isinstance(mean, ProductFunction) else []
             if len(factors) == 2 and parameter in factors:

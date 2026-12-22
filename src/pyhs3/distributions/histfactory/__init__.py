@@ -275,10 +275,10 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         Observed data must be provided in the context as ``{name}_observed`` where
         ``name`` is the HistFactory distribution name. This is required for likelihood
         evaluation.
-
-    HS3 Reference:
-        :external+hs3:ref:`histfactory_dist <hs3.histfactory-distribution>`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.histfactory-distribution"
 
     type: Literal["histfactory_dist"] = "histfactory_dist"
     _normalizable: bool = PrivateAttr(default=False)

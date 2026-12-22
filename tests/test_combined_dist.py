@@ -19,6 +19,8 @@ from pyhs3.distributions import (
     CombinedDist,
     Distributions,
     GaussianDist,
+    NormalDist,
+    PoissonContinuousDist,
     PoissonDist,
     PolynomialDist,
 )
@@ -253,6 +255,7 @@ class TestArrayDist:
     def test_component_type_alias(self):
         """'gaussian_dist (or normal_dist)'; 'poisson_continuous_dist' is a Poisson type."""
         normal = ArrayDist(**_array_dist(component_type="normal_dist"))
+        assert isinstance(normal.factors[0], NormalDist)
         assert isinstance(normal.factors[0], GaussianDist)
         assert normal.factors[0].type == "normal_dist"
         poisson = ArrayDist(
@@ -262,6 +265,7 @@ class TestArrayDist:
                 components=[{"x": "nom_g", "mean": "tau_g"}],
             )
         )
+        assert isinstance(poisson.factors[0], PoissonContinuousDist)
         assert isinstance(poisson.factors[0], PoissonDist)
 
     def test_list_valued_parameter(self):

@@ -17,6 +17,7 @@ from pydantic import (
 from pytensor.configdefaults import config
 
 from pyhs3.base import HasDependencies
+from pyhs3.collections import HS3Item
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory import interpolations
 from pyhs3.exceptions import custom_error_msg
@@ -63,7 +64,7 @@ class HistoSysData(ModifierData):
 
 
 # base modifier
-class Modifier(BaseModel, HasDependencies, ABC):
+class Modifier(HS3Item, HasDependencies, ABC):
     """Base class for modifier effects (multiplicative or additive).
 
     HS3 v0.3
@@ -211,6 +212,8 @@ class ParametersModifier(Modifier, ABC):
 class NormFactorModifier(ParameterModifier):
     """Normalization factor modifier (simple scaling by parameter value)."""
 
+    hs3_since = "0.2"
+
     type: Literal["normfactor"] = "normfactor"
     application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
 
@@ -225,6 +228,8 @@ class NormFactorModifier(ParameterModifier):
 
 class NormSysModifier(InterpolatedModifier):
     """Normalization systematic modifier (with hi/lo interpolation)."""
+
+    hs3_since = "0.2"
 
     type: Literal["normsys"] = "normsys"
     application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
@@ -276,6 +281,8 @@ class HistoSysModifier(InterpolatedModifier):
     ``histosys`` of type ``mult``, a multiplicative modifier, which pyhs3 does
     not implement.
     """
+
+    hs3_since = "0.2"
 
     type: Literal["histosys"] = "histosys"
     application: Literal["additive"] = Field("additive", exclude=True)
@@ -341,6 +348,8 @@ class ShapeFactorModifier(ParametersModifier):
     document uses is kept when the modifier is dumped.
     """
 
+    hs3_since = "0.2"
+
     type: Literal["shapefactor", "shapesys"] = "shapefactor"
 
     @model_validator(mode="after")
@@ -365,6 +374,8 @@ class StatErrorModifier(ParametersModifier):
     the constraint of a gamma_i, or whether a gamma_i is fixed, from the
     ``errors`` of the samples".
     """
+
+    hs3_since = "0.2"
 
     type: Literal["staterror"] = "staterror"
 

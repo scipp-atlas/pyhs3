@@ -39,19 +39,19 @@ class GaussianDist(SampleableDistribution):
 
         f(x; \mu, \sigma) = \frac{1}{\sigma\sqrt{2\pi}} \exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right)
 
-    The HS3 type is ``gaussian_dist`` or, equivalently, ``normal_dist``; the
-    type a document uses is kept when the distribution is dumped.
+    The HS3 type is ``gaussian_dist``. HS3 v0.3 adds ``normal_dist`` as
+    another name for it, read as :class:`NormalDist`.
 
     Parameters:
         mean (str): Parameter name for the mean (μ).
         sigma (str): Parameter name for the standard deviation (sigma).
         x (str): Input variable name.
-
-    HS3 Reference:
-        :ref:`hs3:hs3.gaussiannormal-distribution`
     """
 
-    type: Literal["gaussian_dist", "normal_dist"] = "gaussian_dist"
+    hs3_since = "0.2"
+    hs3_ref = "hs3.gaussiannormal-distribution"
+
+    type: Literal["gaussian_dist"] = "gaussian_dist"
     mean: str | float | int
     sigma: str | float | int
     x: str | float | int
@@ -233,6 +233,20 @@ class GaussianDist(SampleableDistribution):
         return cast(TensorVar, 0.5 * (pt.erfc(z_near) - pt.erfc(z_far)))
 
 
+class NormalDist(GaussianDist):
+    """
+    The Gaussian distribution under the HS3 type ``normal_dist``.
+
+    HS3 v0.3 adds ``normal_dist`` as another name for ``gaussian_dist``. A
+    separate class records that the name is newer, and keeps the name when
+    the distribution is dumped. It evaluates as :class:`GaussianDist`.
+    """
+
+    hs3_since = "0.3"
+
+    type: Literal["normal_dist"] = "normal_dist"  # type: ignore[assignment]
+
+
 class UniformDist(Distribution):
     r"""
     Uniform (rectangular) probability distribution.
@@ -274,10 +288,10 @@ class UniformDist(Distribution):
         A variable with no domain/observable bounds has no well-defined uniform
         density, so :meth:`likelihood` and :meth:`log_likelihood` raise
         ``ValueError`` naming that variable rather than returning a wrong density.
-
-    HS3 Reference:
-        :ref:`hs3:hs3.uniform-distribution`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.uniform-distribution"
 
     type: Literal["uniform_dist"] = "uniform_dist"
     x: str
@@ -371,23 +385,19 @@ class PoissonDist(SampleableDistribution):
     in the domain of ``x`` (1 when the domain holds every non-negative
     integer), not its integral; see ``_normalization_integral``.
 
-    The HS3 type is ``poisson_dist`` or ``poisson_continuous_dist``; the type a
-    document uses is kept when the distribution is dumped. HS3 defines
-    ``poisson_dist`` for non-negative integer ``x`` and
-    ``poisson_continuous_dist`` for non-negative real ``x``, such as the counts
-    of an Asimov data set or the auxiliary observations of constraint terms;
-    both evaluate the expression above.
+    The HS3 type is ``poisson_dist``, for non-negative integer ``x``. HS3 v0.3
+    adds ``poisson_continuous_dist`` for non-negative real ``x``, read as
+    :class:`PoissonContinuousDist`, which evaluates the same expression.
 
     Parameters:
         mean (str): Parameter name for the rate parameter (λ).
         x (str): Input variable name (count).
-
-    HS3 Reference:
-        :ref:`hs3:hs3.dist:poisson`,
-        :ref:`hs3:hs3.dist:poisson-continuous`
     """
 
-    type: Literal["poisson_dist", "poisson_continuous_dist"] = "poisson_dist"
+    hs3_since = "0.2"
+    hs3_ref = "hs3.dist:poisson"
+
+    type: Literal["poisson_dist"] = "poisson_dist"
     mean: str | float | int
     x: str | float | int
 
@@ -550,6 +560,21 @@ class PoissonDist(SampleableDistribution):
         )
 
 
+class PoissonContinuousDist(PoissonDist):
+    """
+    The Poisson distribution under the HS3 type ``poisson_continuous_dist``.
+
+    HS3 v0.3 adds ``poisson_continuous_dist`` for non-negative real ``x``,
+    such as the counts of an Asimov data set or the auxiliary observations of
+    constraint terms. It evaluates as :class:`PoissonDist`.
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.dist:poisson-continuous"
+
+    type: Literal["poisson_continuous_dist"] = "poisson_continuous_dist"  # type: ignore[assignment]
+
+
 class ExponentialDist(Distribution):
     r"""
     Exponential probability distribution.
@@ -575,12 +600,12 @@ class ExponentialDist(Distribution):
         the HS3 form. The sign convention matches ROOT's RooExponential with the
         negateCoefficient flag set to True.
 
-    HS3 Reference:
-        :external+hs3:ref:`exponential_dist <hs3.exponential-distribution>`
-
     ROOT Reference:
         :root:`RooExponential`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.exponential-distribution"
 
     type: Literal["exponential_dist"] = "exponential_dist"
     x: str | float | int
@@ -658,10 +683,10 @@ class LogNormalDist(SampleableDistribution):
         are the mean and standard deviation of the underlying normal distribution
         in log-space. ROOT handles parameter transformations automatically for
         compatibility with median/shape parametrization.
-
-    HS3 Reference:
-        :external+hs3:ref:`lognormal_dist <hs3.log-normal-distribution>`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.log-normal-distribution"
 
     type: Literal["lognormal_dist"] = "lognormal_dist"
     x: str | float | int
@@ -916,12 +941,12 @@ class LandauDist(Distribution):
         Array shapes follow the inputs: ``x`` of shape ``(N,)`` or an ``(N, 1)``
         observable view broadcast against parameter batches in the usual way.
 
-    HS3 Reference:
-        :external+hs3:ref:`landau_dist <hs3.landau-distribution>`
-
     ROOT Reference:
         :root:`RooLandau`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.landau-distribution"
 
     type: Literal["landau_dist"] = "landau_dist"
     x: str | float | int
@@ -998,10 +1023,10 @@ class GenNormalDist(Distribution):
         mean (str): Location parameter (μ).
         alpha (str): Scale parameter (alpha), corresponding to sigma = alpha/sqrt(2) at beta = 2.
         beta (str): Shape/power parameter (beta), with beta = 2 the Gaussian shape.
-
-    HS3 Reference:
-        :ref:`hs3:hs3.generalized-normal-distribution`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.generalized-normal-distribution"
 
     type: Literal["generalized_normal_dist"] = "generalized_normal_dist"
     x: str | float | int
@@ -1133,10 +1158,10 @@ class GenNormalDist(Distribution):
 # Registry of basic distributions
 distributions: dict[str, type[Distribution]] = {
     "gaussian_dist": GaussianDist,
-    "normal_dist": GaussianDist,
+    "normal_dist": NormalDist,
     "uniform_dist": UniformDist,
     "poisson_dist": PoissonDist,
-    "poisson_continuous_dist": PoissonDist,
+    "poisson_continuous_dist": PoissonContinuousDist,
     "exponential_dist": ExponentialDist,
     "lognormal_dist": LogNormalDist,
     "generalized_normal_dist": GenNormalDist,
@@ -1150,6 +1175,8 @@ __all__ = [
     "GenNormalDist",
     "LandauDist",
     "LogNormalDist",
+    "NormalDist",
+    "PoissonContinuousDist",
     "PoissonDist",
     "UniformDist",
     "distributions",

@@ -35,6 +35,8 @@ class ParameterPoint(NamedModel):
         kind: Type of tensor to create (optional)
     """
 
+    hs3_since = "0.2"
+
     value: float | str = Field(..., repr=False)
     const: bool = Field(default=False, repr=False)
     nbins: int | None = Field(default=None, repr=False)
@@ -55,6 +57,9 @@ class ParameterSet(NamedModel):
         name: Name identifier for the parameter set
         parameters: List of ParameterPoint specifications
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:parameterpoints"
 
     parameters: list[ParameterPoint] = Field(default_factory=list, repr=False)
     _points: dict[str, ParameterPoint] = PrivateAttr(default_factory=dict)

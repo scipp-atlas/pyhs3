@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from abc import ABC
 from collections.abc import Iterator, Mapping
-from typing import Any, TypeVar
+from contextvars import ContextVar
+from typing import Any, ClassVar, TypeVar
 
 from pydantic import (
     BaseModel,
@@ -14,11 +15,58 @@ from pydantic import (
     ValidationInfo,
     ValidatorFunctionWrapHandler,
     WrapValidator,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
+from pyhs3.metadata import hs3_version_key
 
-class NamedModel(BaseModel, ABC):
+#: The HS3 version of the document being validated. A
+#: :class:`~pyhs3.Workspace` sets it while it validates, and only to a version
+#: pyhs3 reads; it is ``None`` otherwise.
+DOCUMENT_HS3_VERSION: ContextVar[str | None] = ContextVar(
+    "DOCUMENT_HS3_VERSION", default=None
+)
+
+
+class HS3Item(BaseModel):
+    """Base of the component types an HS3 document can contain.
+
+    Each type records in :attr:`hs3_since` the HS3 version that introduced it.
+    A document may use only the types its ``metadata.hs3_version`` defines, so
+    a type newer than the document fails validation. The check runs as
+    pydantic builds each object, against ``DOCUMENT_HS3_VERSION``, which
+    is set only while a :class:`~pyhs3.Workspace` validates. A component built
+    on its own is not checked.
+
+    The version is held in a context variable rather than pydantic's
+    validation ``context``: ``Workspace(**spec)`` validates with no context,
+    and a context the caller passes reaches the components unchanged.
+    """
+
+    #: The HS3 version that introduced this type, or ``None`` for a type the
+    #: HS3 standard does not define, which is not checked.
+    hs3_since: ClassVar[str | None] = None
+
+    #: The label of this type's section in the HS3 standard's Sphinx
+    #: inventory, such as ``"hs3.sec:array-distribution"``, or ``None``.
+    hs3_ref: ClassVar[str | None] = None
+
+    @model_validator(mode="after")
+    def _check_hs3_since(self) -> HS3Item:
+        declared = DOCUMENT_HS3_VERSION.get()
+        since = type(self).hs3_since
+        if declared is None or since is None:
+            return self
+        if hs3_version_key(since) > hs3_version_key(declared):
+            # The document's own name for the type, where it has one.
+            label = dict(self).get("type", type(self).__name__)
+            msg = f"{label} was added in HS3 {since}; this document declares {declared}"
+            raise ValueError(msg)
+        return self
+
+
+class NamedModel(HS3Item, ABC):
     """ABC for objects that have a name attribute."""
 
     name: str = Field(..., repr=True)

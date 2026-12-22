@@ -43,6 +43,8 @@ from pyhs3.distributions import (
     LandauDist,
     LogNormalDist,
     MixtureDist,
+    NormalDist,
+    PoissonContinuousDist,
     PoissonDist,
     PolynomialDist,
     ProductDist,
@@ -1480,10 +1482,10 @@ class TestPoissonDist:
 
 
 class TestPoissonContinuousDist:
-    """Test ``poisson_continuous_dist`` of HS3 v0.3, a type key of PoissonDist."""
+    """Test ``poisson_continuous_dist``, which HS3 v0.3 added beside ``poisson_dist``."""
 
     def test_from_collection(self):
-        """``poisson_continuous_dist`` loads as PoissonDist and dumps unchanged."""
+        """``poisson_continuous_dist`` loads as PoissonContinuousDist and dumps unchanged."""
         config = {
             "type": "poisson_continuous_dist",
             "name": "aux",
@@ -1492,7 +1494,10 @@ class TestPoissonContinuousDist:
         }
         dist = Distributions([config])["aux"]
 
+        assert isinstance(dist, PoissonContinuousDist)
         assert isinstance(dist, PoissonDist)
+        assert PoissonContinuousDist.hs3_since == "0.3"
+        assert PoissonDist.hs3_since == "0.2"
         assert dist.model_dump() == config
         assert dist.parameters == {"rate", "n_obs"}
 
@@ -1504,7 +1509,7 @@ class TestPoissonContinuousDist:
                 "k": pt.constant(2.5, dtype="float64"),
             }
         )
-        dist = PoissonDist(name="c", type="poisson_continuous_dist", mean="rate", x="k")
+        dist = PoissonContinuousDist(name="c", mean="rate", x="k")
 
         expected = math.exp(2.5 * math.log(2.0) - 2.0 - math.lgamma(3.5))
         np.testing.assert_allclose(
@@ -4036,7 +4041,7 @@ class TestDistributionsContainer:
         assert background_dist.type == "uniform_dist"
 
     def test_normal_dist_is_gaussian_dist(self):
-        """HS3 v0.3 accepts ``normal_dist`` as a name of ``gaussian_dist``.
+        """HS3 v0.3 adds ``normal_dist`` as a name of ``gaussian_dist``.
 
         The document's type key is kept, so the distribution dumps as it was read.
         """
@@ -4050,7 +4055,10 @@ class TestDistributionsContainer:
         distributions = Distributions([config])
 
         dist = distributions["signal"]
+        assert isinstance(dist, NormalDist)
         assert isinstance(dist, GaussianDist)
+        assert NormalDist.hs3_since == "0.3"
+        assert GaussianDist.hs3_since == "0.2"
         assert dist.type == "normal_dist"
         assert dist.model_dump() == config
 
@@ -4061,6 +4069,20 @@ class TestDistributionsContainer:
             float(function([], dist.expression(context))()),
             norm.pdf(1.5, loc=1.0, scale=2.0),
         )
+
+
+@pytest.mark.parametrize(
+    ("parent", "key", "fields"),
+    [
+        (GaussianDist, "normal_dist", {"sigma": 1.0}),
+        (PoissonDist, "poisson_continuous_dist", {}),
+    ],
+)
+def test_parent_keeps_its_own_type_key(parent, key, fields):
+    """The 0.3 key belongs to the subclass, so the parent class rejects it."""
+    with pytest.raises(ValidationError) as excinfo:
+        parent(name="d", type=key, x="x", mean="m", **fields)
+    assert [error["loc"] for error in excinfo.value.errors()] == [("type",)]
 
 
 class TestCMSDistributions:

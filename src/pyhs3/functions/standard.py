@@ -107,11 +107,10 @@ def _asym_interpolation(
 
 
 class SumFunction(Function):
-    """Sum function that adds summands together.
+    """Sum function that adds summands together."""
 
-    HS3 Reference:
-        :ref:`hs3:hs3.sum`
-    """
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sum"
 
     type: Literal["sum"] = Field(default="sum", repr=False)
     summands: list[int | float | str] = Field(..., repr=False)
@@ -131,11 +130,10 @@ class SumFunction(Function):
 
 
 class ProductFunction(Function):
-    """Product function that multiplies factors together.
+    """Product function that multiplies factors together."""
 
-    HS3 Reference:
-        :ref:`hs3:hs3.product`
-    """
+    hs3_since = "0.2"
+    hs3_ref = "hs3.product"
 
     type: Literal["product"] = Field(default="product", repr=False)
     factors: list[int | float | str] = Field(..., repr=False)
@@ -194,10 +192,10 @@ class GenericFunction(GenericExpressionMixin, Function):
     Examples:
         >>> func = GenericFunction(name="quadratic", expression="x^2 + 2*x + 1")
         >>> func = GenericFunction(name="sinusoid", expression="sin(x) * exp(-t)")
-
-    HS3 Reference:
-        :external+hs3:ref:`generic <hs3.generic-function>`
     """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.generic-function"
 
     type: Literal["generic"] = Field(default="generic", repr=False)
 
@@ -850,6 +848,9 @@ class HistFactoryFunction(HistFactoryPrediction, Function):
     Its value has shape ``(B,)``, ``B`` the total number of bins over all
     axes, when every parameter is a scalar.
     """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.histfactory-function"
 
     type: Literal["histfactory"] = Field(default="histfactory", repr=False)
 

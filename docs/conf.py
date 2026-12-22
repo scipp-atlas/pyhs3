@@ -14,7 +14,6 @@ from sphinx.ext import intersphinx
 from sphinx.util.typing import restify
 
 from pyhs3.collections import HS3Item
-from pyhs3.metadata import SUPPORTED_HS3_VERSIONS, hs3_version_key
 
 project = "pyhs3"
 copyright = "2025, Giordon Stark"
@@ -268,10 +267,9 @@ def _hs3_notes(
 ) -> None:
     """Note the HS3 version that introduced a component type, and its spec section.
 
-    The version note appears only on types newer than the oldest HS3 version
-    pyhs3 reads; a document of any supported version may use the others. The
-    version comes from the class's ``hs3_since``, the one place it is stored.
-    Sphinx's ``versionadded`` stays for pyhs3's own versions.
+    The version note appears on every type whose ``hs3_since`` is set, the one
+    place the version is stored; a type the HS3 standard does not define has
+    none. Sphinx's ``versionadded`` stays for pyhs3's own versions.
 
     The link to the type's section in the HS3 standard comes from
     ``hs3_ref``, a label of the standard's Sphinx inventory. The nitpicky
@@ -284,11 +282,8 @@ def _hs3_notes(
     if what != "class" or not (isinstance(obj, type) and issubclass(obj, HS3Item)):
         return
     notes: list[str] = []
-    since = obj.hs3_since
-    if since is not None and hs3_version_key(since) > hs3_version_key(
-        SUPPORTED_HS3_VERSIONS[0]
-    ):
-        notes += ["", f"Added in HS3 {since}."]
+    if obj.hs3_since is not None:
+        notes += ["", f"Added in HS3 {obj.hs3_since}."]
     if obj.hs3_ref is not None:
         notes += ["", f"HS3 spec: :ref:`hs3:{obj.hs3_ref}`"]
     end = lines.index("") if "" in lines else len(lines)

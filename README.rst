@@ -222,3 +222,5 @@ Citation
 If you use ``pyhs3`` in your work, please cite it using the metadata in
 `CITATION.cff <https://github.com/scipp-atlas/pyhs3/blob/main/CITATION.cff>`_.
 GitHub renders this as a "Cite this repository" button on the project page.
+Please also cite the paper describing ``pyhs3``,
+`arXiv:2612.32371 <https://arxiv.org/abs/2612.32371>`_.

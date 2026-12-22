@@ -17,6 +17,7 @@ from pyhs3.distributions import Distributions, GaussianDist
 from pyhs3.domains import Domain, Domains, ProductDomain
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata
+from pyhs3.parameter_points import ParameterSet
 
 
 class TestAnalysis:
@@ -119,6 +120,68 @@ class TestAnalysis:
                 likelihood="test_likelihood",
                 domains=[],
             )
+
+
+class TestAnalysisCategoricalValueErrors:
+    """Analysis.categorical_value_errors checks string init values.
+
+    HS3 v0.3, Parameter points
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.6_parameter_points.md):
+    a string value "must be one of the ``categories`` of a categorical axis
+    of the same name in the domain(s) the parameter point is used with".
+    """
+
+    @staticmethod
+    def analysis(*axes_per_domain: list[dict]) -> Analysis:
+        """An analysis over one product domain per entry of ``axes_per_domain``."""
+        return Analysis(
+            name="A",
+            likelihood="L",
+            domains=[
+                ProductDomain(name=f"d{i}", axes=axes)
+                for i, axes in enumerate(axes_per_domain)
+            ],
+        )
+
+    @staticmethod
+    def init(value: float | str) -> ParameterSet:
+        """A parameter point setting ``r`` to ``value``."""
+        return ParameterSet(name="p", parameters=[{"name": "r", "value": value}])
+
+    def test_category_of_any_axis_passes(self):
+        analysis = self.analysis(
+            [{"name": "r", "min": 0.0, "max": 1.0}],
+            [{"name": "r", "categories": ["SR", "CR"]}],
+        )
+        assert analysis.categorical_value_errors(self.init("CR")) == []
+
+    def test_number_passes(self):
+        analysis = self.analysis([{"name": "x", "min": 0.0, "max": 1.0}])
+        assert analysis.categorical_value_errors(self.init(2.0)) == []
+
+    @pytest.mark.parametrize(
+        ("axes", "reason"),
+        [
+            pytest.param(
+                [], ", but its domains have no categorical axis 'r'", id="none"
+            ),
+            pytest.param(
+                [{"name": "r", "min": 0.0, "max": 1.0}],
+                ", but 'r' is not a categorical axis in its domains",
+                id="continuous",
+            ),
+            pytest.param(
+                [{"name": "r", "categories": ["SR", "CR"]}],
+                ", which is not one of the categories ['SR', 'CR'] of 'r'",
+                id="categorical",
+            ),
+        ],
+    )
+    def test_value_error_says_why(self, axes, reason):
+        analysis = self.analysis([{"name": "x", "min": 0.0, "max": 1.0}, *axes])
+        assert analysis.categorical_value_errors(self.init("VR")) == [
+            "Analysis 'A': parameter point 'p' gives 'r' the string value 'VR'" + reason
+        ]
 
 
 class TestAnalyses:

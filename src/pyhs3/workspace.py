@@ -732,6 +732,11 @@ class Workspace(BaseModel):
                 errors,
             )
             analysis.domains = Domains(cast(list[DomainType], resolved))
+            if analysis.init is not None and self.parameter_points is not None:
+                init = self.parameter_points.get(analysis.init)
+                # An unknown init is reported when the analysis's model is built.
+                if init is not None:
+                    errors.extend(analysis.categorical_value_errors(init))
         else:
             errors.append(f"Analysis '{analysis.name}' references unknown domains")
 

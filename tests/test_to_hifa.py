@@ -1186,6 +1186,20 @@ class TestParameterSet:
         with pytest.raises(ValueError, match=r"parameter_set='nope'"):
             convert(self.root_like(), parameter_set="nope")
 
+    def test_categorical_value_raises(self):
+        # No analysis uses the point ``categorical`` as init, so loading does
+        # not check its string value against a categorical axis.
+        hs3 = hs3_of(make_spec())
+        categorical = copy.deepcopy(hs3["parameter_points"][0])
+        categorical["name"] = "categorical"
+        next(p for p in categorical["parameters"] if p["name"] == "mu")["value"] = "SR"
+        hs3["parameter_points"].append(categorical)
+        with pytest.raises(
+            ValueError,
+            match=r"'mu'.*categorical value 'SR'.*pyhf has no categorical parameters",
+        ):
+            convert(hs3, parameter_set="categorical")
+
     def test_bounds_intersect_over_the_analysis_domains(self):
         hs3 = hs3_of(make_spec())
         hs3["domains"].append(

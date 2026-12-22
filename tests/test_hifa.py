@@ -226,6 +226,17 @@ class TestStructure:
         model = ws.model(ws.analyses["meas"], progress=False)
         assert set(model.free_params) == {"mu", "bkg_norm", "bkg_shape"}
 
+    def test_modifiers_are_unnamed(self):
+        """A modifier's ``parameters`` carry the pyhf name; ``name`` is left out.
+
+        HS3 v0.3 makes a modifier's ``name`` optional and "unique within this
+        sample" (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md),
+        while pyhf gives a normsys and a histosys one name to correlate them.
+        """
+        ws = from_hifa(make_spec([NORMSYS, {**HISTOSYS, "name": "bkg_norm"}]))
+        for sample in ws.distributions["model_SR"].samples:
+            assert [m.name for m in sample.modifiers] == [None] * len(sample.modifiers)
+
 
 class TestNormFactor:
     """``normfactor``: unconstrained, init 1, bounds [0, 10]."""
@@ -233,7 +244,7 @@ class TestNormFactor:
     def test_modifier(self):
         ws = from_hifa(make_spec())
         assert modifiers_of(ws, "signal") == [
-            {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+            {"type": "normfactor", "parameters": ["mu"]}
         ]
 
     def test_defaults(self):
@@ -249,7 +260,6 @@ class TestNormSys:
         ws = from_hifa(make_spec([NORMSYS]))
         assert modifiers_of(ws, "background") == [
             {
-                "name": "bkg_norm",
                 "type": "normsys",
                 "parameters": ["bkg_norm"],
                 "constraints": ["bkg_norm_constraint"],
@@ -326,7 +336,6 @@ class TestHistoSys:
         ws = from_hifa(make_spec([HISTOSYS]))
         assert modifiers_of(ws, "background") == [
             {
-                "name": "bkg_shape",
                 "type": "histosys",
                 "parameters": ["bkg_shape"],
                 "constraints": ["bkg_shape_constraint"],
@@ -387,7 +396,6 @@ class TestShapeFactor:
         ws = from_hifa(make_spec([SHAPEFACTOR]))
         assert modifiers_of(ws, "background") == [
             {
-                "name": "sf",
                 "type": "shapefactor",
                 "parameters": ["sf_bin_0", "sf_bin_1"],
             }
@@ -432,7 +440,6 @@ class TestShapeSys:
         ws = from_hifa(make_spec([SHAPESYS]))
         assert modifiers_of(ws, "background") == [
             {
-                "name": "bkg_unc",
                 "type": "shapefactor",
                 "parameters": ["bkg_unc_bin_0", "bkg_unc_bin_1"],
                 "constraints": ["bkg_unc_bin_0_constraint", "bkg_unc_bin_1_constraint"],
@@ -516,7 +523,6 @@ class TestStatError:
         dist = ws.distributions["model_SR"]
         assert modifiers_of(ws, "background") == [
             {
-                "name": "staterror_SR",
                 "type": "staterror",
                 "parameters": ["staterror_SR_bin_0", "staterror_SR_bin_1"],
                 "constraints": ["model_SR_staterror_constraints"] * 2,
@@ -639,7 +645,6 @@ class TestStatError:
         add_signal_modifiers(spec, {**STATERROR, "data": [1.0, 1.5]})
         ws = from_hifa(spec)
         assert modifiers_of(ws, "background")[1] == {
-            "name": "stat_extra",
             "type": "shapefactor",
             "parameters": ["stat_extra_bin_0", "stat_extra_bin_1"],
             "constraints": ["model_SR_staterror_constraints", None],
@@ -1126,7 +1131,6 @@ class TestLumi:
         ws = from_hifa(make_spec([LUMI], parameters=[LUMI_CONFIG]))
         assert modifiers_of(ws, "background") == [
             {
-                "name": "lumi",
                 "type": "normfactor",
                 "parameters": ["lumi"],
             }

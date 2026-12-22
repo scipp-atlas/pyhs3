@@ -51,6 +51,9 @@ class GaussianDist(SampleableDistribution):
         :ref:`hs3:hs3.gaussiannormal-distribution`
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.gaussiannormal-distribution"
+
     type: Literal["gaussian_dist", "normal_dist"] = "gaussian_dist"
     mean: str | float | int
     sigma: str | float | int
@@ -279,6 +282,9 @@ class UniformDist(Distribution):
         :ref:`hs3:hs3.uniform-distribution`
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.uniform-distribution"
+
     type: Literal["uniform_dist"] = "uniform_dist"
     x: str
     _normalizable: bool = PrivateAttr(default=False)
@@ -386,6 +392,9 @@ class PoissonDist(SampleableDistribution):
         :ref:`hs3:hs3.dist:poisson`,
         :ref:`hs3:hs3.dist:poisson-continuous`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.dist:poisson"
 
     type: Literal["poisson_dist", "poisson_continuous_dist"] = "poisson_dist"
     mean: str | float | int
@@ -582,6 +591,9 @@ class ExponentialDist(Distribution):
         :root:`RooExponential`
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.exponential-distribution"
+
     type: Literal["exponential_dist"] = "exponential_dist"
     x: str | float | int
     c: str | float | int
@@ -662,6 +674,9 @@ class LogNormalDist(SampleableDistribution):
     HS3 Reference:
         :external+hs3:ref:`lognormal_dist <hs3.log-normal-distribution>`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.log-normal-distribution"
 
     type: Literal["lognormal_dist"] = "lognormal_dist"
     x: str | float | int
@@ -923,6 +938,9 @@ class LandauDist(Distribution):
         :root:`RooLandau`
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.landau-distribution"
+
     type: Literal["landau_dist"] = "landau_dist"
     x: str | float | int
     mu: str | float | int
@@ -1002,6 +1020,9 @@ class GenNormalDist(Distribution):
     HS3 Reference:
         :ref:`hs3:hs3.generalized-normal-distribution`
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.generalized-normal-distribution"
 
     type: Literal["generalized_normal_dist"] = "generalized_normal_dist"
     x: str | float | int

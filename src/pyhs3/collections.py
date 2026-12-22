@@ -44,15 +44,20 @@ class HS3Item(BaseModel):
     and a context the caller passes reaches the components unchanged.
     """
 
-    #: The HS3 version that introduced this type.
-    hs3_since: ClassVar[str] = "0.3"
+    #: The HS3 version that introduced this type, or ``None`` for a type the
+    #: HS3 standard does not define, which is not checked.
+    hs3_since: ClassVar[str | None] = None
+
+    #: The label of this type's section in the HS3 standard's Sphinx
+    #: inventory, such as ``"hs3.sec:array-distribution"``, or ``None``.
+    hs3_ref: ClassVar[str | None] = None
 
     @model_validator(mode="after")
     def _check_hs3_since(self) -> HS3Item:
         declared = DOCUMENT_HS3_VERSION.get()
-        if declared is None:
-            return self
         since = type(self).hs3_since
+        if declared is None or since is None:
+            return self
         if hs3_version_key(since) > hs3_version_key(declared):
             # The document's own name for the type, where it has one.
             label = dict(self).get("type", type(self).__name__)

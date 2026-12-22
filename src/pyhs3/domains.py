@@ -77,6 +77,9 @@ class ProductDomain(Domain):
         axes: List of axis specifications defining each dimension
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:domains"
+
     type: Literal["product_domain"] = Field(default="product_domain", repr=False)
     axes: DomainAxes = Field(default_factory=lambda: DomainAxes([]), repr=False)
     _axes_map: dict[str, DomainAxis] = PrivateAttr(default_factory=dict)

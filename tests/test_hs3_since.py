@@ -125,12 +125,42 @@ def test_supported_versions():
     assert SUPPORTED_HS3_VERSIONS[-1] == HS3_VERSION
 
 
-def test_every_component_starts_at_0_3():
-    assert HS3Item.hs3_since == "0.3"
+def _items(cls: type[HS3Item] = HS3Item) -> Iterator[type[HS3Item]]:
+    """Every subclass of ``cls`` that pyhs3 defines."""
+    for sub in cls.__subclasses__():
+        if sub.__module__.startswith("pyhs3."):
+            yield sub
+        yield from _items(sub)
+
+
+def test_hs3_since_is_unset_on_the_base():
+    assert HS3Item.hs3_since is None
+    assert HS3Item.hs3_ref is None
     assert issubclass(GaussianDist, HS3Item)
     assert issubclass(NormSysModifier, HS3Item)
     assert issubclass(Likelihood, HS3Item)
-    assert GaussianDist.hs3_since == "0.3"
+    assert GaussianDist.hs3_since == "0.2"
+
+
+@pytest.mark.parametrize("item", sorted(set(_items()), key=lambda c: c.__qualname__))
+def test_each_item_names_a_known_version_and_spec_label(item):
+    """A type is either outside the spec (``None``) or names an HS3 version.
+
+    The docs build (``sphinx-build -n -W``) resolves each ``hs3_ref`` against
+    the spec's published inventory, so a label it lacks fails that build.
+    """
+    assert item.hs3_since in {None, "0.2", "0.3"}
+    assert item.hs3_ref is None or item.hs3_ref.startswith("hs3.")
+
+
+def test_unset_hs3_since_is_not_checked(monkeypatch):
+    """A type outside the spec has no version to check against the document."""
+    monkeypatch.setattr(GaussianDist, "hs3_since", None)
+    with _declared("0.3"):
+        gaussian = GaussianDist.model_validate(
+            {"name": "g", "x": "x", "mean": 0.0, "sigma": 1.0}
+        )
+    assert gaussian.hs3_since is None
 
 
 @pytest.mark.usefixtures("supports_0_4")

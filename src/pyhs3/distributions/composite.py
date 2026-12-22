@@ -186,6 +186,9 @@ class MixtureDist(Distribution):
         :root:`RooAddPdf`
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:mixture-distribution"
+
     type: Literal["mixture_dist"] = "mixture_dist"
     summands: list[str]
     coefficients: list[str]
@@ -606,6 +609,9 @@ class ProductDist(Distribution):
         an elementwise product of all factor distributions.
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:product-distribution"
+
     type: Literal["product_dist"] = "product_dist"
     factors: list[str]
     # Factors are already-normalized densities, each over its own observables.
@@ -738,6 +744,9 @@ class CombinedDist(Distribution):
             the paired combined data set
         components: The sub-distribution of each key
     """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.sec:combined-distribution"
 
     model_config = ConfigDict(extra="forbid")
 
@@ -964,6 +973,9 @@ class ArrayDist(Distribution, HasInternalNodes):
         >>> [(factor.name, factor.sigma) for factor in constraints.factors]
         [('gauss_constraints[nom_alpha_1]', 1.0), ('gauss_constraints[nom_alpha_2]', 0.5)]
     """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.sec:array-distribution"
 
     type: Literal["array_dist"] = "array_dist"
     component_type: Literal[

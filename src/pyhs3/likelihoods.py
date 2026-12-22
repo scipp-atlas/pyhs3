@@ -55,6 +55,9 @@ class Likelihood(NamedModel):
             paired data, such as constraint terms
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:likelihoods"
+
     distributions: Annotated[
         list[str] | list[Distribution],
         make_fk_list_validator(Distribution),

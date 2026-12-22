@@ -42,6 +42,9 @@ class Analysis(NamedModel):
         prior: Optional name of prior distribution from distributions component
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:analyses"
+
     likelihood: Annotated[str | Likelihood, FKValidator, FKSerializer, FKSchema] = (
         Field(..., repr=False)
     )

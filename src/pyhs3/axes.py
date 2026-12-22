@@ -77,6 +77,9 @@ class RegularAxis(BoundedAxis):
         nbins: Number of bins (for regular binning)
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:axes-binned"
+
     nbins: PositiveInt = Field(repr=False)
 
     @property
@@ -109,6 +112,9 @@ class IrregularAxis(Axis):
         name: Name of the axis/variable
         edges: Bin edges array (length n+1)
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:axes-binned"
 
     edges: list[float] = Field(min_length=2, repr=False)
 
@@ -217,6 +223,9 @@ class UnbinnedAxis(ContinuousAxis):
         max: Maximum value (optional, defaults to +inf)
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:axes-continuous"
+
     def to_hist(self) -> Any:
         """
         Convert this axis to a hist.axis object.
@@ -246,6 +255,9 @@ class CategoricalAxis(Axis):
         name: Name of the axis/variable
         categories: Unique names of the allowed states
     """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.sec:axes-categorical"
 
     categories: list[str] = Field(min_length=1, repr=False)
 
@@ -286,6 +298,8 @@ class FixedAxis(Axis):
         name: Name of the parameter
         value: The value of the parameter
     """
+
+    hs3_since = "0.3"
 
     value: float = Field(repr=False)
 
@@ -334,6 +348,9 @@ class DomainCoordinateAxis(ContinuousAxis):
         >>> axis
         DomainCoordinateAxis(x ∈ [0, 5])
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:axes-continuous"
 
 
 def _axis_discriminator(v: Any) -> str | None:

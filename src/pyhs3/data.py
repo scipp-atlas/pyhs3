@@ -53,6 +53,8 @@ class GaussianUncertainty(HS3Item):
         correlation: Correlation matrix or 0 for no correlation
     """
 
+    hs3_since = "0.2"
+
     type: Literal["gaussian_uncertainty"] = Field(
         default="gaussian_uncertainty", repr=False
     )
@@ -138,6 +140,9 @@ class PointData(Datum):
         axes: Optional axes for observable bounds (for normalization)
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.point-data"
+
     type: Literal["point"] = Field(default="point", repr=False)
     value: float = Field(..., repr=False)
     uncertainty: float | None = Field(default=None, repr=False)
@@ -187,6 +192,9 @@ class UnbinnedData(Datum):
         weights: Optional weights for each entry
         entries_uncertainties: Optional uncertainties for each coordinate
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.unbinned-data"
 
     type: Literal["unbinned"] = Field(default="unbinned", repr=False)
     entries: list[list[float | str]] = Field(..., repr=False)
@@ -372,6 +380,9 @@ class BinnedData(Datum):
         uncertainty: Optional uncertainty specification
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.sec:binned-data"
+
     type: Literal["binned"] = Field(default="binned", repr=False)
     contents: list[float] = Field(..., repr=False)
     axes: Annotated[list[BinnedDataAxis], AfterValidator(_unique_axis_names)] = Field(
@@ -515,6 +526,9 @@ class CombinedData(Datum):
         columns: Names of the selection columns
         components: The sub-data set of each key
     """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.combined-data-set"
 
     model_config = ConfigDict(extra="forbid")
 

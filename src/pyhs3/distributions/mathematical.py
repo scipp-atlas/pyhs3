@@ -57,6 +57,9 @@ class GenericDist(GenericExpressionMixin, Distribution):
         so there is no closed-form ``log_likelihood`` to author here.
     """
 
+    hs3_since = "0.2"
+    hs3_ref = "hs3.generic-distribution"
+
     type: Literal["generic_dist"] = Field(default="generic_dist", repr=False)
 
     def likelihood(self, context: Context) -> TensorVar:
@@ -109,6 +112,9 @@ class PolynomialDist(Distribution):
         which form computes it — there is no analytic log-space rewrite that
         avoids this.
     """
+
+    hs3_since = "0.2"
+    hs3_ref = "hs3.polynomial-distribution"
 
     type: Literal["polynomial_dist"] = "polynomial_dist"
     x: str | float | int

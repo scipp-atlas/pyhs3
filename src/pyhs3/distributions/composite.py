@@ -179,9 +179,6 @@ class MixtureDist(Distribution):
         ref_coef_norm (list[str] | None): Optional list of coefficient names for custom normalization.
             Only valid when using N coefficients (extended=True).
 
-    HS3 Reference:
-        :external+hs3:ref:`mixture_dist <hs3.sec:mixture-distribution>`
-
     ROOT Reference:
         :root:`RooAddPdf`
     """

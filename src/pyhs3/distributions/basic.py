@@ -46,9 +46,6 @@ class GaussianDist(SampleableDistribution):
         mean (str): Parameter name for the mean (μ).
         sigma (str): Parameter name for the standard deviation (sigma).
         x (str): Input variable name.
-
-    HS3 Reference:
-        :ref:`hs3:hs3.gaussiannormal-distribution`
     """
 
     hs3_since = "0.2"
@@ -291,9 +288,6 @@ class UniformDist(Distribution):
         A variable with no domain/observable bounds has no well-defined uniform
         density, so :meth:`likelihood` and :meth:`log_likelihood` raise
         ``ValueError`` naming that variable rather than returning a wrong density.
-
-    HS3 Reference:
-        :ref:`hs3:hs3.uniform-distribution`
     """
 
     hs3_since = "0.2"
@@ -398,10 +392,6 @@ class PoissonDist(SampleableDistribution):
     Parameters:
         mean (str): Parameter name for the rate parameter (λ).
         x (str): Input variable name (count).
-
-    HS3 Reference:
-        :ref:`hs3:hs3.dist:poisson`,
-        :ref:`hs3:hs3.dist:poisson-continuous`
     """
 
     hs3_since = "0.2"
@@ -610,9 +600,6 @@ class ExponentialDist(Distribution):
         the HS3 form. The sign convention matches ROOT's RooExponential with the
         negateCoefficient flag set to True.
 
-    HS3 Reference:
-        :external+hs3:ref:`exponential_dist <hs3.exponential-distribution>`
-
     ROOT Reference:
         :root:`RooExponential`
     """
@@ -696,9 +683,6 @@ class LogNormalDist(SampleableDistribution):
         are the mean and standard deviation of the underlying normal distribution
         in log-space. ROOT handles parameter transformations automatically for
         compatibility with median/shape parametrization.
-
-    HS3 Reference:
-        :external+hs3:ref:`lognormal_dist <hs3.log-normal-distribution>`
     """
 
     hs3_since = "0.2"
@@ -957,9 +941,6 @@ class LandauDist(Distribution):
         Array shapes follow the inputs: ``x`` of shape ``(N,)`` or an ``(N, 1)``
         observable view broadcast against parameter batches in the usual way.
 
-    HS3 Reference:
-        :external+hs3:ref:`landau_dist <hs3.landau-distribution>`
-
     ROOT Reference:
         :root:`RooLandau`
     """
@@ -1042,9 +1023,6 @@ class GenNormalDist(Distribution):
         mean (str): Location parameter (μ).
         alpha (str): Scale parameter (alpha), corresponding to sigma = alpha/sqrt(2) at beta = 2.
         beta (str): Shape/power parameter (beta), with beta = 2 the Gaussian shape.
-
-    HS3 Reference:
-        :ref:`hs3:hs3.generalized-normal-distribution`
     """
 
     hs3_since = "0.2"

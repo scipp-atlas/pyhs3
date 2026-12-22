@@ -100,26 +100,19 @@ def test_cross_distribution_parameter_sharing():
     assert "mean2" in hf_dist.parameters
 
     # Verify the modifier uses the shared parameter
-    lumi_modifier = None
-    for modifier in hf_dist.get_internal_nodes():
-        if "Lumi" in modifier.name:
-            lumi_modifier = modifier
-            break
-
-    assert lumi_modifier is not None
+    lumi_modifier = hf_dist.get_internal_nodes()[0]
     assert "mean2" in lumi_modifier.dependencies
 
-    # Verify modifier has unique name in dependency graph
-    assert lumi_modifier.name == "model_singlechannel/background/normfactor/Lumi"
-    assert "model_singlechannel/background/normfactor/Lumi" in model.modifiers
+    # Verify modifier has unique name in dependency graph: the channel, the
+    # positions of the sample and the modifier, and the modifier type
+    assert lumi_modifier.name == "model_singlechannel/0/0/normfactor"
+    assert "model_singlechannel/0/0/normfactor" in model.modifiers
     assert "mean2" in model.parameters
 
     # Verify other modifiers are also properly named
-    assert "model_singlechannel/signal/normfactor/mu" in model.modifiers
+    assert "model_singlechannel/1/0/normfactor" in model.modifiers
     assert "mu" in model.parameters
-    assert (
-        "model_singlechannel/background/shapefactor/uncorr_bkguncrt" in model.modifiers
-    )
+    assert "model_singlechannel/0/1/shapefactor" in model.modifiers
     assert "uncorr_bkguncrt_0" in model.parameters
     assert "uncorr_bkguncrt_1" in model.parameters
 
@@ -193,9 +186,9 @@ def test_histfactory_modifier_unique_naming():
     assert len(model.modifiers) == 3
 
     # Verify modifiers have unique names in graph
-    assert "model_test/sample1/normfactor/Lumi" in model.modifiers
-    assert "model_test/sample2/normfactor/Lumi" in model.modifiers
-    assert "model_test/sample2/normfactor/mu" in model.modifiers
+    assert "model_test/0/0/normfactor" in model.modifiers
+    assert "model_test/1/0/normfactor" in model.modifiers
+    assert "model_test/1/1/normfactor" in model.modifiers
 
     # Verify parameters exist separately
     assert "Lumi" in model.parameters
@@ -207,6 +200,6 @@ def test_histfactory_modifier_unique_naming():
         mod.name: mod.dependencies for mod in hf_dist.get_internal_nodes()
     }
 
-    assert modifier_names["model_test/sample1/normfactor/Lumi"] == {"Lumi"}
-    assert modifier_names["model_test/sample2/normfactor/Lumi"] == {"Lumi"}
-    assert modifier_names["model_test/sample2/normfactor/mu"] == {"mu"}
+    assert modifier_names["model_test/0/0/normfactor"] == {"Lumi"}
+    assert modifier_names["model_test/1/0/normfactor"] == {"Lumi"}
+    assert modifier_names["model_test/1/1/normfactor"] == {"mu"}

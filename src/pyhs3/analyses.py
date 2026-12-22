@@ -16,6 +16,7 @@ from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.data import BinnedData, PointData, UnbinnedData
 from pyhs3.domains import Domain, Domains
 from pyhs3.likelihoods import Likelihood
+from pyhs3.parameter_points import ParameterSet
 from pyhs3.typing.annotations import (
     FKListSchema,
     FKListSerializer,
@@ -135,6 +136,59 @@ class Analysis(NamedModel):
                             f"gives axis '{axis.name}' the range {data_range}, "
                             f"but domain '{domain.name}' gives it {domain_range}"
                         )
+        return errors
+
+    def categorical_value_errors(self, init: ParameterSet) -> list[str]:
+        """Check the string values of ``init`` against the analysis's domains.
+
+        HS3 v0.3, Parameter points
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.6_parameter_points.md):
+        "A string value must be one of the ``categories`` of a categorical
+        axis of the same name in the domain(s) the parameter point is used
+        with, e.g. the ``domains`` of an analysis that references it as
+        ``init``". A value passes if any categorical axis of its name lists
+        it, so the order of the domains does not matter.
+
+        Args:
+            init: The parameter point the analysis references as ``init``.
+
+        Returns:
+            One message per string value that no categorical axis of its
+            name in the resolved ``domains`` lists.
+        """
+        errors: list[str] = []
+        for point in init:
+            if not isinstance(point.value, str):
+                continue
+            axes = [
+                axis
+                for domain in cast(Domains, self.domains)
+                for axis in domain.axes
+                if axis.name == point.name
+            ]
+            categorical = [axis for axis in axes if isinstance(axis, CategoricalAxis)]
+            if any(point.value in axis.categories for axis in categorical):
+                continue
+            where = (
+                f"Analysis '{self.name}': parameter point '{init.name}' gives "
+                f"'{point.name}' the string value {point.value!r}"
+            )
+            if not axes:
+                errors.append(
+                    f"{where}, but its domains have no categorical axis '{point.name}'"
+                )
+            elif not categorical:
+                errors.append(
+                    f"{where}, but '{point.name}' is not a categorical axis in its domains"
+                )
+            else:
+                categories = list(
+                    dict.fromkeys(c for axis in categorical for c in axis.categories)
+                )
+                errors.append(
+                    f"{where}, which is not one of the categories "
+                    f"{categories} of '{point.name}'"
+                )
         return errors
 
 

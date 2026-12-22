@@ -390,9 +390,22 @@ class TestWorkspaceValidation:
         """A constraint names a distribution of the workspace."""
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"'SR/bkg/n_missing' names unknown constraint distribution 'missing'",
+            match=r"Modifier 'n_missing' in sample 'bkg' of channel 'SR' names unknown "
+            r"constraint distribution 'missing'",
         ):
             _workspace([_channel([self._normsys("missing")])], [], [], {"alpha": 0.0})
+
+    def test_unknown_constraint_of_unnamed_modifier(self):
+        """Messages name an unnamed sample and modifier by their labels."""
+        channel = _channel([self._normsys("missing")])
+        del channel["samples"][0]["name"]
+        del channel["samples"][0]["modifiers"][0]["name"]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Modifier on 'alpha' in sample 'sample_0' of channel 'SR' names "
+            r"unknown constraint distribution 'missing'",
+        ):
+            _workspace([channel], [], [], {"alpha": 0.0})
 
     def test_constraint_is_not_a_histfactory_dist(self):
         """A HistFactory channel is not a constraint term."""
@@ -412,7 +425,8 @@ class TestWorkspaceValidation:
         with pytest.raises(
             WorkspaceValidationError,
             match=r"Parameter 'alpha' is constrained by 'alpha_constraint' in "
-            r"'SR/bkg/n_alpha_constraint' but by 'other' in 'SR/bkg/n_other'",
+            r"modifier 'n_alpha_constraint' in sample 'bkg' of channel 'SR' but by "
+            r"'other' in modifier 'n_other' in sample 'bkg' of channel 'SR'",
         ):
             _workspace(
                 [_channel([self._normsys("alpha_constraint"), self._normsys("other")])],
@@ -455,7 +469,7 @@ class TestEveryConstraintListedOnce:
         with pytest.raises(
             WorkspaceValidationError,
             match=r"Likelihood 'L' does not list the constraint 'alpha_constraint' "
-            r"that modifier 'SR/bkg/n' names in its distributions or "
+            r"that modifier 'n' in sample 'bkg' of channel 'SR' names in its distributions or "
             r"aux_distributions; HS3 requires each named constraint to "
             r"contribute exactly once",
         ):
@@ -494,7 +508,7 @@ class TestEveryConstraintListedOnce:
         with pytest.raises(
             WorkspaceValidationError,
             match=r"Likelihood 'L' lists the constraint 'alpha_constraint' that "
-            r"modifier 'SR/bkg/n' names 2 times in its distributions and "
+            r"modifier 'n' in sample 'bkg' of channel 'SR' names 2 times in its distributions and "
             r"aux_distributions",
         ):
             self._paired(
@@ -527,7 +541,7 @@ class TestEveryConstraintListedOnce:
         with pytest.raises(
             WorkspaceValidationError,
             match=r"Likelihood 'L' does not list the constraint 'alpha_constraint' "
-            r"that modifier 'yields/bkg/n' names",
+            r"that modifier 'n' in sample 'bkg' of channel 'yields' names",
         ):
             Workspace(
                 metadata={"hs3_version": "0.3"},
@@ -638,7 +652,7 @@ class TestConstraintsOfCombinedChannels:
         with pytest.raises(
             WorkspaceValidationError,
             match=r"Likelihood 'L' lists the constraint 'alpha_constraint' that "
-            r"modifier 'SR/bkg/n' names 2 times",
+            r"modifier 'n' in sample 'bkg' of channel 'SR' names 2 times",
         ):
             _combined(
                 NAMED_NORMSYS,
@@ -697,7 +711,7 @@ class TestConstraintsOfCombinedChannels:
         with pytest.raises(
             WorkspaceValidationError,
             match=r"Likelihood 'L' lists the constraint 'alpha_constraints' that "
-            r"modifier 'SR/bkg/n' names 2 times",
+            r"modifier 'n' in sample 'bkg' of channel 'SR' names 2 times",
         ):
             _combined(
                 NAMED_ARRAY_NORMSYS,
@@ -777,7 +791,7 @@ class TestConstraintsOfCombinedChannels:
         with pytest.raises(
             WorkspaceValidationError,
             match=r"Likelihood 'L' lists the constraint 'group' that modifier "
-            r"'SR/bkg/n' names 2 times",
+            r"'n' in sample 'bkg' of channel 'SR' names 2 times",
         ):
             self._combined_constraint(
                 ["SR", "group", "group"], ["obs_SR", "obs_group", "obs_group"]

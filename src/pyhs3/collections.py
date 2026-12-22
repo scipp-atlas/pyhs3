@@ -66,13 +66,22 @@ class HS3Item(BaseModel):
         return self
 
 
-class NamedModel(HS3Item, ABC):
+class OptionallyNamedModel(HS3Item, ABC):
+    """ABC for objects whose ``name`` HS3 makes optional.
+
+    An absent name is ``None`` and is left out when the object is dumped.
+    """
+
+    name: str | None = Field(default=None, repr=True, exclude_if=lambda v: v is None)
+
+
+class NamedModel(OptionallyNamedModel, ABC):
     """ABC for objects that have a name attribute."""
 
     name: str = Field(..., repr=True)
 
 
-T = TypeVar("T", bound=NamedModel)
+T = TypeVar("T", bound=OptionallyNamedModel)
 
 
 def dispatch_on_type(
@@ -119,7 +128,8 @@ class NamedCollection(RootModel[list[T]]):
     """Generic collection providing dict-like access to named items.
 
     Wraps a list of items with a .name attribute. Builds an internal
-    name-to-item mapping once at init for O(1) lookups.
+    name-to-item mapping once at init for O(1) lookups. An item without a
+    name is in the list, reachable by position, but not in the mapping.
     """
 
     _map: dict[str, T] = PrivateAttr(default_factory=dict)
@@ -138,14 +148,16 @@ class NamedCollection(RootModel[list[T]]):
             ValueError: If ``_enforce_unique_names`` is set and two items share a
                 name. Duplicate names would otherwise silently shadow one another
                 (last-wins), so collections that opt in fail loudly instead.
+                Items without a name never clash.
         """
+        named = [(item.name, item) for item in self.root if item.name is not None]
         if self._enforce_unique_names:
             seen: set[str] = set()
             duplicates: list[str] = []
-            for item in self.root:
-                if item.name in seen and item.name not in duplicates:
-                    duplicates.append(item.name)
-                seen.add(item.name)
+            for name, _ in named:
+                if name in seen and name not in duplicates:
+                    duplicates.append(name)
+                seen.add(name)
             if duplicates:
                 names = ", ".join(repr(name) for name in duplicates)
                 msg = (
@@ -153,7 +165,7 @@ class NamedCollection(RootModel[list[T]]):
                     f"{names}. Names must be unique within a collection."
                 )
                 raise ValueError(msg)
-        self._map = {item.name: item for item in self.root}
+        self._map = dict(named)
 
     def __getitem__(self, item: str | int) -> T:
         if isinstance(item, int):

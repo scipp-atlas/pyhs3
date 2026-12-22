@@ -1,0 +1,498 @@
+{
+  "analyses": [
+    {
+      "domains": [
+        "ModelConfig_asimovData_nuisance_parameters",
+        "ModelConfig_asimovData_global_observables",
+        "ModelConfig_asimovData_parameters_of_interest"
+      ],
+      "likelihood": "ModelConfig_asimovData_likelihood",
+      "name": "ModelConfig_asimovData",
+      "parameters_of_interest": ["mu"]
+    },
+    {
+      "domains": [
+        "ModelConfig_obsData_nuisance_parameters",
+        "ModelConfig_obsData_global_observables",
+        "ModelConfig_obsData_parameters_of_interest"
+      ],
+      "likelihood": "ModelConfig_obsData_likelihood",
+      "name": "ModelConfig_obsData",
+      "parameters_of_interest": ["mu"]
+    }
+  ],
+  "data": [
+    {
+      "columns": ["channelCat"],
+      "components": [
+        { "dataset": "asimovData_CR", "key": ["CR"] },
+        { "dataset": "asimovData_SR", "key": ["SR"] }
+      ],
+      "name": "asimovData",
+      "type": "combined"
+    },
+    {
+      "axes": [{ "max": 2.0, "min": 0.0, "name": "obs_x_CR", "nbins": 2 }],
+      "contents": [48, 30],
+      "name": "asimovData_CR",
+      "type": "binned"
+    },
+    {
+      "axes": [{ "max": 3.0, "min": 0.0, "name": "obs_x_SR", "nbins": 3 }],
+      "contents": [12, 20, 10],
+      "name": "asimovData_SR",
+      "type": "binned"
+    },
+    {
+      "columns": ["channelCat"],
+      "components": [
+        { "dataset": "obsData_CR", "key": ["CR"] },
+        { "dataset": "obsData_SR", "key": ["SR"] }
+      ],
+      "name": "obsData",
+      "type": "combined"
+    },
+    {
+      "axes": [{ "max": 2.0, "min": 0.0, "name": "obs_x_CR", "nbins": 2 }],
+      "contents": [52, 31],
+      "name": "obsData_CR",
+      "type": "binned"
+    },
+    {
+      "axes": [{ "max": 3.0, "min": 0.0, "name": "obs_x_SR", "nbins": 3 }],
+      "contents": [14, 22, 9],
+      "name": "obsData_SR",
+      "type": "binned"
+    }
+  ],
+  "distributions": [
+    {
+      "columns": ["channelCat"],
+      "components": [
+        { "dist": "model_CR", "key": ["CR"] },
+        { "dist": "model_SR", "key": ["SR"] }
+      ],
+      "name": "simPdf",
+      "type": "combined_dist"
+    },
+    {
+      "axes": [{ "max": 2.0, "min": 0.0, "name": "obs_x_CR", "nbins": 2 }],
+      "default_interpolation": { "in": "poly6", "out": "exp", "type": "mult" },
+      "name": "model_CR",
+      "samples": [
+        {
+          "data": { "contents": [40, 25], "errors": [3, 2.5] },
+          "modifiers": [
+            {
+              "constraints": ["simPdf_gaussian_constraints"],
+              "name": "Lumi",
+              "parameters": ["Lumi"],
+              "type": "normfactor"
+            },
+            {
+              "constraints": ["simPdf_gaussian_constraints"],
+              "data": { "hi": 1.12, "lo": 0.9 },
+              "name": "bkg_norm",
+              "parameters": ["alpha_bkg_norm"],
+              "type": "normsys"
+            },
+            {
+              "constraints": [
+                "simPdf_gaussian_constraints",
+                "simPdf_gaussian_constraints"
+              ],
+              "name": "staterror",
+              "parameters": ["gamma_stat_CR_bin_0", "gamma_stat_CR_bin_1"],
+              "type": "staterror"
+            }
+          ],
+          "name": "background"
+        },
+        {
+          "data": { "contents": [8, 5] },
+          "modifiers": [
+            {
+              "constraints": ["simPdf_gaussian_constraints"],
+              "name": "Lumi",
+              "parameters": ["Lumi"],
+              "type": "normfactor"
+            },
+            {
+              "name": "mj_shape",
+              "parameters": ["gamma_mj_shape_bin_0", "gamma_mj_shape_bin_1"],
+              "type": "shapefactor"
+            }
+          ],
+          "name": "multijet"
+        }
+      ],
+      "type": "histfactory_dist"
+    },
+    {
+      "axes": [{ "max": 3.0, "min": 0.0, "name": "obs_x_SR", "nbins": 3 }],
+      "default_interpolation": { "in": "poly6", "out": "exp", "type": "mult" },
+      "name": "model_SR",
+      "samples": [
+        {
+          "data": { "contents": [10, 15, 7], "errors": [1, 2, 1.5] },
+          "modifiers": [
+            {
+              "constraints": ["simPdf_gaussian_constraints"],
+              "name": "Lumi",
+              "parameters": ["Lumi"],
+              "type": "normfactor"
+            },
+            {
+              "constraints": ["simPdf_gaussian_constraints"],
+              "data": { "hi": 1.12, "lo": 0.9 },
+              "name": "bkg_norm",
+              "parameters": ["alpha_bkg_norm"],
+              "type": "normsys"
+            },
+            {
+              "constraints": ["simPdf_gaussian_constraints"],
+              "data": {
+                "hi": { "contents": [9, 16.5, 7.5] },
+                "lo": { "contents": [11, 14, 6] }
+              },
+              "interpolation": { "in": "poly6", "out": "poly1", "type": "add" },
+              "name": "bkg_shape",
+              "parameters": ["alpha_bkg_shape"],
+              "type": "histosys"
+            },
+            {
+              "constraints": [
+                "simPdf_poisson_continuous_constraints",
+                "simPdf_poisson_continuous_constraints",
+                "simPdf_poisson_continuous_constraints"
+              ],
+              "name": "staterror",
+              "parameters": [
+                "gamma_stat_SR_bin_0",
+                "gamma_stat_SR_bin_1",
+                "gamma_stat_SR_bin_2"
+              ],
+              "type": "staterror"
+            }
+          ],
+          "name": "background"
+        },
+        {
+          "data": { "contents": [2, 5, 3] },
+          "modifiers": [
+            {
+              "constraints": ["simPdf_gaussian_constraints"],
+              "name": "Lumi",
+              "parameters": ["Lumi"],
+              "type": "normfactor"
+            },
+            { "name": "mu", "parameters": ["mu"], "type": "normfactor" }
+          ],
+          "name": "signal"
+        }
+      ],
+      "type": "histfactory_dist"
+    },
+    {
+      "component_type": "gaussian_dist",
+      "components": [
+        { "mean": "Lumi", "sigma": 0.02, "x": "nominalLumi" },
+        { "mean": "alpha_bkg_norm", "sigma": 1.0, "x": "nom_alpha_bkg_norm" },
+        {
+          "mean": "gamma_stat_CR_bin_0",
+          "sigma": "gamma_stat_CR_bin_0_sigma",
+          "x": "nom_gamma_stat_CR_bin_0"
+        },
+        {
+          "mean": "gamma_stat_CR_bin_1",
+          "sigma": "gamma_stat_CR_bin_1_sigma",
+          "x": "nom_gamma_stat_CR_bin_1"
+        },
+        { "mean": "alpha_bkg_shape", "sigma": 1.0, "x": "nom_alpha_bkg_shape" }
+      ],
+      "name": "simPdf_gaussian_constraints",
+      "type": "array_dist"
+    },
+    {
+      "component_type": "poisson_continuous_dist",
+      "components": [
+        {
+          "mean": "gamma_stat_SR_bin_0_poisMean",
+          "x": "nom_gamma_stat_SR_bin_0"
+        },
+        {
+          "mean": "gamma_stat_SR_bin_1_poisMean",
+          "x": "nom_gamma_stat_SR_bin_1"
+        },
+        {
+          "mean": "gamma_stat_SR_bin_2_poisMean",
+          "x": "nom_gamma_stat_SR_bin_2"
+        }
+      ],
+      "name": "simPdf_poisson_continuous_constraints",
+      "type": "array_dist"
+    }
+  ],
+  "domains": [
+    {
+      "axes": [
+        { "max": 10.0, "min": 0.0, "name": "Lumi" },
+        { "max": 5.0, "min": -5.0, "name": "alpha_bkg_norm" },
+        { "max": 5.0, "min": -5.0, "name": "alpha_bkg_shape" },
+        { "max": 1000.0, "min": 0.0, "name": "gamma_mj_shape_bin_0" },
+        { "max": 1000.0, "min": 0.0, "name": "gamma_mj_shape_bin_1" },
+        { "max": 1.375, "min": 0.0, "name": "gamma_stat_CR_bin_0" },
+        { "max": 1.5, "min": 0.0, "name": "gamma_stat_CR_bin_1" },
+        { "max": 1.5, "min": 0.0, "name": "gamma_stat_SR_bin_0" },
+        {
+          "max": 1.6666666666666665,
+          "min": 0.0,
+          "name": "gamma_stat_SR_bin_1"
+        },
+        { "max": 2.071428571428571, "min": 0.0, "name": "gamma_stat_SR_bin_2" }
+      ],
+      "name": "ModelConfig_asimovData_nuisance_parameters",
+      "type": "product_domain"
+    },
+    {
+      "axes": [
+        { "max": 10.0, "min": -10.0, "name": "nom_alpha_bkg_norm" },
+        { "max": 10.0, "min": -10.0, "name": "nom_alpha_bkg_shape" },
+        { "max": 10.0, "min": 0.0, "name": "nom_gamma_stat_CR_bin_0" },
+        { "max": 10.0, "min": 0.0, "name": "nom_gamma_stat_CR_bin_1" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_0" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_1" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_2" },
+        { "max": 1.2, "min": 0.0, "name": "nominalLumi" }
+      ],
+      "name": "ModelConfig_asimovData_global_observables",
+      "type": "product_domain"
+    },
+    {
+      "axes": [{ "max": 10.0, "min": -5.0, "name": "mu" }],
+      "name": "ModelConfig_asimovData_parameters_of_interest",
+      "type": "product_domain"
+    },
+    {
+      "axes": [
+        { "max": 10.0, "min": 0.0, "name": "Lumi" },
+        { "max": 5.0, "min": -5.0, "name": "alpha_bkg_norm" },
+        { "max": 5.0, "min": -5.0, "name": "alpha_bkg_shape" },
+        { "max": 1000.0, "min": 0.0, "name": "gamma_mj_shape_bin_0" },
+        { "max": 1000.0, "min": 0.0, "name": "gamma_mj_shape_bin_1" },
+        { "max": 1.375, "min": 0.0, "name": "gamma_stat_CR_bin_0" },
+        { "max": 1.5, "min": 0.0, "name": "gamma_stat_CR_bin_1" },
+        { "max": 1.5, "min": 0.0, "name": "gamma_stat_SR_bin_0" },
+        {
+          "max": 1.6666666666666665,
+          "min": 0.0,
+          "name": "gamma_stat_SR_bin_1"
+        },
+        { "max": 2.071428571428571, "min": 0.0, "name": "gamma_stat_SR_bin_2" }
+      ],
+      "name": "ModelConfig_obsData_nuisance_parameters",
+      "type": "product_domain"
+    },
+    {
+      "axes": [
+        { "max": 10.0, "min": -10.0, "name": "nom_alpha_bkg_norm" },
+        { "max": 10.0, "min": -10.0, "name": "nom_alpha_bkg_shape" },
+        { "max": 10.0, "min": 0.0, "name": "nom_gamma_stat_CR_bin_0" },
+        { "max": 10.0, "min": 0.0, "name": "nom_gamma_stat_CR_bin_1" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_0" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_1" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_2" },
+        { "max": 1.2, "min": 0.0, "name": "nominalLumi" }
+      ],
+      "name": "ModelConfig_obsData_global_observables",
+      "type": "product_domain"
+    },
+    {
+      "axes": [{ "max": 10.0, "min": -5.0, "name": "mu" }],
+      "name": "ModelConfig_obsData_parameters_of_interest",
+      "type": "product_domain"
+    },
+    {
+      "axes": [
+        { "max": 10.0, "min": 0.0, "name": "Lumi" },
+        { "max": 5.0, "min": -5.0, "name": "alpha_bkg_norm" },
+        { "max": 5.0, "min": -5.0, "name": "alpha_bkg_shape" },
+        { "categories": ["CR", "SR"], "name": "channelCat" },
+        { "max": 1000.0, "min": 0.0, "name": "gamma_mj_shape_bin_0" },
+        { "max": 1000.0, "min": 0.0, "name": "gamma_mj_shape_bin_1" },
+        { "max": 1.375, "min": 0.0, "name": "gamma_stat_CR_bin_0" },
+        { "name": "gamma_stat_CR_bin_0_sigma", "value": 0.075 },
+        { "max": 1.5, "min": 0.0, "name": "gamma_stat_CR_bin_1" },
+        { "name": "gamma_stat_CR_bin_1_sigma", "value": 0.1 },
+        { "max": 1.5, "min": 0.0, "name": "gamma_stat_SR_bin_0" },
+        { "name": "gamma_stat_SR_bin_0_tau", "value": 99.99999999999999 },
+        {
+          "max": 1.6666666666666665,
+          "min": 0.0,
+          "name": "gamma_stat_SR_bin_1"
+        },
+        { "name": "gamma_stat_SR_bin_1_tau", "value": 56.25 },
+        { "max": 2.071428571428571, "min": 0.0, "name": "gamma_stat_SR_bin_2" },
+        { "name": "gamma_stat_SR_bin_2_tau", "value": 21.77777777777778 },
+        { "max": 10.0, "min": -5.0, "name": "mu" },
+        { "max": 10.0, "min": -10.0, "name": "nom_alpha_bkg_norm" },
+        { "max": 10.0, "min": -10.0, "name": "nom_alpha_bkg_shape" },
+        { "max": 10.0, "min": 0.0, "name": "nom_gamma_stat_CR_bin_0" },
+        { "max": 10.0, "min": 0.0, "name": "nom_gamma_stat_CR_bin_1" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_0" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_1" },
+        { "min": 0.0, "name": "nom_gamma_stat_SR_bin_2" },
+        { "max": 1.2, "min": 0.0, "name": "nominalLumi" },
+        { "max": 2.0, "min": 0.0, "name": "obs_x_CR", "nbins": 2 },
+        { "max": 3.0, "min": 0.0, "name": "obs_x_SR", "nbins": 3 }
+      ],
+      "name": "default_domain",
+      "type": "product_domain"
+    }
+  ],
+  "functions": [
+    {
+      "factors": ["gamma_stat_SR_bin_0", "gamma_stat_SR_bin_0_tau"],
+      "name": "gamma_stat_SR_bin_0_poisMean",
+      "type": "product"
+    },
+    {
+      "factors": ["gamma_stat_SR_bin_1", "gamma_stat_SR_bin_1_tau"],
+      "name": "gamma_stat_SR_bin_1_poisMean",
+      "type": "product"
+    },
+    {
+      "factors": ["gamma_stat_SR_bin_2", "gamma_stat_SR_bin_2_tau"],
+      "name": "gamma_stat_SR_bin_2_poisMean",
+      "type": "product"
+    }
+  ],
+  "likelihoods": [
+    {
+      "aux_distributions": [
+        "simPdf_gaussian_constraints",
+        "simPdf_poisson_continuous_constraints"
+      ],
+      "data": ["asimovData"],
+      "distributions": ["simPdf"],
+      "name": "ModelConfig_asimovData_likelihood"
+    },
+    {
+      "aux_distributions": [
+        "simPdf_gaussian_constraints",
+        "simPdf_poisson_continuous_constraints"
+      ],
+      "data": ["obsData"],
+      "distributions": ["simPdf"],
+      "name": "ModelConfig_obsData_likelihood"
+    }
+  ],
+  "metadata": {
+    "hs3_version": "0.3",
+    "packages": [{ "name": "ROOT", "version": "6.42.02" }]
+  },
+  "misc": {
+    "ROOT_internal": {
+      "ModelConfigs": {
+        "ModelConfig_asimovData": {
+          "mcName": "ModelConfig",
+          "pdfName": "simPdf"
+        },
+        "ModelConfig_obsData": { "mcName": "ModelConfig", "pdfName": "simPdf" }
+      },
+      "attributes": {
+        "CR_model": { "tags": ["BinnedLikelihood", "GenerateBinned"] },
+        "SR_model": { "tags": ["BinnedLikelihood", "GenerateBinned"] },
+        "nom_alpha_bkg_norm": { "tags": ["Constant"] },
+        "nom_alpha_bkg_shape": { "tags": ["Constant"] },
+        "nom_gamma_stat_CR_bin_0": { "tags": ["Constant"] },
+        "nom_gamma_stat_CR_bin_1": { "tags": ["Constant"] },
+        "nom_gamma_stat_SR_bin_0": { "tags": ["Constant"] },
+        "nom_gamma_stat_SR_bin_1": { "tags": ["Constant"] },
+        "nom_gamma_stat_SR_bin_2": { "tags": ["Constant"] },
+        "nominalLumi": { "tags": ["Constant"] }
+      }
+    },
+    "minimization": {
+      "parameter_stepwidths": [
+        { "name": "Lumi", "step_width": 0.02 },
+        { "name": "alpha_bkg_norm", "step_width": 1.0 },
+        { "name": "alpha_bkg_shape", "step_width": 1.0 },
+        { "name": "gamma_stat_CR_bin_0", "step_width": 0.075 },
+        { "name": "gamma_stat_CR_bin_1", "step_width": 0.1 },
+        { "name": "gamma_stat_SR_bin_0", "step_width": 0.1 },
+        { "name": "gamma_stat_SR_bin_1", "step_width": 0.13333333333333333 },
+        { "name": "gamma_stat_SR_bin_2", "step_width": 0.21428571428571427 },
+        { "name": "mu", "step_width": 0.0 }
+      ]
+    }
+  },
+  "parameter_points": [
+    {
+      "name": "default_values",
+      "parameters": [
+        { "name": "Lumi", "value": 1.0 },
+        { "name": "alpha_bkg_norm", "value": 0.0 },
+        { "name": "gamma_mj_shape_bin_0", "value": 1.0 },
+        { "name": "gamma_mj_shape_bin_1", "value": 1.0 },
+        { "name": "gamma_stat_CR_bin_0", "value": 1.0 },
+        { "name": "gamma_stat_CR_bin_1", "value": 1.0 },
+        { "name": "alpha_bkg_shape", "value": 0.0 },
+        { "name": "gamma_stat_SR_bin_0", "value": 1.0 },
+        { "name": "gamma_stat_SR_bin_1", "value": 1.0 },
+        { "name": "gamma_stat_SR_bin_2", "value": 1.0 },
+        { "name": "mu", "value": 1.0 },
+        { "const": true, "name": "nominalLumi", "value": 1.0 },
+        { "const": true, "name": "nom_alpha_bkg_norm", "value": 0.0 },
+        { "const": true, "name": "nom_gamma_stat_CR_bin_0", "value": 1.0 },
+        { "const": true, "name": "nom_gamma_stat_CR_bin_1", "value": 1.0 },
+        { "const": true, "name": "nom_alpha_bkg_shape", "value": 0.0 },
+        {
+          "const": true,
+          "name": "nom_gamma_stat_SR_bin_0",
+          "value": 99.99999999999999
+        },
+        { "const": true, "name": "nom_gamma_stat_SR_bin_1", "value": 56.25 },
+        {
+          "const": true,
+          "name": "nom_gamma_stat_SR_bin_2",
+          "value": 21.77777777777778
+        }
+      ]
+    },
+    {
+      "name": "NominalParamValues",
+      "parameters": [
+        { "name": "Lumi", "value": 1.0 },
+        { "name": "alpha_bkg_norm", "value": 0.0 },
+        { "name": "alpha_bkg_shape", "value": 0.0 },
+        { "name": "gamma_mj_shape_bin_0", "value": 1.0 },
+        { "name": "gamma_mj_shape_bin_1", "value": 1.0 },
+        { "name": "gamma_stat_CR_bin_0", "value": 1.0 },
+        { "name": "gamma_stat_CR_bin_1", "value": 1.0 },
+        { "name": "gamma_stat_SR_bin_0", "value": 1.0 },
+        { "name": "gamma_stat_SR_bin_1", "value": 1.0 },
+        { "name": "gamma_stat_SR_bin_2", "value": 1.0 },
+        { "name": "mu", "value": 1.0 },
+        { "const": true, "name": "nom_alpha_bkg_norm", "value": 0.0 },
+        { "const": true, "name": "nom_alpha_bkg_shape", "value": 0.0 },
+        { "const": true, "name": "nom_gamma_stat_CR_bin_0", "value": 1.0 },
+        { "const": true, "name": "nom_gamma_stat_CR_bin_1", "value": 1.0 },
+        {
+          "const": true,
+          "name": "nom_gamma_stat_SR_bin_0",
+          "value": 99.99999999999999
+        },
+        { "const": true, "name": "nom_gamma_stat_SR_bin_1", "value": 56.25 },
+        {
+          "const": true,
+          "name": "nom_gamma_stat_SR_bin_2",
+          "value": 21.77777777777778
+        },
+        { "const": true, "name": "nominalLumi", "value": 1.0 },
+        { "name": "obs_x_CR", "value": 0.5 },
+        { "name": "obs_x_SR", "value": 0.5 }
+      ]
+    }
+  ]
+}

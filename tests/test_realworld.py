@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -179,3 +180,83 @@ def test_nll_differences_match_root(bbyy_nll, label):
     pyhs3_diff = value(_root_point(label, spec)) - value({})
     root_diff = ROOT_NLL[label] - ROOT_NLL["default"]
     assert pyhs3_diff == pytest.approx(root_diff, abs=1e-6)
+
+
+# A two-channel HistFactory model built and exported to HS3 v0.3 by ROOT
+# 6.42.02, with ROOT's NLLs at a few points; make_root_histfactory_export.py
+# in the same directory regenerates both files.
+ROOT_HISTFACTORY = Path(__file__).parent / "test_histfactory"
+ROOT_HISTFACTORY_NLL = json.loads(
+    (ROOT_HISTFACTORY / "root_histfactory_nll.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.fixture(scope="module")
+def root_histfactory():
+    """The NLL of ROOT's HistFactory export on obsData, and the spec it came from.
+
+    The model is built from the likelihood ModelConfig_obsData_likelihood
+    rather than the analysis ModelConfig_obsData: ROOT lists the staterror
+    constants (gamma_stat_*_tau, gamma_stat_*_sigma) only as fixed axes of
+    default_domain, which the analysis does not reference, so the analysis
+    violates HS3 v0.3 section 2.7 and pyhs3 rejects it
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.7_analyses.md).
+    """
+    spec = json.loads(
+        (ROOT_HISTFACTORY / "root_histfactory_hs3.json").read_text(encoding="utf-8")
+    )
+    model = hs3.Workspace(**spec).model(
+        "ModelConfig_obsData_likelihood",
+        domain="default_domain",
+        parameter_set="default_values",
+        progress=False,
+    )
+    return model.compile_nll(gradient=False), spec
+
+
+def _root_histfactory_value(nll, label):
+    """pyhs3's NLL at the ROOT point ``label``."""
+    names = list(nll.parameter_names)
+    x = nll.initial.copy()
+    for name, val in ROOT_HISTFACTORY_NLL["points"][label]["overrides"].items():
+        x[names.index(name)] = val
+    return nll.value(x)
+
+
+@pytest.mark.parametrize(
+    "label", [k for k in ROOT_HISTFACTORY_NLL["points"] if k != "initial"]
+)
+def test_root_histfactory_nll_differences_match_root(root_histfactory, label):
+    """pyhs3's NLL changes from the initial point as ROOT 6.42.02's does.
+
+    Each point moves the POI, a constrained nuisance parameter, a Poisson or a
+    Gauss staterror gamma, or a shapefactor gamma with the lumi parameter.
+    """
+    nll, _ = root_histfactory
+    points = ROOT_HISTFACTORY_NLL["points"]
+    pyhs3_diff = _root_histfactory_value(nll, label) - _root_histfactory_value(
+        nll, "initial"
+    )
+    root_diff = points[label]["nll"] - points["initial"]["nll"]
+    assert pyhs3_diff == pytest.approx(root_diff, abs=1e-6)
+
+
+def test_root_histfactory_nll_offset_is_channel_index_normalization(
+    root_histfactory,
+):
+    """ROOT's NLL exceeds pyhs3's by sum(w) * log(2) at the initial point.
+
+    ROOT's RooSimultaneous normalizes over its 2-state channel index as one
+    more observable, adding log(2) per unit of event weight; pyhs3 composes
+    the channels as a union (HS3 v0.3, Composition of factors,
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md).
+    sum(w) is the summed bin contents of obsData's two channels.
+    """
+    nll, spec = root_histfactory
+    data = {d["name"]: d for d in spec["data"]}
+    channels = data["obsData"]["components"]
+    sum_w = sum(sum(data[c["dataset"]]["contents"]) for c in channels)
+    offset = ROOT_HISTFACTORY_NLL["points"]["initial"]["nll"] - float(
+        _root_histfactory_value(nll, "initial")
+    )
+    assert offset == pytest.approx(sum_w * math.log(len(channels)), abs=1e-6)

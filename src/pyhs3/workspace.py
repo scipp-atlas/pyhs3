@@ -350,17 +350,22 @@ class Workspace(BaseModel):
                 listing a named constraint other than exactly once.
         """
         distributions = self.distributions or Distributions()
-        # parameter -> (constraint, "prediction/sample/modifier") of its first use
+        # parameter -> (constraint, modifier description) of its first use
         first_use: dict[str, tuple[str | None, str]] = {}
-        # prediction name -> {constraint: "prediction/sample/modifier" naming it}
+        # prediction name -> {constraint: description of the modifier naming it}
         named: dict[str, dict[str, str]] = {}
         for prediction in [*(self.functions or []), *distributions]:
             if not isinstance(prediction, HistFactoryPrediction):
                 continue
             named[prediction.name] = {}
-            for sample in prediction.samples:
+            for sample, label in zip(
+                prediction.samples, prediction.samples.labels(), strict=True
+            ):
                 for modifier in sample.modifiers:
-                    where = f"{prediction.name}/{sample.name}/{modifier.name}"
+                    where = (
+                        f"{modifier.label} in sample {label!r} of channel "
+                        f"'{prediction.name}'"
+                    )
                     constraints = modifier.constraints or [None] * len(
                         modifier.parameters
                     )
@@ -378,8 +383,8 @@ class Workspace(BaseModel):
                         if first != constraint:
                             msg = (
                                 f"Parameter '{parameter}' is constrained by "
-                                f"{first!r} in '{first_where}' but by "
-                                f"{constraint!r} in '{where}'; modifiers sharing a "
+                                f"{first!r} in modifier {first_where} but by "
+                                f"{constraint!r} in modifier {where}; modifiers sharing a "
                                 "parameter must name the same constraint"
                             )
                             raise ValueError(msg)
@@ -473,13 +478,13 @@ class Workspace(BaseModel):
                 if count == 0:
                     msg = (
                         f"Likelihood '{likelihood.name}' does not list the "
-                        f"constraint '{constraint}' that modifier '{where}' "
+                        f"constraint '{constraint}' that modifier {where} "
                         "names in its distributions or aux_distributions"
                     )
                 else:
                     msg = (
                         f"Likelihood '{likelihood.name}' lists the constraint "
-                        f"'{constraint}' that modifier '{where}' names {count} "
+                        f"'{constraint}' that modifier {where} names {count} "
                         "times in its distributions and aux_distributions"
                     )
                 msg += "; HS3 requires each named constraint to contribute exactly once"
@@ -692,13 +697,12 @@ class Workspace(BaseModel):
         target = distributions.get(constraint)
         if target is None:
             msg = (
-                f"Modifier '{where}' names unknown constraint distribution "
-                f"'{constraint}'"
+                f"Modifier {where} names unknown constraint distribution '{constraint}'"
             )
             raise ValueError(msg)
         if isinstance(target, HistFactoryDistChannel):
             msg = (
-                f"Modifier '{where}': constraint '{constraint}' is a "
+                f"Modifier {where}: constraint '{constraint}' is a "
                 "histfactory_dist, not a constraint term"
             )
             # A reference error, collected with the other ValueErrors of
@@ -778,6 +782,11 @@ class Workspace(BaseModel):
                 errors,
             )
             analysis.domains = Domains(cast(list[DomainType], resolved))
+            if analysis.init is not None and self.parameter_points is not None:
+                init = self.parameter_points.get(analysis.init)
+                # An unknown init is reported when the analysis's model is built.
+                if init is not None:
+                    errors.extend(analysis.categorical_value_errors(init))
         else:
             errors.append(f"Analysis '{analysis.name}' references unknown domains")
 

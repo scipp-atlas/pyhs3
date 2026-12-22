@@ -262,6 +262,39 @@ class TestSamples:
         assert result == "Samples(['signal', 'background'])"
 
 
+class TestOptionalSampleNames:
+    """HS3 v0.3 makes a sample's ``name`` optional, "unique within this function".
+
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md
+    """
+
+    def test_sample_without_name(self):
+        sample = Sample(data={"contents": [1.0, 2.0]})
+        assert sample.name is None
+        assert "name" not in sample.model_dump()
+
+    def test_unnamed_samples_are_kept_in_order(self):
+        samples = Samples(
+            [
+                {"data": {"contents": [1.0]}},
+                {"name": "background", "data": {"contents": [2.0]}},
+                {"data": {"contents": [3.0]}},
+            ]
+        )
+        assert len(samples) == 3
+        assert [s.data.contents for s in samples] == [[1.0], [2.0], [3.0]]
+        assert samples[0].name is None
+        assert samples["background"] is samples[1]
+        assert "background" in samples
+
+    def test_unnamed_sample_dumps_without_name(self):
+        spec = [
+            {"data": {"contents": [1.0]}, "modifiers": []},
+            {"data": {"contents": [2.0]}, "modifiers": []},
+        ]
+        assert [s.model_dump() for s in Samples(spec)] == spec
+
+
 class TestSampleHistConversion:
     """Tests for Sample.to_hist() method."""
 

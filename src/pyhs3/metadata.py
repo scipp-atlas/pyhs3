@@ -78,7 +78,9 @@ class Metadata(BaseModel):
         description: Short description or abstract (optional)
     """
 
-    hs3_version: str = Field(..., repr=False)
+    # Strict, so bytes are not decoded into a version string: the workspace
+    # reads the version from the raw input and only recognizes a str.
+    hs3_version: str = Field(..., repr=False, strict=True)
     packages: list[PackageInfo] | None = Field(default=None, repr=False)
     authors: list[str] | None = Field(default=None, repr=False)
     publications: list[str] | None = Field(default=None, repr=False)

@@ -262,6 +262,15 @@ def test_non_string_version_reports_only_the_version():
 
 
 @pytest.mark.usefixtures("normsys_since_0_4")
+@pytest.mark.parametrize("version", [b"0.3", bytearray(b"0.3")])
+def test_bytes_version_is_not_a_version_string(version):
+    """Bytes would otherwise validate as "0.3" with no version in force."""
+    with pytest.raises(ValidationError) as excinfo:
+        Workspace(**_workspace(version))  # type: ignore[arg-type]
+    assert _locations(excinfo) == [("metadata", "hs3_version")]
+
+
+@pytest.mark.usefixtures("normsys_since_0_4")
 def test_load_rejects_a_newer_type(tmp_path):
     path = tmp_path / "ws.json"
     path.write_text(json.dumps(_workspace("0.3")), encoding="utf-8")

@@ -94,14 +94,15 @@ class Analysis(NamedModel):
             variate different ranges, or where the domain fixes the variate.
         """
         errors: list[str] = []
-        checked: set[str] = set()
+        # ids of the data sets checked: inline data sets may share a name
+        checked: set[int] = set()
         for datum in likelihood.data or []:
             # Numbers given in-line have no axes.
             if not isinstance(datum, PointData | UnbinnedData | BinnedData):
                 continue
-            if datum.name in checked:
+            if id(datum) in checked:
                 continue
-            checked.add(datum.name)
+            checked.add(id(datum))
             for axis in datum.axes or []:
                 # An absent bound is an infinite one on both kinds of axis, and
                 # a binned axis gives its first and last edge. Categories are

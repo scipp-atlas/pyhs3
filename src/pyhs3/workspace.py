@@ -231,7 +231,8 @@ class Workspace(BaseModel):
         factored_by_id: dict[int, Likelihood | None] = {
             id(likelihood): None for likelihood in self.likelihoods or []
         }
-        if len(errors) == count:
+        components_ok = len(errors) == count
+        if components_ok:
             for likelihood in resolved:
                 try:
                     factored = self._factor_likelihood(likelihood, referenced_names)
@@ -255,29 +256,52 @@ class Workspace(BaseModel):
         # Resolve Analysis fields
         if self.analyses is not None:
             for analysis in self.analyses:
-                count = len(errors)
-                self._resolve_analysis_fields(analysis, errors)
-                if len(errors) > count:
-                    continue
-                likelihood = cast(Likelihood, analysis.likelihood)
-                paired: Likelihood | None
-                if id(likelihood) in factored_by_id:
-                    paired = factored_by_id[id(likelihood)]
-                else:
-                    # An inline likelihood, factored as Workspace.model does
-                    try:
-                        paired = self._factor_likelihood(likelihood, referenced_names)
-                    except (TypeError, ValueError) as exc:
-                        errors.append(str(exc))
-                        continue
-                if paired is not None:
-                    errors.extend(analysis.data_domain_range_errors(paired))
+                self._resolve_analysis(
+                    analysis, factored_by_id, referenced_names, components_ok, errors
+                )
 
         if errors:
             msg = "Workspace has unresolved references:\n" + "\n".join(
                 f"  - {e}" for e in errors
             )
             raise WorkspaceValidationError(msg)
+
+    def _resolve_analysis(
+        self,
+        analysis: Analysis,
+        factored_by_id: dict[int, Likelihood | None],
+        referenced_names: ReferencedNames,
+        components_ok: bool,
+        errors: list[str],
+    ) -> None:
+        """Resolve the fields of an analysis and check the data ranges of its likelihood.
+
+        A listed likelihood is checked in its factored form from
+        ``factored_by_id``. An inline likelihood is resolved and factored as
+        a listed one is, and is not factored when its references, or the
+        components of the combined distributions and data sets
+        (``components_ok`` false), fail to resolve.
+        """
+        count = len(errors)
+        self._resolve_analysis_fields(analysis, errors)
+        if len(errors) > count:
+            return
+        likelihood = cast(Likelihood, analysis.likelihood)
+        paired: Likelihood | None
+        if id(likelihood) in factored_by_id:
+            paired = factored_by_id[id(likelihood)]
+        else:
+            # An inline likelihood, factored as Workspace.model does
+            self._resolve_likelihood_fields(likelihood, errors)
+            if len(errors) > count or not components_ok:
+                return
+            try:
+                paired = self._factor_likelihood(likelihood, referenced_names)
+            except (TypeError, ValueError) as exc:
+                errors.append(str(exc))
+                return
+        if paired is not None:
+            errors.extend(analysis.data_domain_range_errors(paired))
 
     def _resolve_fk_list(
         self,

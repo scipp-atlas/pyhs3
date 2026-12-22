@@ -48,7 +48,7 @@ test = [
   "pytest-cov >=3",
   "pyhf >= 0.7.6",
   "pydocstyle",
-  "scikit-hep-testdata >= 0.5.7",
+  "scikit-hep-testdata >= 0.7.0",
   "pydot",
 ]
 dev = [
@@ -122,6 +122,9 @@ installer = "uv"
 
 [tool.uv]
 exclude-newer = "7 days"
+# scikit-hep-testdata is test data published by scikit-hep. The tests need the
+# HS3 v0.3 workspaces it ships, so its releases skip the cooldown.
+exclude-newer-package = { scikit-hep-testdata = false }
 
 [tool.pytest]
 minversion = "9.0"

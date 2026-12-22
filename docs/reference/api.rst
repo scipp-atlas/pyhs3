@@ -58,6 +58,7 @@ Base Classes
 
    base.Evaluable
    collections.HS3Item
+   collections.OptionallyNamedModel
    collections.NamedModel
    collections.NamedCollection
    context.Context

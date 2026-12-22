@@ -312,9 +312,16 @@ class Workspace(BaseModel):
             if not isinstance(prediction, HistFactoryPrediction):
                 continue
             named[prediction.name] = {}
-            for sample in prediction.samples:
-                for modifier in sample.modifiers:
-                    where = f"{prediction.name}/{sample.name}/{modifier.name}"
+            for i, sample in enumerate(prediction.samples):
+                for j, modifier in enumerate(sample.modifiers):
+                    # Names are optional; an unnamed one is shown by position.
+                    where = "/".join(
+                        [
+                            prediction.name,
+                            sample.name or f"#{i}",
+                            modifier.name or f"#{j}",
+                        ]
+                    )
                     constraints = modifier.constraints or [None] * len(
                         modifier.parameters
                     )

@@ -341,7 +341,7 @@ def _pyhf_interpcode(modifier: NormSysModifier | HistoSysModifier) -> str:
     if code is not None and code in allowed:
         return code
     msg = (
-        f"{modifier.type} modifier '{modifier.name}' has interpolation "
+        f"{modifier.type} modifier {modifier.label} has interpolation "
         f"{interpolation.model_dump()}, which no pyhf {modifier.type} interpolation code "
         f"({', '.join(allowed)}) gives"
     )
@@ -458,7 +458,7 @@ def _gauss_widths(
             or sigma is None
         ):
             msg = (
-                f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
+                f"{modifier.type} {modifier.label} in channel '{channel}': the "
                 f"constraint '{dist.name}' of '{parameter}' is not pyhf's Gauss, a "
                 f"gaussian_dist with mean '{parameter}' and a constant sigma"
             )
@@ -497,7 +497,7 @@ def _poisson_taus(
                 tau = lookup.value(factors[0])
         if tau is None:
             msg = (
-                f"{modifier.type} '{modifier.name}' in channel '{channel}': the "
+                f"{modifier.type} {modifier.label} in channel '{channel}': the "
                 f"constraint '{dist.name}' of '{parameter}' is neither pyhf's Gauss "
                 f"nor its Poisson, a poisson_continuous_dist with the product "
                 f"function of '{parameter}' and a constant tau as mean"
@@ -517,7 +517,7 @@ def _require_unit_gauss(
     """
     if _gauss_widths(modifier, lookup, channel) != [1.0]:
         msg = (
-            f"{modifier.type} '{modifier.name}' in channel '{channel}': pyhf "
+            f"{modifier.type} {modifier.label} in channel '{channel}': pyhf "
             f"constrains {modifier.type} with a gaussian_dist of sigma = 1"
         )
         raise ValueError(msg)
@@ -546,7 +546,7 @@ def _convert_modifier(
         name = registry.add_scalar("normfactor", modifier.parameter)
         if modifier.constraints and any(modifier.constraints):
             msg = (
-                f"normfactor '{modifier.name}' in channel '{channel}' names the "
+                f"normfactor {modifier.label} in channel '{channel}' names the "
                 f"constraint {next(c for c in modifier.constraints if c)!r}; "
                 f"pyhf's normfactor is "
                 f"unconstrained (lumi takes its constraint from the likelihood's "
@@ -578,7 +578,7 @@ def _convert_modifier(
     assert isinstance(modifier, ShapeFactorModifier)
     if not any(modifier.constraints or []):
         name = registry.add_per_bin(
-            "shapefactor", modifier.name, modifier.parameters, channel
+            "shapefactor", modifier.label, modifier.parameters, channel
         )
         return {"name": name, "type": "shapefactor", "data": None}
     # A constrained shapefactor is a pyhf shapesys (Poisson) or a
@@ -604,7 +604,7 @@ def _convert_modifier(
         ]
         auxdata = [1.0 if t is None else t for t in taus]
     name = registry.add_per_bin(
-        modifier_type, modifier.name, modifier.parameters, channel
+        modifier_type, modifier.label, modifier.parameters, channel
     )
     _observe(registry, name, modifier, lookup, auxdata)
     registry.parameters[name].auto_fixed.update(
@@ -659,7 +659,7 @@ def _lite_staterror(channel: _Channel, lookup: _Lookup) -> tuple[list[str], set[
             (w is None) != (pyhf == 0) for w, pyhf in zip(widths, width, strict=True)
         ) or (not np.allclose(given, width, rtol=_WIDTH_RTOL, atol=0.0)):
             msg = (
-                f"staterror '{modifier.name}' in channel '{channel.name}' has "
+                f"staterror {modifier.label} in channel '{channel.name}' has "
                 f"constraint widths {widths}, but pyhf derives {width.tolist()} "
                 f"from the samples' errors"
             )
@@ -679,12 +679,14 @@ def _convert_channel(
     )
     lite, lite_unconstrained = _lite_staterror(channel, lookup)
     samples: list[dict[str, Any]] = []
-    for sample in channel.dist.samples:
+    for sample, sample_name in zip(
+        channel.dist.samples, channel.dist.samples.labels(), strict=True
+    ):
         modifiers: list[dict[str, Any]] = []
         for modifier in sample.modifiers:
             if isinstance(modifier, StatErrorModifier):
                 name = registry.add_per_bin(
-                    "staterror", modifier.name, lite, channel.name, lite=True
+                    "staterror", modifier.label, lite, channel.name, lite=True
                 )
                 registry.parameters[name].auto_fixed.update(lite_unconstrained)
                 _observe(
@@ -709,12 +711,12 @@ def _convert_channel(
             log.debug(
                 "Dropping the errors of sample '%s' in channel '%s': it has no "
                 "staterror",
-                sample.name,
+                sample_name,
                 channel.name,
             )
         samples.append(
             {
-                "name": sample.name,
+                "name": sample_name,
                 "data": list(sample.data.contents),
                 "modifiers": modifiers,
             }
@@ -1101,6 +1103,8 @@ def to_hifa(
     ``histfactory_dist`` ``model_c``  channel and observation ``c`` (a name
                                       without ``model_`` is kept as is)
     analysis ``m``                    measurement ``m``
+    sample without a ``name``         sample ``sample_<i>``, ``i`` its position
+                                      (see :meth:`~pyhs3.distributions.histfactory.samples.Samples.labels`)
     modifier on parameter ``x``       modifier ``x``: pyhf correlates modifiers
                                       by name, HS3 by parameter, so the HS3
                                       modifier name is not used

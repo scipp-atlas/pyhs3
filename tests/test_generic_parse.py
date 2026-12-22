@@ -15,6 +15,7 @@ import pytest
 import sympy as sp
 from pydantic import ValidationError
 from pytensor import function
+from pytensor.graph.basic import equal_computations
 
 from pyhs3 import Workspace
 from pyhs3.exceptions import ExpressionEvaluationError, ExpressionParseError
@@ -255,6 +256,124 @@ class TestSymPyToPyTensor:
         test_values = [0, 1, -1, 100]
         for val in test_values:
             assert np.isclose(f(val), 42)
+
+
+class TestLiteralPrecision:
+    """Literals evaluate as the IEEE doubles they denote, in float64 at runtime (#498).
+
+    ROOT evaluates a generic expression in C++ double arithmetic; SymPy folding
+    or printing a literal with fewer digits gives a different float64.
+    """
+
+    @pytest.mark.parametrize(
+        ("expr_str", "expected"),
+        [
+            pytest.param("0.1 + 0.2", 0.1 + 0.2, id="sum"),
+            pytest.param("3 * 0.1", 3 * 0.1, id="product"),
+            pytest.param("1 / 10 + 2 / 10", 1 / 10 + 2 / 10, id="integer-division"),
+            pytest.param("2.0^0.5", np.sqrt(2.0), id="power"),
+            pytest.param(
+                "1.0000000000000002 - 1", 1.0000000000000002 - 1, id="cancellation"
+            ),
+            pytest.param("0.12345678901234567", 0.12345678901234567, id="long-literal"),
+            pytest.param("1.234E-7", 1.234e-7, id="exponent"),
+        ],
+    )
+    def test_literal_arithmetic_matches_float64(self, expr_str, expected):
+        """Literal arithmetic gives exactly the float64 result."""
+        result = sympy_to_pytensor(parse_expression(expr_str), [])
+
+        assert function([], result)() == expected
+
+    @pytest.mark.parametrize(
+        ("expr_str", "numpy_func"),
+        [
+            pytest.param("x + 0.1", lambda x: x + 0.1, id="sum"),
+            pytest.param(
+                "x - 1.0000000000000002",
+                lambda x: x - 1.0000000000000002,
+                id="difference",
+            ),
+            pytest.param(
+                "x * 0.12345678901234567",
+                lambda x: x * 0.12345678901234567,
+                id="long-literal",
+            ),
+            # the mass shift of the bbyy workspace's generic functions
+            pytest.param(
+                "125.4549269971924-125+x",
+                lambda x: 125.4549269971924 - 125 + x,
+                id="shift",
+            ),
+        ],
+    )
+    def test_literal_operand_is_exact(self, expr_str, numpy_func):
+        """One operation on a parameter and a literal is exactly that float64 operation.
+
+        Division is not among them: PyTensor itself rewrites ``x / c`` into
+        ``x * (1 / c)`` for a constant ``c``. Nor is a power: ``pow`` is not
+        correctly rounded, and PyTensor's C ``pow`` and numpy's can differ by
+        one unit in the last place.
+        """
+        x = pt.dvector("x")
+        values = np.random.default_rng(498).uniform(0.0, 10.0, size=100)
+
+        result = sympy_to_pytensor(parse_expression(expr_str), [x])
+
+        np.testing.assert_array_equal(function([x], result)(values), numpy_func(values))
+
+    def test_mixed_expression_matches_numpy(self):
+        """Parameters and literals together give numpy's float64 value."""
+        x = pt.dvector("x")
+        y = pt.dvector("y")
+        rng = np.random.default_rng(498)
+        x_values = rng.uniform(0.5, 2.0, size=100)
+        y_values = rng.uniform(0.5, 2.0, size=100)
+
+        expr = parse_expression("0.1 * x^2.5 - 3.7 / y + exp(-0.25 * x) + 1e-3")
+        result = sympy_to_pytensor(expr, [x, y])
+
+        np.testing.assert_allclose(
+            function([x, y], result)(x_values, y_values),
+            0.1 * x_values**2.5 - 3.7 / y_values + np.exp(-0.25 * x_values) + 1e-3,
+            rtol=1e-15,
+            atol=0.0,
+        )
+
+    def test_literals_are_not_dependencies(self):
+        """Dependency detection finds the parameters and none of the literals."""
+        expr = parse_expression("2.5 * x + 0.1 / y - 3")
+
+        assert analyze_sympy_expr(expr)["independent_vars"] == {
+            sp.Symbol("x"),
+            sp.Symbol("y"),
+        }
+
+    @pytest.mark.parametrize(
+        "expr_str",
+        [
+            pytest.param("125.44268366875114-125+mH", id="literals"),
+            pytest.param("a + b + c", id="parameters"),
+        ],
+    )
+    def test_graph_does_not_depend_on_parse_history(self, expr_str, monkeypatch):
+        """The same expression gives the same graph however many Dummies SymPy made before.
+
+        The order of the terms decides the order of the float64 operations.
+        ``Dummy._count`` is SymPy's count of the Dummies made so far; crossing
+        a power of ten (99 to 100) changes how Dummy names sort as strings.
+        """
+        expr = parse_expression(expr_str)
+        names = sorted(str(s) for s in analyze_sympy_expr(expr)["independent_vars"])
+        graphs = []
+        for count in (40, 98, 99, 998):
+            monkeypatch.setattr(sp.Dummy, "_count", count)
+            variables = [pt.dscalar(name) for name in names]
+            graphs.append((sympy_to_pytensor(expr, variables), variables))
+
+        first, first_variables = graphs[0]
+        for graph, variables in graphs[1:]:
+            assert equal_computations([first], [graph], first_variables, variables)
 
 
 class TestElementwiseMinMax:
@@ -597,7 +716,7 @@ class TestSymPyNamespaceClash:
         expr = parse_expression(f"1 + {name}")
 
         # The colliding name must become a free symbol, not a bound function.
-        assert expr.free_symbols == {sp.Symbol(name)}
+        assert analyze_sympy_expr(expr)["independent_vars"] == {sp.Symbol(name)}
         assert expr.atoms(sp.Function) == set()
 
     @pytest.mark.parametrize(
@@ -746,7 +865,12 @@ class TestExpressionCodeInjection:
                 "gamma": sp.Symbol("gamma"),
             },
         )
-        assert parse_expression(expr_str) == expected
+        expr = parse_expression(expr_str)
+        # Each literal is a Dummy named by its text, which SymPy reads as a number.
+        literals = {
+            literal: sp.sympify(literal.name) for literal in expr.atoms(sp.Dummy)
+        }
+        assert expr.xreplace(literals) == expected
 
 
 def _evaluate(expr_str, **values):

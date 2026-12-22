@@ -29,7 +29,7 @@ DOCUMENT_HS3_VERSION: ContextVar[str | None] = ContextVar(
 )
 
 
-class HS3Model(BaseModel):
+class HS3Item(BaseModel):
     """Base of the component types an HS3 document can contain.
 
     Each type records in :attr:`hs3_since` the HS3 version that introduced it.
@@ -48,7 +48,7 @@ class HS3Model(BaseModel):
     hs3_since: ClassVar[str] = "0.3"
 
     @model_validator(mode="after")
-    def _check_hs3_since(self) -> HS3Model:
+    def _check_hs3_since(self) -> HS3Item:
         declared = DOCUMENT_HS3_VERSION.get()
         if declared is None:
             return self
@@ -61,7 +61,7 @@ class HS3Model(BaseModel):
         return self
 
 
-class NamedModel(HS3Model, ABC):
+class NamedModel(HS3Item, ABC):
     """ABC for objects that have a name attribute."""
 
     name: str = Field(..., repr=True)

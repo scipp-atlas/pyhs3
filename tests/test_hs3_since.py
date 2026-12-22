@@ -22,7 +22,7 @@ import pytest
 from pydantic import ValidationError, ValidationInfo, field_validator
 
 from pyhs3 import Workspace, metadata
-from pyhs3.collections import DOCUMENT_HS3_VERSION, HS3Model
+from pyhs3.collections import DOCUMENT_HS3_VERSION, HS3Item
 from pyhs3.distributions import GaussianDist
 from pyhs3.distributions.histfactory.modifiers import NormSysModifier
 from pyhs3.exceptions import WorkspaceValidationError
@@ -126,10 +126,10 @@ def test_supported_versions():
 
 
 def test_every_component_starts_at_0_3():
-    assert HS3Model.hs3_since == "0.3"
-    assert issubclass(GaussianDist, HS3Model)
-    assert issubclass(NormSysModifier, HS3Model)
-    assert issubclass(Likelihood, HS3Model)
+    assert HS3Item.hs3_since == "0.3"
+    assert issubclass(GaussianDist, HS3Item)
+    assert issubclass(NormSysModifier, HS3Item)
+    assert issubclass(Likelihood, HS3Item)
     assert GaussianDist.hs3_since == "0.3"
 
 

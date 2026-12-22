@@ -125,7 +125,7 @@ class Workspace(BaseModel):
         """Validate the document with its HS3 version in force.
 
         Each component checks its type against the version as pydantic builds
-        it (:class:`~pyhs3.collections.HS3Model`). The version is read from
+        it (:class:`~pyhs3.collections.HS3Item`). The version is read from
         the input before the metadata is validated, so only a supported
         version string is set; otherwise the metadata fails validation.
         Resetting the token restores the version of an enclosing workspace.

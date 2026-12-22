@@ -13,7 +13,7 @@ from sphinx.environment import BuildEnvironment
 from sphinx.ext import intersphinx
 from sphinx.util.typing import restify
 
-from pyhs3.collections import HS3Model
+from pyhs3.collections import HS3Item
 from pyhs3.metadata import SUPPORTED_HS3_VERSIONS, hs3_version_key
 
 project = "pyhs3"
@@ -275,7 +275,7 @@ def _hs3_since_note(
     after the summary paragraph, above the field tables that
     sphinxcontrib-pydantic appends.
     """
-    if what != "class" or not (isinstance(obj, type) and issubclass(obj, HS3Model)):
+    if what != "class" or not (isinstance(obj, type) and issubclass(obj, HS3Item)):
         return
     if hs3_version_key(obj.hs3_since) > hs3_version_key(SUPPORTED_HS3_VERSIONS[0]):
         end = lines.index("") if "" in lines else len(lines)

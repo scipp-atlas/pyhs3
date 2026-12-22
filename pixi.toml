@@ -6,6 +6,11 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"]
 preview = ["pixi-build"]
 exclude-newer = "7d"
 
+# scikit-hep-testdata is test data published by scikit-hep. The tests need the
+# HS3 v0.3 workspaces it ships, so its releases skip the cooldown.
+[exclude-newer]
+scikit-hep-testdata = "0d"
+
 [dependencies]
 pyhs3 = { path = "./" }
 
@@ -67,7 +72,7 @@ pytest = ">=9"
 pytest-cov = ">=3"
 pytest-xdist = ">=3"
 pyhf = ">=0.7.6"
-scikit-hep-testdata = ">=0.6.2"
+scikit-hep-testdata = ">=0.7.0"
 pydot = "*"
 graphviz = "*"
 

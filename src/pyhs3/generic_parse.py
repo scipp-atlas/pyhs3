@@ -299,23 +299,34 @@ def sympy_to_pytensor(
             "ge": pt.math.ge,
         }
 
-        # Convert variable names to SymPy symbols
-        sympy_vars = {var.name: sp.Symbol(var.name) for var in variables}
+        # The literals in the order they were parsed, which is their order
+        # in the expression text.
+        literals = sorted(
+            sympy_expr.atoms(sp.Dummy), key=lambda literal: literal.dummy_index
+        )
         # lambdify binds each symbol of the expression by its name in the
         # namespace of the generated code, where a parameter named like a
-        # function or constant there (``lt``, ``pi``) would shadow it; a Dummy
-        # stands in for each symbol so that no name clashes.
-        dummies = {symbol: sp.Dummy(name) for name, symbol in sympy_vars.items()}
+        # function or constant there (``lt``, ``pi``) would shadow it; a symbol
+        # named by its position stands in for each parameter and literal so
+        # that no name clashes. Not a Dummy: lambdify names a Dummy by SymPy's
+        # global count of Dummies and orders the terms of a sum by name, so
+        # the order of the float64 operations would depend on how many
+        # Dummies SymPy made before.
+        arguments = {
+            symbol: sp.Symbol(f"_{position}")
+            for position, symbol in enumerate(
+                [*(sp.Symbol(var.name) for var in variables), *literals]
+            )
+        }
 
         # Log the expression for debugging
         analyze_sympy_expr(sympy_expr)
 
         # Convert SymPy expression to a PyTensor-compatible function. SymPy
         # prints its constants pi and E as ``pi`` and ``e``.
-        literals = list(sympy_expr.atoms(sp.Dummy))
         pytensor_func = sp.lambdify(
-            [*dummies.values(), *literals],
-            sympy_expr.xreplace(dummies),
+            list(arguments.values()),
+            sympy_expr.xreplace(arguments),
             modules={
                 "pi": math.pi,
                 "e": math.e,

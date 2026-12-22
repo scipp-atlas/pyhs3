@@ -15,6 +15,7 @@ import pytest
 import sympy as sp
 from pydantic import ValidationError
 from pytensor import function
+from pytensor.graph.basic import equal_computations
 
 from pyhs3 import Workspace
 from pyhs3.exceptions import ExpressionEvaluationError, ExpressionParseError
@@ -347,6 +348,32 @@ class TestLiteralPrecision:
             sp.Symbol("x"),
             sp.Symbol("y"),
         }
+
+    @pytest.mark.parametrize(
+        "expr_str",
+        [
+            pytest.param("125.44268366875114-125+mH", id="literals"),
+            pytest.param("a + b + c", id="parameters"),
+        ],
+    )
+    def test_graph_does_not_depend_on_parse_history(self, expr_str, monkeypatch):
+        """The same expression gives the same graph however many Dummies SymPy made before.
+
+        The order of the terms decides the order of the float64 operations.
+        ``Dummy._count`` is SymPy's count of the Dummies made so far; crossing
+        a power of ten (99 to 100) changes how Dummy names sort as strings.
+        """
+        expr = parse_expression(expr_str)
+        names = sorted(str(s) for s in analyze_sympy_expr(expr)["independent_vars"])
+        graphs = []
+        for count in (40, 98, 99, 998):
+            monkeypatch.setattr(sp.Dummy, "_count", count)
+            variables = [pt.dscalar(name) for name in names]
+            graphs.append((sympy_to_pytensor(expr, variables), variables))
+
+        first, first_variables = graphs[0]
+        for graph, variables in graphs[1:]:
+            assert equal_computations([first], [graph], first_variables, variables)
 
 
 class TestElementwiseMinMax:

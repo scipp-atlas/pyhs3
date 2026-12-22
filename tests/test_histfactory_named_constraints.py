@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections import Counter
 
 import numpy as np
 import pytensor
@@ -20,7 +21,8 @@ from pydantic import ValidationError
 from scipy.stats import norm
 
 from pyhs3 import Workspace
-from pyhs3.distributions import HistFactoryDistChannel
+from pyhs3.distributions import ArrayDist, HistFactoryDistChannel
+from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.modifiers import (
     HistoSysModifier,
     NormFactorModifier,
@@ -29,6 +31,7 @@ from pyhs3.distributions.histfactory.modifiers import (
     StatErrorModifier,
 )
 from pyhs3.exceptions import WorkspaceValidationError
+from pyhs3.functions import Functions
 
 CODE4 = {"type": "mult", "in": "poly6", "out": "exp"}
 NORMSYS_DATA = {"hi": 1.1, "lo": 0.9}
@@ -818,3 +821,56 @@ class TestShapeSysAlias:
                 ws = _workspace([_channel([modifier])], [], [], values)
             logs.append(_log_prob(ws))
         assert logs[0] == pytest.approx(logs[1], rel=1e-12)
+
+
+SHIFTED_ALPHAS = {
+    **GAUSS_ALPHAS,
+    "components": [{"x": "nom_alpha", "mean": "shift"}],
+}
+
+
+class TestNameIndexOncePerValidation:
+    """Validation walks the names of the workspace through one index per pass."""
+
+    def test_load_reads_internal_nodes_once_per_distribution(self, monkeypatch):
+        """Loading builds the name index once, not once per check that walks it."""
+        calls: Counter[str] = Counter()
+
+        def counted(method):
+            def wrapper(self):
+                calls[self.name] += 1
+                return method(self)
+
+            return wrapper
+
+        for cls in (HistFactoryPrediction, ArrayDist):
+            monkeypatch.setattr(
+                cls, "get_internal_nodes", counted(cls.get_internal_nodes)
+            )
+
+        _workspace(
+            [_channel([NAMED_ARRAY_NORMSYS], name) for name in ("SR", "CR", "VR")],
+            [GAUSS_ALPHAS],
+            ["alpha_constraints"],
+            {"alpha": 0.0, "nom_alpha": 0.0},
+        )
+        assert calls == {"SR": 1, "CR": 1, "VR": 1, "alpha_constraints": 1}
+
+    def test_revalidation_sees_an_edited_workspace(self):
+        """An index built in one validation pass is not reused after an edit."""
+        ws = _workspace(
+            [_channel([NAMED_ARRAY_NORMSYS])],
+            [SHIFTED_ALPHAS],
+            ["alpha_constraints"],
+            {"alpha": 0.0, "nom_alpha": 0.0},
+            functions=[{"name": "shift", "type": "sum", "summands": ["alpha"]}],
+        )
+        ws._resolve_foreign_keys()
+        ws.functions = Functions(
+            [{"name": "shift", "type": "sum", "summands": ["alpha", "x_SR"]}]
+        )
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"aux distribution 'alpha_constraints\[nom_alpha\]' refers to 'x_SR'",
+        ):
+            ws._resolve_foreign_keys()

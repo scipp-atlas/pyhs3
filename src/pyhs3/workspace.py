@@ -6,8 +6,8 @@ import logging
 import os
 import sys
 from collections import Counter
-from collections.abc import Iterable
-from functools import singledispatchmethod
+from collections.abc import Iterable, Mapping
+from functools import partial, singledispatchmethod
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,7 +16,7 @@ from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
-from pyhs3.base import HasInternalNodes
+from pyhs3.base import Evaluable, HasInternalNodes
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
@@ -25,7 +25,7 @@ from pyhs3.distributions import (
     Distributions,
     HistFactoryDistChannel,
 )
-from pyhs3.distributions.composite import pairs_of
+from pyhs3.distributions.composite import ReferencedNames, pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
@@ -184,20 +184,23 @@ class Workspace(BaseModel):
         # their factors
         count = len(errors)
         self._resolve_combined_components(errors)
+        referenced_names = self._reference_walk()
         try:
             self._validate_selection_columns()
             for dist in self.distributions or []:
                 if isinstance(dist, ArrayDist):
-                    dist.check_parameter_dependencies(self._referenced_names)
+                    dist.check_parameter_dependencies(referenced_names)
         except ValueError as exc:
             errors.append(str(exc))
         factorable: list[Likelihood] = []
         if len(errors) == count:
             for likelihood in resolved:
                 try:
-                    factored = self._factor_likelihood(likelihood)
+                    factored = self._factor_likelihood(likelihood, referenced_names)
                     factored.validate_unique_axis_names(self)
-                    self._check_aux_distributions_use_no_data(factored)
+                    self._check_aux_distributions_use_no_data(
+                        factored, referenced_names
+                    )
                 except (TypeError, ValueError) as exc:
                     errors.append(str(exc))
                 else:
@@ -206,7 +209,7 @@ class Workspace(BaseModel):
         # Validate the constraints the HistFactory modifiers name, counted
         # on the likelihoods whose pairings are valid
         try:
-            self._validate_histfactory_constraints(factorable)
+            self._validate_histfactory_constraints(factorable, referenced_names)
         except ValueError as exc:
             errors.append(str(exc))
 
@@ -244,7 +247,9 @@ class Workspace(BaseModel):
                 resolved.append(ref)
         return resolved
 
-    def _validate_histfactory_constraints(self, likelihoods: list[Likelihood]) -> None:
+    def _validate_histfactory_constraints(
+        self, likelihoods: list[Likelihood], referenced_names: ReferencedNames
+    ) -> None:
         """Check the constraints the HistFactory modifiers name.
 
         HS3 v0.3
@@ -256,7 +261,8 @@ class Workspace(BaseModel):
         likelihood containing the HistFactory model must have each named
         constraint "contribute a factor exactly once"; ``likelihoods`` are
         the likelihoods of the workspace whose pairings are valid
-        (:meth:`_factor_likelihood`).
+        (:meth:`_factor_likelihood`), and ``referenced_names`` walks the
+        workspace (:meth:`_reference_walk`).
 
         Raises:
             ValueError: For a constraint that is no distribution of the
@@ -299,14 +305,17 @@ class Workspace(BaseModel):
                             )
                             raise ValueError(msg)
         for likelihood in likelihoods:
-            self._check_constraints_listed_once(likelihood, named)
+            self._check_constraints_listed_once(likelihood, named, referenced_names)
 
-    def _referenced_names(self, roots: Iterable[str]) -> list[str]:
-        """Names ``roots`` refer to, directly or through other components, roots included.
+    def _reference_walk(self) -> ReferencedNames:
+        """:meth:`_referenced_names` over the components of the workspace as it is.
 
-        Returns the names in the order of a depth-first walk, each once. The
-        walk passes through the distributions a component holds as internal
-        nodes, such as the factors of an ``array_dist``.
+        Builds the map from name to component once, for every walk of one
+        operation, such as a validation pass. The map holds the functions,
+        the distributions, and the distributions a component holds as
+        internal nodes, such as the factors of an ``array_dist``. The
+        workspace can be edited in place, so an operation builds its own
+        walk and does not keep it.
         """
         distributions = self.distributions or Distributions()
         components = {
@@ -323,6 +332,16 @@ class Workspace(BaseModel):
                 ),
             ]
         }
+        return partial(self._referenced_names, components)
+
+    @staticmethod
+    def _referenced_names(
+        components: Mapping[str, Evaluable], roots: Iterable[str]
+    ) -> list[str]:
+        """Names ``roots`` refer to, directly or through ``components``, roots included.
+
+        Returns the names in the order of a depth-first walk, each once.
+        """
         seen: dict[str, None] = {}
         pending = list(roots)
         while pending:
@@ -335,7 +354,10 @@ class Workspace(BaseModel):
         return list(seen)
 
     def _check_constraints_listed_once(
-        self, likelihood: Likelihood, named: dict[str, dict[str, str]]
+        self,
+        likelihood: Likelihood,
+        named: dict[str, dict[str, str]],
+        referenced_names: ReferencedNames,
     ) -> None:
         """Require each constraint the likelihood's HistFactory models name once.
 
@@ -364,7 +386,7 @@ class Workspace(BaseModel):
                 if not isinstance(distributions[name], CombinedDist)
             ]
         )
-        for name in self._referenced_names(roots):
+        for name in referenced_names(roots):
             for constraint, where in named.get(name, {}).items():
                 count = counts[constraint]
                 if count == 1:
@@ -408,7 +430,9 @@ class Workspace(BaseModel):
                     names.extend(dict.fromkeys(name for name, _ in memo))
         return names
 
-    def _check_aux_distributions_use_no_data(self, likelihood: Likelihood) -> None:
+    def _check_aux_distributions_use_no_data(
+        self, likelihood: Likelihood, referenced_names: ReferencedNames
+    ) -> None:
         """Require the auxiliary distributions to refer to no axis of the data.
 
         HS3 v0.3
@@ -432,7 +456,7 @@ class Workspace(BaseModel):
             # The factors of an array_dist are no top-level distributions, so
             # the walk starts from what each refers to.
             roots = [aux] if isinstance(aux, str) else sorted(aux.parameters)
-            used = [name for name in self._referenced_names(roots) if name in axes]
+            used = [name for name in referenced_names(roots) if name in axes]
             if used:
                 msg = (
                     f"Likelihood '{likelihood.name}': aux distribution '{aux_name}' "
@@ -528,7 +552,9 @@ class Workspace(BaseModel):
                         )
                         raise ValueError(msg)
 
-    def _factor_likelihood(self, likelihood: Likelihood) -> Likelihood:
+    def _factor_likelihood(
+        self, likelihood: Likelihood, referenced_names: ReferencedNames | None = None
+    ) -> Likelihood:
         """The likelihood with its combined and array distributions replaced by their factors.
 
         HS3 v0.3, Composition of factors
@@ -540,7 +566,9 @@ class Workspace(BaseModel):
         Union composition applies within a listed distribution, not across
         the terms of the likelihood (section 2.4), so a term listed twice
         still enters twice. Every other pair, and every other aux
-        distribution, is kept as it is.
+        distribution, is kept as it is. ``referenced_names`` walks the
+        workspace (:meth:`_reference_walk`); without it, the call builds its
+        own walk.
 
         Raises:
             TypeError: For a combined_dist listed in ``aux_distributions``,
@@ -557,6 +585,8 @@ class Workspace(BaseModel):
                 )
                 raise TypeError(msg)
             aux.extend(dist.factors if isinstance(dist, ArrayDist) else [dist])
+        if referenced_names is None:
+            referenced_names = self._reference_walk()
         update: dict[str, Any] = {
             "aux_distributions": None if likelihood.aux_distributions is None else aux
         }
@@ -568,7 +598,7 @@ class Workspace(BaseModel):
                 strict=True,
             ):
                 if isinstance(dist, CombinedDist):
-                    pairs.extend(dist.factor_pairs(datum, self._referenced_names))
+                    pairs.extend(dist.factor_pairs(datum, referenced_names))
                 else:
                     pairs.extend(pairs_of(dist, datum))
             update["distributions"] = [dist for dist, _ in pairs]

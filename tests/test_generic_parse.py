@@ -298,7 +298,6 @@ class TestLiteralPrecision:
                 lambda x: x * 0.12345678901234567,
                 id="long-literal",
             ),
-            pytest.param("x^2.5", lambda x: x**2.5, id="power"),
             # the mass shift of the bbyy workspace's generic functions
             pytest.param(
                 "125.4549269971924-125+x",
@@ -311,7 +310,9 @@ class TestLiteralPrecision:
         """One operation on a parameter and a literal is exactly that float64 operation.
 
         Division is not among them: PyTensor itself rewrites ``x / c`` into
-        ``x * (1 / c)`` for a constant ``c``.
+        ``x * (1 / c)`` for a constant ``c``. Nor is a power: ``pow`` is not
+        correctly rounded, and PyTensor's C ``pow`` and numpy's can differ by
+        one unit in the last place.
         """
         x = pt.dvector("x")
         values = np.random.default_rng(498).uniform(0.0, 10.0, size=100)

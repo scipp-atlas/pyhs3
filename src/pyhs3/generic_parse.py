@@ -27,9 +27,14 @@ Python spellings ``**`` and ``x if c else y`` and the v0.2 ternary ``c ? x : y``
 A comparison chain such as ``a < b < c`` also fails to parse; write
 ``a < b && b < c``.
 
+Each numeric literal parses to a SymPy ``Dummy`` named by its text, which
+SymPy prints with a leading ``_``. :func:`sympy_to_pytensor` evaluates it as
+the nearest float64, so that arithmetic on literals happens in float64, as
+in ROOT, and not in SymPy.
+
 >>> from pyhs3.generic_parse import parse_expression
 >>> parse_expression("ifelse(x > 0, x^2, 0)")
-ifelse(gt(x, 0), x**2, 0)
+ifelse(gt(x, _0), x**_2, _0)
 """
 
 from __future__ import annotations
@@ -131,8 +136,10 @@ def analyze_sympy_expr(sympy_expr: sp.Expr) -> dict[str, Any]:
         and ``'dependent_vars'`` (the set of dependent variables, as
         functions).
     """
-    # Independent variables (symbols in the expression)
-    independent_vars = sympy_expr.free_symbols
+    # Independent variables (symbols in the expression); a Dummy is a literal
+    independent_vars = {
+        symbol for symbol in sympy_expr.free_symbols if not isinstance(symbol, sp.Dummy)
+    }
 
     # Dependent variables (functions of symbols)
     dependent_vars = sympy_expr.atoms(sp.Function)
@@ -179,7 +186,8 @@ def _float64_literals(func: Callable[..., Any]) -> Callable[..., Any]:
     """Wrap ``func`` so each numeric literal argument becomes a float64 constant.
 
     PyTensor infers int8 or float32 for a number those represent exactly (``2``,
-    ``1.5``), so ``sqrt(2)`` would otherwise evaluate in float32. The boolean
+    ``1.5``), so a number SymPy computes itself, such as the ``0`` of
+    ``sqrt(x - x)``, would otherwise evaluate in a narrower type. The boolean
     literals ``TRUE`` and ``FALSE`` become bool constants instead, so that the
     logical operators accept them.
     """
@@ -304,8 +312,9 @@ def sympy_to_pytensor(
 
         # Convert SymPy expression to a PyTensor-compatible function. SymPy
         # prints its constants pi and E as ``pi`` and ``e``.
+        literals = list(sympy_expr.atoms(sp.Dummy))
         pytensor_func = sp.lambdify(
-            list(dummies.values()),
+            [*dummies.values(), *literals],
             sympy_expr.xreplace(dummies),
             modules={
                 "pi": math.pi,
@@ -318,7 +327,13 @@ def sympy_to_pytensor(
         )
 
         # Apply the function to PyTensor variables
-        result = pytensor_func(*variables)
+        result = pytensor_func(
+            *variables,
+            *(
+                pt.constant(float(literal.name), dtype="float64")
+                for literal in literals
+            ),
+        )
 
         # Handle case where result is a constant (not a PyTensor variable);
         # float64 explicitly, since PyTensor infers float32 or int8 for a
@@ -341,7 +356,12 @@ class _ToSymPy(Transformer[Token, sp.Basic]):
     """Build the SymPy expression of each rule of ``generic_expression.lark``."""
 
     def number(self, token: Token) -> sp.Basic:
-        return sp.Integer(token) if token.isdigit() else sp.Float(token)
+        # A literal is a Dummy named by its text, which ``sympy_to_pytensor``
+        # binds to the nearest float64. As a SymPy number it would be folded
+        # with other literals in SymPy's arithmetic and printed by ``lambdify``
+        # with 15 digits, which can both give a value other than float64
+        # arithmetic gives.
+        return sp.Dummy(token)
 
     def name(self, token: Token) -> sp.Basic:
         if token in _FUNCTIONS:

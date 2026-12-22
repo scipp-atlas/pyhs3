@@ -406,6 +406,11 @@ class TestGenericFunction:
         assert func.expression_str == "sin(x) * cos(y)"
         assert set(func.parameters) == {"x", "y"}
 
+    def test_generic_function_literals_are_not_parameters(self):
+        """The literals of an expression are not parameters of the function."""
+        func = GenericFunction(name="test_generic", expression="2.5 * x + 0.1 / y - 3")
+        assert func.parameters == {"x", "y"}
+
     @pytest.mark.parametrize(
         ("expression", "x_val", "expected"),
         [

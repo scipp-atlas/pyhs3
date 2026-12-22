@@ -7,10 +7,14 @@ including validation and access methods.
 
 from __future__ import annotations
 
+from typing import Any, ClassVar
+
 import pytensor.tensor as pt
 import pytest
 from pydantic import ValidationError
 
+from pyhs3 import Workspace
+from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.parameter_points import ParameterPoint, ParameterPoints, ParameterSet
 
 
@@ -244,3 +248,101 @@ class TestParameterPoints:
 
         set_names = [param_set.name for param_set in param_points]
         assert set_names == ["set1", "set2"]
+
+
+def workspace_with_init(
+    axes: list[dict[str, Any]], value: float | str
+) -> dict[str, Any]:
+    """A workspace whose analysis takes ``mu = value`` from its init.
+
+    The analysis's domain has a continuous axis ``sigma`` and the ``axes``.
+    """
+    return {
+        "metadata": {"hs3_version": "0.3"},
+        "distributions": [
+            {
+                "name": "g",
+                "type": "gaussian_dist",
+                "x": "x",
+                "mean": "mean",
+                "sigma": "sigma",
+            }
+        ],
+        "domains": [
+            {
+                "name": "d",
+                "type": "product_domain",
+                "axes": [{"name": "sigma", "min": 0.1, "max": 5.0}, *axes],
+            }
+        ],
+        "likelihoods": [{"name": "L", "distributions": ["g"], "data": [1.5]}],
+        "analyses": [{"name": "A", "likelihood": "L", "domains": ["d"], "init": "p"}],
+        "parameter_points": [
+            {
+                "name": "p",
+                "parameters": [
+                    {"name": "sigma", "value": 1.0},
+                    {"name": "mu", "value": value},
+                ],
+            }
+        ],
+    }
+
+
+class TestCategoricalValues:
+    """A string value must be a category of the categorical axis of its name.
+
+    HS3 v0.3, Parameter points
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.6_parameter_points.md):
+    "A string value must be one of the ``categories`` of a categorical axis
+    of the same name in the domain(s) the parameter point is used with, e.g.
+    the ``domains`` of an analysis that references it as ``init``".
+    """
+
+    CATEGORICAL: ClassVar[dict[str, Any]] = {"name": "mu", "categories": ["SR", "CR"]}
+
+    def test_category_loads(self):
+        ws = Workspace(**workspace_with_init([self.CATEGORICAL], "SR"))
+        assert ws.parameter_points["p"]["mu"].value == "SR"
+
+    def test_unknown_category_raises(self):
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Analysis 'A'.*'p'.*'mu'.*'VR'.*categories \['SR', 'CR'\]",
+        ):
+            Workspace(**workspace_with_init([self.CATEGORICAL], "VR"))
+
+    @pytest.mark.parametrize(
+        "mu_axis",
+        [
+            pytest.param({"name": "mu", "min": 0.0, "max": 10.0}, id="continuous"),
+            pytest.param(
+                {"name": "mu", "min": 0.0, "max": 10.0, "nbins": 5}, id="binned"
+            ),
+            pytest.param({"name": "mu", "value": 1.0}, id="fixed"),
+        ],
+    )
+    def test_string_on_other_axis_raises(self, mu_axis):
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Analysis 'A'.*'p'.*'mu'.*'SR'.*not a categorical axis",
+        ):
+            Workspace(**workspace_with_init([mu_axis], "SR"))
+
+    def test_string_without_axis_raises(self):
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Analysis 'A'.*'p'.*'mu'.*'SR'.*no categorical axis",
+        ):
+            Workspace(**workspace_with_init([], "SR"))
+
+    @pytest.mark.parametrize(
+        "axes",
+        [
+            pytest.param([{"name": "mu", "min": 0.0, "max": 10.0}], id="continuous"),
+            pytest.param([], id="no-axis"),
+        ],
+    )
+    def test_number_loads(self, axes):
+        ws = Workspace(**workspace_with_init(axes, 2.0))
+        assert ws.parameter_points["p"]["mu"].value == 2.0

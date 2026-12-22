@@ -791,14 +791,25 @@ def _config_entry(
     ``auxdata`` and ``sigmas``, which pyhf requires.
 
     Raises:
-        ValueError: For bounds that are open (or, for ``lumi``, missing), a
-            per-bin parameter whose bins are only partly ``const`` (other
-            than bins pyhf fixes itself), or a constraint ``x`` the analysis
-            does not hold constant.
+        ValueError: For a categorical (string) value, bounds that are open
+            (or, for ``lumi``, missing), a per-bin parameter whose bins are
+            only partly ``const`` (other than bins pyhf fixes itself), or a
+            constraint ``x`` the analysis does not hold constant.
     """
     defaults = _DEFAULTS[parameter.modifier_type]
     hs3_names = parameter.hs3_names(name)
     default_init = lumi[0] if lumi is not None else defaults.init
+    for hs3_name in hs3_names:
+        value = points[hs3_name].value if hs3_name in points else None
+        if isinstance(value, str):
+            msg = (
+                f"Parameter '{hs3_name}' has the categorical value {value!r} in "
+                f"the parameter point of analysis '{analysis}', but pyhf has no "
+                "categorical parameters"
+            )
+            # A value pyhf cannot represent, raised like the other
+            # unconvertible parameters of this function.
+            raise ValueError(msg)  # noqa: TRY004
     inits = [float(points[n].value) if n in points else default_init for n in hs3_names]
     ranges: list[tuple[float, float]] = []
     for hs3_name in hs3_names:

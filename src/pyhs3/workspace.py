@@ -732,8 +732,52 @@ class Workspace(BaseModel):
                 errors,
             )
             analysis.domains = Domains(cast(list[DomainType], resolved))
+            self._check_categorical_values(analysis, errors)
         else:
             errors.append(f"Analysis '{analysis.name}' references unknown domains")
+
+    def _check_categorical_values(self, analysis: Analysis, errors: list[str]) -> None:
+        """Check the string values of an analysis's init against its domains.
+
+        HS3 v0.3, Parameter points
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.6_parameter_points.md):
+        "A string value must be one of the ``categories`` of a categorical
+        axis of the same name in the domain(s) the parameter point is used
+        with, e.g. the ``domains`` of an analysis that references it as
+        ``init``".
+        """
+        if analysis.init is None or self.parameter_points is None:
+            return
+        init = self.parameter_points.get(analysis.init)
+        # An unknown init is reported when the analysis's model is built.
+        if init is None:
+            return
+        axes = {
+            axis.name: axis
+            for domain in cast(Domains, analysis.domains)
+            for axis in domain.axes
+        }
+        for point in init:
+            if not isinstance(point.value, str):
+                continue
+            axis = axes.get(point.name)
+            where = (
+                f"Analysis '{analysis.name}': parameter point '{init.name}' gives "
+                f"'{point.name}' the string value {point.value!r}"
+            )
+            if axis is None:
+                errors.append(
+                    f"{where}, but its domains have no categorical axis '{point.name}'"
+                )
+            elif not isinstance(axis, CategoricalAxis):
+                errors.append(
+                    f"{where}, but '{point.name}' is not a categorical axis in its domains"
+                )
+            elif point.value not in axis.categories:
+                errors.append(
+                    f"{where}, which is not one of the categories "
+                    f"{axis.categories} of '{point.name}'"
+                )
 
     @classmethod
     def load(

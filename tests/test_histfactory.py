@@ -320,6 +320,54 @@ class TestHistFactoryExpression:
         assert isinstance(result, (float, np.floating, np.ndarray))
 
 
+class TestNormSysNonPositiveLo:
+    """A ``normsys`` with ``lo <= 0`` gives a finite channel log-probability.
+
+    The HS3 v0.3 ``{mult, poly6, exp}`` response takes ``log t := 0`` for
+    ``t <= 0``, so the interior of ``|alpha| < 1`` is finite and the yield is
+    the nominal at ``alpha = 0``.
+    """
+
+    @pytest.mark.parametrize("lo", [0.0, -0.2], ids=["lo_zero", "lo_negative"])
+    def test_log_prob_and_gradient_are_finite(self, lo):
+        samples = [
+            {
+                "name": "background",
+                "data": {"contents": [20.0, 30.0], "errors": [1.0, 1.0]},
+                "modifiers": [
+                    {
+                        "name": "bkg_norm",
+                        "type": "normsys",
+                        "interpolation": {"type": "mult", "in": "poly6", "out": "exp"},
+                        "parameters": ["bkg_norm"],
+                        "data": {"hi": 1.1, "lo": lo},
+                    }
+                ],
+            },
+        ]
+        dist = HistFactoryDistChannel(
+            name="SR",
+            axes=[{"name": "x", "min": 0.0, "max": 2.0, "nbins": 2}],
+            samples=samples,
+        )
+
+        bkg_norm = pt.dscalar("bkg_norm")
+        observed = pt.dvector("SR_observed")
+        context = Context({"bkg_norm": bkg_norm, "SR_observed": observed})
+        log_prob = dist.log_expression(context)
+        evaluate = function(
+            [bkg_norm, observed],
+            [dist.expected_rates(context), log_prob, pt.grad(log_prob, bkg_norm)],
+        )
+
+        rates, _, _ = evaluate(0.0, np.asarray([21.0, 29.0]))
+        np.testing.assert_allclose(rates, [20.0, 30.0], rtol=1e-15)
+        for alpha in (-0.5, 0.0, 0.5):
+            _, value, gradient = evaluate(alpha, np.asarray([21.0, 29.0]))
+            assert np.isfinite(value)
+            assert np.isfinite(gradient)
+
+
 @pytest.mark.skipif(not HAS_PYHF, reason="pyhf not available")
 class TestPyhfPrecisionValidation:
     """Test precision validation against pyhf to prevent regressions.

@@ -267,8 +267,8 @@ class TestHistFactoryDist:
 
         context = Context({})  # Empty context for testing
 
-        with pytest.raises(ValueError, match="has 3 bins, expected 2"):
-            dist._process_sample(context, dist.samples[0], 2)
+        with pytest.raises(ValueError, match="Sample 'signal' has 3 bins, expected 2"):
+            dist._process_sample(context, dist.samples[0], "signal", 2)
 
 
 class TestHistFactoryExpression:
@@ -1191,7 +1191,7 @@ class TestHistFactoryAdditiveModifierPath:
 
         # Create context with pre-computed modifier result
         # This simulates the dependency graph having already computed the modifier's contribution
-        modifier_graph_name = "test_channel/background/histosys/shape_sys"
+        modifier_graph_name = "test_channel/0/0/histosys"
         observed_data = pt.dvector("test_channel_observed")
 
         # Pre-compute the additive variation (this would normally be done by the dependency graph)
@@ -1959,3 +1959,138 @@ class TestChannelDefaultInterpolation:
         assert "interpolation" not in dumped["samples"][0]["modifiers"][0]
         assert dumped["samples"][0]["modifiers"][1]["interpolation"] == ADD_POLY6_POLY1
         assert HistFactoryDistChannel(**dumped).model_dump() == dumped
+
+
+#: Parameter values at which TestOptionalNames evaluates its channels.
+OPTIONAL_NAMES_VALUES = {"mu": 1.3, "alpha": 0.4, "beta": -0.8}
+
+
+class TestOptionalNames:
+    """Unnamed samples and modifiers, which HS3 v0.3 allows.
+
+    HS3 v0.3, HistFactory
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md):
+    a sample's ``name`` is "(optional) custom string, unique within this
+    function"; a modifier's is "(optional) custom string, unique within this
+    sample".
+    """
+
+    @classmethod
+    def _channel(cls, named: bool) -> dict:
+        """Two samples; the second has two normsys on different parameters."""
+        samples = [
+            {
+                "name": "signal",
+                "data": {"contents": [5.0, 10.0]},
+                "modifiers": [
+                    {"name": "mu", "type": "normfactor", "parameters": ["mu"]}
+                ],
+            },
+            {
+                "name": "background",
+                "data": {"contents": [50.0, 60.0]},
+                "modifiers": [
+                    {
+                        "name": "norm_a",
+                        "type": "normsys",
+                        "parameters": ["alpha"],
+                        "data": {"hi": 1.1, "lo": 0.9},
+                    },
+                    {
+                        "name": "norm_b",
+                        "type": "normsys",
+                        "parameters": ["beta"],
+                        "data": {"hi": 1.3, "lo": 0.8},
+                    },
+                ],
+            },
+        ]
+        if not named:
+            for sample in samples:
+                del sample["name"]
+                for modifier in sample["modifiers"]:
+                    del modifier["name"]
+        return {
+            "name": "SR",
+            "type": "histfactory_dist",
+            "axes": [{"name": "x", "min": 0.0, "max": 2.0, "nbins": 2}],
+            "default_interpolation": MULT_POLY6_EXP,
+            "samples": samples,
+        }
+
+    @classmethod
+    def _model(cls, channel: dict) -> pyhs3.Model:
+        ws = pyhs3.Workspace(
+            metadata={"hs3_version": "0.3"},
+            distributions=[channel],
+            data=[
+                {
+                    "type": "binned",
+                    "name": "obs",
+                    "axes": channel["axes"],
+                    "contents": [57.0, 71.0],
+                }
+            ],
+            likelihoods=[{"name": "L", "distributions": ["SR"], "data": ["obs"]}],
+            parameter_points=[
+                {
+                    "name": "pp",
+                    "parameters": [
+                        {"name": k, "value": v}
+                        for k, v in OPTIONAL_NAMES_VALUES.items()
+                    ],
+                }
+            ],
+            domains=[{"name": "dom", "type": "product_domain", "axes": []}],
+        )
+        return ws.model(ws.likelihoods["L"], parameter_set="pp", progress=False)
+
+    def test_unnamed_channel_evaluates_as_the_named_one(self):
+        named = self._model(self._channel(named=True))
+        unnamed = self._model(self._channel(named=False))
+        values = {k: np.array(v) for k, v in OPTIONAL_NAMES_VALUES.items()}
+        # Shape (2,): the expected yield of each bin.
+        np.testing.assert_allclose(
+            unnamed.expected_data(**values)["SR"],
+            named.expected_data(**values)["SR"],
+            rtol=1e-14,
+        )
+        np.testing.assert_allclose(
+            unnamed.logpdf("SR", **values), named.logpdf("SR", **values), rtol=1e-14
+        )
+
+    def test_modifier_graph_nodes_are_named_by_position(self):
+        """The nodes use no sample or modifier name, so unnamed ones cannot collide."""
+        dist = HistFactoryDistChannel(**self._channel(named=False))
+        assert [node.name for node in dist.get_internal_nodes()] == [
+            "SR/0/0/normfactor",
+            "SR/1/0/normsys",
+            "SR/1/1/normsys",
+        ]
+
+    def test_one_modifier_name_in_two_samples(self):
+        """Uniqueness is per sample: two samples may each have a ``lumi``."""
+        channel = self._channel(named=True)
+        for sample in channel["samples"]:
+            sample["modifiers"].append(
+                {"name": "lumi", "type": "normfactor", "parameters": ["lumi"]}
+            )
+        dist = HistFactoryDistChannel(**channel)
+        assert [m.name for s in dist.samples for m in s.modifiers].count("lumi") == 2
+
+    def test_unnamed_channel_round_trips(self):
+        spec = self._channel(named=False)
+        assert HistFactoryDistChannel(**spec).model_dump() == spec
+
+    def test_messages_name_an_unnamed_sample_by_its_label(self):
+        channel = self._channel(named=False)
+        channel["samples"][1]["modifiers"][0]["interpolation"] = None
+        channel["default_interpolation"] = None
+        with pytest.raises(
+            ValidationError, match="In sample 'sample_1' of channel 'SR'"
+        ):
+            HistFactoryDistChannel(**channel)
+
+    def test_to_hist_names_unnamed_samples_by_position(self):
+        h = HistFactoryDistChannel(**self._channel(named=False)).to_hist()
+        assert list(h.axes[0]) == ["sample_0", "sample_1"]

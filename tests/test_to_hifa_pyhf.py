@@ -188,6 +188,28 @@ def test_interpolation_codes_round_trip(settings):
     assert back.model_dump() == ws.model_dump()
 
 
+def test_unnamed_samples_convert_to_a_pyhf_workspace():
+    """A document without sample names gives a pyhf workspace with the same logpdf."""
+    spec = SPECS["shared_nuispar_across_types"]
+    ws = from_hifa(spec)
+    hs3 = ws.model_dump(mode="json", exclude_none=True)
+    for distribution in hs3["distributions"]:
+        for sample in distribution.get("samples", []):
+            del sample["name"]
+    result = to_hifa(Workspace(**hs3))
+    settings = hifa_modifier_settings(ws)
+    converted = pyhf.Workspace(result)
+    model = converted.model(modifier_settings=settings)
+    expected = pyhf.Workspace(spec)
+    expected_model = expected.model(modifier_settings=settings)
+    pars = expected_model.config.suggested_init()
+    np.testing.assert_allclose(
+        model.logpdf(pars, converted.data(model)),
+        expected_model.logpdf(pars, expected.data(expected_model)),
+        rtol=RTOL,
+    )
+
+
 # The ROOT-exported HS3 fixtures, with the likelihood to convert. ROOT names a
 # normsys/histosys parameter ``alpha_<modifier>`` and adds a normfactor
 # ``Lumi``, const at 1 in its parameter points; pyhf names the parameter after

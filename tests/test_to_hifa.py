@@ -285,6 +285,25 @@ class TestBasicMapping:
             {**NORMSYS, "name": "alpha_bkg"}
         ]
 
+    def test_unnamed_samples_are_named_by_position(self):
+        """pyhf needs the sample names HS3 v0.3 makes optional: ``sample_<i>``."""
+        hs3 = hs3_of(make_spec([NORMSYS]))
+        for s in dist(hs3)["samples"]:
+            del s["name"]
+        result = convert(hs3)
+        samples = result["channels"][0]["samples"]
+        assert [s["name"] for s in samples] == ["sample_0", "sample_1"]
+        assert samples[1]["modifiers"] == [NORMSYS]
+
+    def test_position_name_taken_by_a_named_sample(self):
+        hs3 = hs3_of(make_spec())
+        signal, background = dist(hs3)["samples"]
+        signal["name"] = "sample_1"
+        del background["name"]
+        result = convert(hs3)
+        names = [s["name"] for s in result["channels"][0]["samples"]]
+        assert names == ["sample_1", "sample_1_"]
+
     def test_channel_name_without_model_prefix_is_kept(self):
         hs3 = hs3_of(make_spec())
         dist(hs3)["name"] = "SR_dist"
@@ -395,7 +414,10 @@ class TestPerBinModifiers:
     def test_other_shapefactor_constraint_raises(self, index, edit, match):
         hs3 = hs3_of(make_spec([SHAPESYS]))
         dist(hs3, f"bkg_unc_bin_{index}_constraint").update(edit)
-        with pytest.raises(ValueError, match=rf"shapefactor 'bkg_unc'.*{match}"):
+        with pytest.raises(
+            ValueError,
+            match=rf"shapefactor on 'bkg_unc_bin_0', 'bkg_unc_bin_1'.*{match}",
+        ):
             convert(hs3)
 
     def test_lite_staterror_takes_the_sample_errors(self):
@@ -571,7 +593,10 @@ class TestPerBinModifiers:
                 "factors": ["staterror_SR_bin_0", 2.0],
             },
         ]
-        with pytest.raises(ValueError, match=r"staterror 'staterror_SR'.*Gauss"):
+        with pytest.raises(
+            ValueError,
+            match=r"staterror on 'staterror_SR_bin_0', 'staterror_SR_bin_1'.*Gauss",
+        ):
             convert(hs3)
 
     @pytest.mark.parametrize("sigma", [0.06, None], ids=["width", "missing"])
@@ -606,7 +631,7 @@ class TestConstraints:
         dist(hs3, f"{modifier['name']}_constraint").update(constraint)
         with pytest.raises(
             ValueError,
-            match=rf"{modifier['type']} '{modifier['name']}' in channel 'SR'",
+            match=rf"{modifier['type']} on '{modifier['name']}' in channel 'SR'",
         ):
             convert(hs3)
 
@@ -617,7 +642,7 @@ class TestConstraints:
         )
         hs3["likelihoods"][0]["aux_distributions"].append("mu_constraint")
         sample(hs3, "signal")["modifiers"][0]["constraints"] = ["mu_constraint"]
-        with pytest.raises(ValueError, match=r"normfactor 'mu'.*'mu_constraint'"):
+        with pytest.raises(ValueError, match=r"normfactor on 'mu'.*'mu_constraint'"):
             convert(hs3)
 
 

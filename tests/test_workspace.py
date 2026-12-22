@@ -11,8 +11,8 @@ import pytest
 
 from pyhs3 import Model, Workspace
 from pyhs3.analyses import Analyses, Analysis
-from pyhs3.data import BinnedData, Data
-from pyhs3.distributions import Distributions
+from pyhs3.data import BinnedData, Data, UnbinnedData
+from pyhs3.distributions import CombinedDist, Distributions, GaussianDist
 from pyhs3.distributions.mathematical import GenericDist
 from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.likelihoods import Likelihood, Likelihoods
@@ -550,3 +550,49 @@ class TestDataDomainRange:
         )
         spec["data"][0]["entries"] = [["SR", 1.0], ["CR", 2.0]]
         assert Workspace(**spec).analyses is not None
+
+    @pytest.mark.parametrize("name", ["L", "L_inline"], ids=["shadows", "unlisted"])
+    def test_inline_likelihood_checked(self, name):
+        """An analysis's inline likelihood is checked, not a listed one of its name."""
+        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
+        spec = self._spec(axis, axis)
+        inline = Likelihood(
+            name=name,
+            distributions=[GaussianDist(name="g", x="x_obs", mean="mean", sigma=1.0)],
+            data=[
+                UnbinnedData(
+                    name="d_inline",
+                    axes=[{"name": "x_obs", "min": 0.0, "max": 10.0}],
+                    entries=[[1.0], [2.0]],
+                )
+            ],
+        )
+        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Analysis 'A0': data set 'd_inline' gives axis 'x_obs' the range "
+            r"\(0\.0, 10\.0\), but domain 'dom0' gives it \(-10\.0, 10\.0\)",
+        ):
+            Workspace(**spec)
+
+    def test_inline_likelihood_that_does_not_factor_reported(self):
+        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
+        spec = self._spec(axis, axis)
+        inline = Likelihood(
+            name="L_inline",
+            distributions=["g"],
+            data=["d"],
+            aux_distributions=[
+                CombinedDist(
+                    name="model",
+                    columns=["channel"],
+                    components=[{"key": ["SR"], "dist": "g"}],
+                )
+            ],
+        )
+        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"combined_dist 'model' is listed in aux_distributions",
+        ):
+            Workspace(**spec)

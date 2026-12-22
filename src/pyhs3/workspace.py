@@ -26,15 +26,7 @@ from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.base import Evaluable, HasInternalNodes
 from pyhs3.collections import DOCUMENT_HS3_VERSION
-from pyhs3.data import (
-    BinnedData,
-    CombinedData,
-    Data,
-    DataType,
-    Datum,
-    PointData,
-    UnbinnedData,
-)
+from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
     CombinedDist,
@@ -234,7 +226,11 @@ class Workspace(BaseModel):
         except ValueError as exc:
             errors.append(str(exc))
         factorable: list[Likelihood] = []
-        factored_by_name: dict[str, Likelihood] = {}
+        # id of each listed likelihood -> its factored form, or None when its
+        # errors are reported already
+        factored_by_id: dict[int, Likelihood | None] = {
+            id(likelihood): None for likelihood in self.likelihoods or []
+        }
         if len(errors) == count:
             for likelihood in resolved:
                 try:
@@ -247,7 +243,7 @@ class Workspace(BaseModel):
                     errors.append(str(exc))
                 else:
                     factorable.append(likelihood)
-                    factored_by_name[likelihood.name] = factored
+                    factored_by_id[id(likelihood)] = factored
 
         # Validate the constraints the HistFactory modifiers name, counted
         # on the likelihoods whose pairings are valid
@@ -263,11 +259,19 @@ class Workspace(BaseModel):
                 self._resolve_analysis_fields(analysis, errors)
                 if len(errors) > count:
                     continue
-                paired = factored_by_name.get(
-                    cast(Likelihood, analysis.likelihood).name
-                )
+                likelihood = cast(Likelihood, analysis.likelihood)
+                paired: Likelihood | None
+                if id(likelihood) in factored_by_id:
+                    paired = factored_by_id[id(likelihood)]
+                else:
+                    # An inline likelihood, factored as Workspace.model does
+                    try:
+                        paired = self._factor_likelihood(likelihood, referenced_names)
+                    except (TypeError, ValueError) as exc:
+                        errors.append(str(exc))
+                        continue
                 if paired is not None:
-                    self._check_data_domain_ranges(analysis, paired, errors)
+                    errors.extend(analysis.data_domain_range_errors(paired))
 
         if errors:
             msg = "Workspace has unresolved references:\n" + "\n".join(
@@ -752,54 +756,6 @@ class Workspace(BaseModel):
             analysis.domains = Domains(cast(list[DomainType], resolved))
         else:
             errors.append(f"Analysis '{analysis.name}' references unknown domains")
-
-    @staticmethod
-    def _check_data_domain_ranges(
-        analysis: Analysis, likelihood: Likelihood, errors: list[str]
-    ) -> None:
-        """Require each data axis to give the range of the domain axes of its name.
-
-        HS3 v0.3, Normalization range
-        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1_distributions.md):
-        if the paired data set and the domains of the analysis both contain
-        an axis for the same variate, the two give the same lower and upper
-        bound, where an absent bound equals only an absent bound.
-        ``likelihood`` is the analysis's likelihood with its combined
-        distributions factored (:meth:`_factor_likelihood`), so its data
-        include the sub-data sets of combined data.
-        """
-        checked: set[str] = set()
-        for datum in likelihood.data or []:
-            # Numbers given in-line have no axes.
-            if not isinstance(datum, PointData | UnbinnedData | BinnedData):
-                continue
-            if datum.name in checked:
-                continue
-            checked.add(datum.name)
-            for axis in datum.axes or []:
-                # Range agreement for categorical axes is an open spec
-                # question: https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176
-                if isinstance(axis, CategoricalAxis):
-                    continue
-                # An absent bound is an infinite one on both kinds of axis, and
-                # a binned axis gives its first and last edge.
-                data_range = (axis.min, axis.max)
-                for domain in cast(Domains, analysis.domains):
-                    # A fixed domain axis gives no range, and whether it may
-                    # name a variate with a data axis is an open spec question:
-                    # https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/175.
-                    # get() gives (None, None) for it, for a categorical axis
-                    # (issue 176) and for no axis of the name.
-                    domain_range = domain.get(axis.name)
-                    if domain_range == (None, None):
-                        continue
-                    # The spec requires the same bounds, so they compare exactly.
-                    if domain_range != data_range:
-                        errors.append(
-                            f"Analysis '{analysis.name}': data set '{datum.name}' "
-                            f"gives axis '{axis.name}' the range {data_range}, "
-                            f"but domain '{domain.name}' gives it {domain_range}"
-                        )
 
     @classmethod
     def load(

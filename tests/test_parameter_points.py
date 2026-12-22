@@ -337,6 +337,30 @@ class TestCategoricalValues:
             Workspace(**workspace_with_init([], "SR"))
 
     @pytest.mark.parametrize(
+        "order", [["d", "e"], ["e", "d"]], ids=["cat-first", "cat-last"]
+    )
+    @pytest.mark.parametrize(
+        "other_axis",
+        [
+            pytest.param({"name": "mu", "min": 0.0, "max": 10.0}, id="continuous"),
+            pytest.param({"name": "mu", "value": 1.0}, id="fixed"),
+        ],
+    )
+    def test_category_in_any_domain_loads(self, order, other_axis):
+        """A categorical axis in one domain accepts the value whatever the order.
+
+        Another domain of the analysis declares an axis of the same name
+        that is not categorical.
+        """
+        document = workspace_with_init([self.CATEGORICAL], "SR")
+        document["domains"].append(
+            {"name": "e", "type": "product_domain", "axes": [other_axis]}
+        )
+        document["analyses"][0]["domains"] = order
+        ws = Workspace(**document)
+        assert ws.parameter_points["p"]["mu"].value == "SR"
+
+    @pytest.mark.parametrize(
         "axes",
         [
             pytest.param([{"name": "mu", "min": 0.0, "max": 10.0}], id="continuous"),

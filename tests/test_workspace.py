@@ -11,7 +11,7 @@ import pytest
 
 from pyhs3 import Model, Workspace
 from pyhs3.analyses import Analyses, Analysis
-from pyhs3.data import BinnedData, Data, UnbinnedData
+from pyhs3.data import BinnedData, CombinedData, Data, UnbinnedData
 from pyhs3.distributions import CombinedDist, Distributions, GaussianDist
 from pyhs3.distributions.mathematical import GenericDist
 from pyhs3.exceptions import WorkspaceValidationError
@@ -596,3 +596,86 @@ class TestDataDomainRange:
             match=r"combined_dist 'model' is listed in aux_distributions",
         ):
             Workspace(**spec)
+
+    def test_inline_data_sharing_a_name_each_checked(self):
+        """Two inline data sets of one name are two data sets, each checked."""
+        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
+        spec = self._spec(axis, axis)
+        gauss = GaussianDist(name="g", x="x_obs", mean="mean", sigma=1.0)
+        inline = Likelihood(
+            name="L_inline",
+            distributions=[gauss, gauss],
+            data=[
+                UnbinnedData(name="d_inline", axes=[axis], entries=[[1.0]]),
+                UnbinnedData(
+                    name="d_inline",
+                    axes=[{"name": "x_obs", "min": 0.0, "max": 10.0}],
+                    entries=[[2.0]],
+                ),
+            ],
+        )
+        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Analysis 'A0': data set 'd_inline' gives axis 'x_obs' the range "
+            r"\(0\.0, 10\.0\), but domain 'dom0' gives it \(-10\.0, 10\.0\)",
+        ):
+            Workspace(**spec)
+
+    def test_inline_likelihood_not_factored_after_component_errors(self):
+        """An inline likelihood is not factored when combined components fail to resolve."""
+        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
+        spec = self._spec(axis, axis)
+        model = CombinedDist(
+            name="model",
+            columns=["channel"],
+            components=[{"key": ["SR"], "dist": "g"}],
+        )
+        obs = CombinedData(
+            name="obs",
+            columns=["channel"],
+            components=[{"key": ["SR"], "dataset": "missing"}],
+        )
+        spec["distributions"].append(model)
+        spec["data"].append(obs)
+        spec["domains"].append(
+            {
+                "name": "labels",
+                "type": "product_domain",
+                "axes": [{"name": "channel", "categories": ["SR"]}],
+            }
+        )
+        inline = Likelihood(name="L_inline", distributions=[model], data=[obs])
+        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace(**spec)
+        assert str(excinfo.value) == (
+            "Workspace has unresolved references:\n"
+            "  - combined data 'obs' references unknown data 'missing'"
+        )
+
+    def test_inline_likelihood_references_resolved(self):
+        """An inline likelihood naming its terms is checked as a listed one is."""
+        spec = self._spec(
+            {"name": "x_obs", "min": -10.0, "max": 10.0},
+            {"name": "x_obs", "min": 0.0, "max": 10.0},
+        )
+        inline = Likelihood(name="L_inline", distributions=["g"], data=["d"])
+        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range",
+        ):
+            Workspace(**spec)
+
+    def test_inline_likelihood_unknown_reference_reported(self):
+        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
+        spec = self._spec(axis, axis)
+        inline = Likelihood(name="L_inline", distributions=["g"], data=["missing"])
+        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace(**spec)
+        assert str(excinfo.value) == (
+            "Workspace has unresolved references:\n"
+            "  - Likelihood 'L_inline' references unknown data 'missing'"
+        )

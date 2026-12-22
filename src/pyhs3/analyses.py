@@ -87,14 +87,15 @@ class Analysis(NamedModel):
             variate different ranges.
         """
         errors: list[str] = []
-        checked: set[str] = set()
+        # ids of the data sets checked: inline data sets may share a name
+        checked: set[int] = set()
         for datum in likelihood.data or []:
             # Numbers given in-line have no axes.
             if not isinstance(datum, PointData | UnbinnedData | BinnedData):
                 continue
-            if datum.name in checked:
+            if id(datum) in checked:
                 continue
-            checked.add(datum.name)
+            checked.add(id(datum))
             for axis in datum.axes or []:
                 # Range agreement for categorical axes is an open spec
                 # question: https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176

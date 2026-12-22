@@ -510,11 +510,7 @@ def _emit_modifier(
     channel: str,
 ) -> dict[str, Any]:
     """HS3 modifier for a pyhf ``normfactor``, ``normsys``, ``histosys`` or ``lumi``."""
-    common = {
-        "name": modifier.name,
-        "type": modifier.type,
-        "parameters": [modifier.name],
-    }
+    common = {"type": modifier.type, "parameters": [modifier.name]}
     if isinstance(modifier, _Lumi):
         # Its constraint is the measurement's ``lumi_constraint_<m>``.
         return {**common, "type": "normfactor"}
@@ -555,7 +551,6 @@ def _emit_per_bin_modifier(
     of width |delta| / nominal, as pyhf's.
     """
     common: dict[str, Any] = {
-        "name": modifier.name,
         "type": "staterror" if lite else "shapefactor",
         "parameters": _bin_names(modifier.name, start, nbins),
     }
@@ -900,6 +895,11 @@ def from_hifa(
                                    likelihood ``m``'s ``aux_distributions``, and
                                    ``nom_lumi``, ``const`` in ``m_init``
     =============================  =================================================
+
+    The HS3 modifiers have no ``name``: their ``parameters`` carry the pyhf
+    name. HS3 v0.3 requires a modifier's name to be "unique within this
+    sample", and pyhf correlates a ``normsys`` and a ``histosys`` by giving
+    both one name.
 
     A ``shapefactor`` or ``shapesys`` numbers the bins of its own channel. A
     ``staterror`` numbers them as pyhf does: over the channels using its name,

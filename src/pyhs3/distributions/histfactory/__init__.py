@@ -34,9 +34,10 @@ class ModifierNode(HasDependencies):
     """Wrapper giving a modifier a globally unique name for the dependency graph.
 
     Modifiers can share the same name across samples/types (e.g., a ``Lumi``
-    modifier appearing in several places), but the dependency graph requires
-    unique node identifiers.  This lightweight wrapper provides the unique name
-    while delegating all functionality to the wrapped modifier.
+    modifier appearing in several places), or have no name, but the
+    dependency graph requires unique node identifiers.  This lightweight
+    wrapper provides the unique name while delegating all functionality to
+    the wrapped modifier.
     """
 
     def __init__(self, name: str, modifier: Modifier):
@@ -105,16 +106,16 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         - staterror: Statistical uncertainty, evaluated like a shapefactor
 
     Modifier Naming in Dependency Graph:
-        Modifiers have simple names (e.g., "lumi") in the HS3 specification, but are
-        given unique identifiers in the dependency graph by prepending the full context:
-        ``{dist_name}/{sample_name}/{modifier_type}/{modifier_name}``
+        The ``name`` of a sample and of a modifier is optional in HS3 v0.3, so
+        each modifier's node in the dependency graph is named by its position:
+        ``{dist_name}/{sample_index}/{modifier_index}/{modifier_type}``.
+        Document names cannot contain ``/``, so these never clash with them.
 
         This design distinguishes individual modifier instances while allowing parameters
         to indicate correlation - modifiers sharing the same parameter name are correlated.
 
-        Example: Two modifiers both named "lumi" in different samples will have unique
-        graph nodes like "SR/signal/normsys/lumi" and "CR/background/normsys/lumi", but
-        if they share the same parameter name, they are correlated.
+        Example: The first modifier of the second sample of channel "SR", a
+        normsys, is the graph node "SR/1/0/normsys".
     """
 
     axes: BinnedAxes = Field(..., json_schema_extra={"preprocess": False})
@@ -132,14 +133,14 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         A modifier without its own ``interpolation`` takes the channel's
         ``default_interpolation``; HS3 v0.3 requires one of the two.
         """
-        for sample in self.samples:
+        for sample, label in zip(self.samples, self.samples.labels(), strict=True):
             for mod in sample.modifiers:
                 if not isinstance(mod, InterpolatedModifier):
                     continue
                 try:
                     mod.resolve_interpolation(self.default_interpolation)
                 except ValueError as err:
-                    msg = f"In sample '{sample.name}' of channel '{self.name}': {err}"
+                    msg = f"In sample {label!r} of channel '{self.name}': {err}"
                     raise ValueError(msg) from err
         return self
 
@@ -147,15 +148,15 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
     def _validate_per_bin_parameters(self) -> HistFactoryPrediction:
         """A ``shapefactor`` or ``staterror`` has one parameter for each bin."""
         total_bins = self.axes.get_total_bins()
-        for sample in self.samples:
+        for sample, label in zip(self.samples, self.samples.labels(), strict=True):
             for mod in sample.modifiers:
                 if (
                     isinstance(mod, ParametersModifier)
                     and len(mod.parameters) != total_bins
                 ):
                     msg = (
-                        f"{mod.type} modifier '{mod.name}' in sample "
-                        f"'{sample.name}' of channel '{self.name}' has "
+                        f"{mod.type} modifier {mod.label} in sample "
+                        f"{label!r} of channel '{self.name}' has "
                         f"{len(mod.parameters)} parameters for {total_bins} bins"
                     )
                     raise ValueError(msg)
@@ -166,17 +167,19 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         Return all internal nodes that need to be in the dependency graph.
 
         Modifiers can have the same name across different samples/types (e.g., "Lumi"
-        appearing in multiple places), but the dependency graph requires unique node
+        appearing in multiple places), or none, but the dependency graph requires unique node
         identifiers. We create wrapper objects that provide unique names while
         delegating to the original modifier's functionality.
         """
         nodes = []
 
-        for sample in self.samples:
-            for modifier in sample.modifiers:
-                # Create unique node name: {dist_name}/{sample_name}/{modifier_type}/{modifier_name}
-                # This ensures uniqueness even when modifier names are reused across samples
-                node_name = f"{self.name}/{sample.name}/{modifier.type}/{modifier.name}"
+        for sample_index, sample in enumerate(self.samples):
+            for modifier_index, modifier in enumerate(sample.modifiers):
+                # Unique node name from positions, as names are optional:
+                # {dist_name}/{sample_index}/{modifier_index}/{modifier_type}
+                node_name = (
+                    f"{self.name}/{sample_index}/{modifier_index}/{modifier.type}"
+                )
 
                 nodes.append(ModifierNode(node_name, modifier))
 
@@ -205,14 +208,14 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         total_rates = pt.zeros(total_bins)
 
         # Process each sample
-        for sample in self.samples:
-            sample_rates = self._process_sample(context, sample, total_bins)
+        for sample, label in zip(self.samples, self.samples.labels(), strict=True):
+            sample_rates = self._process_sample(context, sample, label, total_bins)
             total_rates = total_rates + sample_rates
 
         return cast(TensorVar, total_rates)
 
     def _process_sample(
-        self, context: Context, sample: Sample, total_bins: int
+        self, context: Context, sample: Sample, label: str, total_bins: int
     ) -> TensorVar:
         """Process a single sample with its modifiers.
 
@@ -222,12 +225,12 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         result. Applying modifiers sequentially against accumulating rates would
         cause histosys to compute its variation against already-scaled rates,
         violating the formula when a multiplicative modifier precedes it.
+        ``label`` names the sample in messages, from
+        :meth:`~pyhs3.distributions.histfactory.samples.Samples.labels`.
         """
         contents = sample.data.contents
         if len(contents) != total_bins:
-            msg = (
-                f"Sample {sample.name} has {len(contents)} bins, expected {total_bins}"
-            )
+            msg = f"Sample {label!r} has {len(contents)} bins, expected {total_bins}"
             raise ValueError(msg)
 
         nominal_rates = pt.as_tensor_variable(contents)
@@ -499,7 +502,8 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
 
         Creates a single histogram combining all samples using a categorical axis.
         The first axis is a categorical axis with sample names (labeled "process"),
-        followed by the original binning axes.
+        followed by the original binning axes. An unnamed sample is labeled as
+        :meth:`~pyhs3.distributions.histfactory.samples.Samples.labels` says.
 
         Returns:
             hist.Hist: Histogram with shape ``(n_samples, *binning_shape)`` where:
@@ -528,8 +532,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
             Hist(Regular(5, 100, 150, name='mass'), storage=Weight()) # Sum: WeightedSum(value=535, variance=2.55)
         """
         # First axis: categorical sample axis (use "process" since "sample" is a protected keyword in hist)
-        sample_names = [sample.name for sample in self.samples]
-        process_axis = hist.axis.StrCategory(sample_names, name="process")
+        process_axis = hist.axis.StrCategory(self.samples.labels(), name="process")
 
         # Convert remaining axes to hist.axis objects
         binning_axes = [axis.to_hist() for axis in self.axes]
@@ -547,7 +550,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
             variances_nd = np.square(sample.data.errors).reshape(binning_shape)
 
             # Set values for this sample using integer indexing
-            # The sample order matches the categorical axis order, so h[i, ...] corresponds to sample.name
+            # The sample order matches the categorical axis order, so h[i, ...] corresponds to the sample's label
             stacked = np.stack([contents_nd, variances_nd], axis=-1)
             h[i, ...] = stacked
 

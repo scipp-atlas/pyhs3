@@ -99,6 +99,24 @@ def _code4_exponent_tensor(
         )
 
 
+def _log_or_zero(t: TensorVar) -> TensorVar:
+    r"""Elementwise :math:`\log t` for :math:`t > 0` and 0 for :math:`t \leq 0`.
+
+    This is the convention the HS3 v0.3 HistFactory chapter sets for the
+    coefficients of ``{"type": "mult", "in": "poly6", "out": "exp"}``.
+    """
+    positive = t > 0
+    # The inner switch keeps log away from t <= 0. pt.switch passes a zero
+    # gradient to its unselected branch, but the chain rule then multiplies
+    # that zero by d log(t)/dt = 1/t, which is infinite at t = 0, and 0 * inf
+    # is NaN: without the inner switch the gradient with respect to t would be
+    # NaN there although the value is finite.
+    return cast(
+        TensorVar,
+        pt.switch(positive, pt.log(pt.switch(positive, t, 1.0)), 0.0),
+    )
+
+
 def interpolate_lin(
     alpha: TensorVar, nom: TensorVar, hi: TensorVar, lo: TensorVar
 ) -> TensorVar:
@@ -232,6 +250,16 @@ def interpolate_code4(
         \end{cases}
 
     The polynomial coefficients are determined by boundary conditions for continuity.
+    They take :math:`\log t := 0` for a ratio :math:`t \leq 0`, so the
+    interpolation is finite for :math:`|\alpha| < \alpha_0` and equals the
+    nominal at :math:`\alpha = 0` even when ``lo`` or ``hi`` is zero or
+    negative.
+
+    HS3 Reference:
+        `HistFactory, HS3 v0.3
+        <https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md>`_,
+        the worked example "multiplicative, polynomial (6th degree)
+        interpolation and exponential extrapolation"
     """
 
     # Ratios
@@ -242,9 +270,13 @@ def interpolate_code4(
     hi_at_alpha0 = pt.power(hi_ratio, alpha0)  # type: ignore[no-untyped-call]
     lo_at_alpha0 = pt.power(lo_ratio, alpha0)  # type: ignore[no-untyped-call]
 
-    # Reuse logarithms across the first- and second-derivative terms.
-    log_hi_ratio = pt.log(hi_ratio)
-    log_lo_ratio = pt.log(lo_ratio)
+    # Reuse logarithms across the first- and second-derivative terms. The
+    # HS3 v0.3 HistFactory chapter sets log t := 0 for t <= 0 in the
+    # coefficients of I_5, which keeps the polynomial finite for a zero or
+    # negative ratio:
+    # https://hep-statistics-serialization-standard.github.io/chapters/3.3_histfactory/#sec:histfactory
+    log_hi_ratio = _log_or_zero(hi_ratio)
+    log_lo_ratio = _log_or_zero(lo_ratio)
 
     # RHS vector b
     b = pt.stack(
@@ -303,9 +335,14 @@ def interpolate_code4(
     one = pt.constant(1.0, dtype=poly_sum.dtype)
     poly_result = nom * (one + poly_sum)
 
-    # Exponential extrapolation
-    exp_hi = nom * pt.power(hi_ratio, alpha)  # type: ignore[no-untyped-call]
-    exp_lo = nom * pt.power(lo_ratio, -alpha)  # type: ignore[no-untyped-call]
+    # Exponential extrapolation. Each branch sees alpha only where it is
+    # selected and its boundary elsewhere: pt.where passes a zero gradient to
+    # the unselected branch, but for a negative ratio d(ratio**alpha)/dalpha is
+    # NaN at non-integer alpha, and 0 * NaN is NaN.
+    alpha_hi = pt.where(alpha >= alpha0, alpha, alpha0)  # type: ignore[no-untyped-call]
+    alpha_lo = pt.where(alpha <= -alpha0, alpha, -alpha0)  # type: ignore[no-untyped-call]
+    exp_hi = nom * pt.power(hi_ratio, alpha_hi)  # type: ignore[no-untyped-call]
+    exp_lo = nom * pt.power(lo_ratio, -alpha_lo)  # type: ignore[no-untyped-call]
 
     # Combine based on alpha value
     result = pt.where(  # type: ignore[no-untyped-call]

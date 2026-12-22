@@ -15,6 +15,7 @@ import pytensor.tensor as pt
 import pytest
 from numpy.polynomial import Polynomial
 from pytensor import function
+from pytensor.compile.mode import Mode
 from pytensor.graph.traversal import io_toposort
 from pytensor.tensor.elemwise import Elemwise
 from pytensor.tensor.rewriting.elemwise import (
@@ -780,3 +781,166 @@ class TestCode4DerivativesMatchPolynomial:
         actual = function([alpha], [result, first, second])(alpha_value)
 
         np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+
+
+def _spec_code4_factor(alpha, u, v):
+    """The HS3 v0.3 ``I_5`` factor, written from the spec in numpy.
+
+    ``alpha`` is a 1-D array; ``u = y_+/y_0`` and ``v = y_-/y_0`` are scalars.
+    Returns an array with ``alpha``'s shape.  The coefficients ``a .. f`` and
+    ``S_0 .. A_2`` follow the "multiplicative, polynomial (6th degree)
+    interpolation and exponential extrapolation" example of the HistFactory
+    chapter, including its convention ``log t := 0`` for ``t <= 0``.
+    """
+
+    def log(t):
+        return math.log(t) if t > 0 else 0.0
+
+    s0, a0 = 0.5 * (u + v), 0.5 * (u - v)
+    s1 = 0.5 * (u * log(u) - v * log(v))
+    a1 = 0.5 * (u * log(u) + v * log(v))
+    s2 = 0.5 * (u * log(u) ** 2 + v * log(v) ** 2)
+    a2 = 0.5 * (u * log(u) ** 2 - v * log(v) ** 2)
+    coefficients = [
+        (15 * a0 - 7 * s1 + a2) / 8,
+        (-24 + 24 * s0 - 9 * a1 + s2) / 8,
+        (-5 * a0 + 5 * s1 - a2) / 4,
+        (12 - 12 * s0 + 7 * a1 - s2) / 4,
+        (3 * a0 - 3 * s1 + a2) / 8,
+        (-8 + 8 * s0 - 5 * a1 + s2) / 8,
+    ]
+    interior = Polynomial([1.0, *coefficients])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(
+            alpha >= 1,
+            np.power(u, alpha),
+            np.where(alpha <= -1, np.power(v, -alpha), interior(alpha)),
+        )
+
+
+class TestCode4NonPositiveRatio:
+    """``interpolate_code4`` follows the spec when ``lo/nom`` is zero or negative.
+
+    The HS3 v0.3 HistFactory chapter defines ``I_5`` with ``log t := 0`` for
+    ``t <= 0``, so the response is finite for every ``|alpha| < 1`` and is 1 at
+    ``alpha = 0``.  The templates use a nominal of 50 so that the ratio, and
+    not the raw ``lo``, is what the checks exercise.
+    """
+
+    nom_value = 50.0
+    hi_value = 60.0
+
+    # Interior points and extrapolation points with an integer exponent on the
+    # negative side, where a negative ratio raised to -alpha is real.
+    alphas = np.concatenate([np.linspace(-0.95, 0.95, 39), [-2.0, -1.0, 1.0, 1.5, 2.0]])
+
+    @pytest.fixture(params=[0.0, -10.0], ids=["lo_zero", "lo_negative"])
+    def lo_value(self, request):
+        return request.param
+
+    def _evaluate(self, lo_value, mode=None):
+        """Compiled ``(value, d value / d alpha)`` for a (n,) alpha vector."""
+        alpha = pt.dvector("alpha")
+        result = interpolate_code4(
+            alpha,
+            pt.constant(self.nom_value, dtype="float64"),
+            pt.constant(self.hi_value, dtype="float64"),
+            pt.constant(lo_value, dtype="float64"),
+        )
+        # Each output element depends on its own alpha only, so the gradient
+        # of the sum is the elementwise derivative, with alpha's shape (n,).
+        return function([alpha], [result, pt.grad(result.sum(), alpha)], mode=mode)
+
+    def test_nominal_at_alpha_zero(self, lo_value):
+        value, _ = self._evaluate(lo_value)(np.asarray([0.0]))
+        np.testing.assert_allclose(value, [self.nom_value], rtol=1e-15)
+
+    def test_values_match_spec_formula(self, lo_value):
+        value, _ = self._evaluate(lo_value)(self.alphas)
+        expected = self.nom_value * _spec_code4_factor(
+            self.alphas, self.hi_value / self.nom_value, lo_value / self.nom_value
+        )
+        assert np.all(np.isfinite(value))
+        np.testing.assert_allclose(value, expected, rtol=1e-12, atol=1e-12)
+
+    # Without graph rewrites, nothing simplifies 0 * NaN away, so the second
+    # mode checks that no unselected branch puts NaN into the gradient.
+    @pytest.mark.parametrize(
+        "mode",
+        [None, Mode(linker="py", optimizer=None)],
+        ids=["default", "no_rewrites"],
+    )
+    def test_gradient_is_finite_and_matches_spec_polynomial(self, lo_value, mode):
+        _, gradient = self._evaluate(lo_value, mode)(self.alphas)
+        u, v = self.hi_value / self.nom_value, lo_value / self.nom_value
+        # v**(-alpha) of a negative v is real only at integer alpha, so it has
+        # no derivative for alpha <= -1.
+        differentiable = (self.alphas > -1) | (v >= 0)
+        assert np.all(np.isfinite(gradient[differentiable]))
+
+        interior = np.abs(self.alphas) < 1
+        # Recover the spec polynomial from its values: degree 6 through 39
+        # interior points is exact up to round-off.
+        polynomial = Polynomial.fit(
+            self.alphas[interior],
+            _spec_code4_factor(self.alphas[interior], u, v),
+            deg=6,
+        )
+        np.testing.assert_allclose(
+            gradient[interior],
+            self.nom_value * polynomial.deriv()(self.alphas[interior]),
+            rtol=1e-9,
+            atol=1e-9,
+        )
+
+    @pytest.mark.parametrize(
+        "mode",
+        [None, Mode(linker="py", optimizer=None)],
+        ids=["default", "no_rewrites"],
+    )
+    def test_gradient_with_respect_to_lo_is_finite(self, lo_value, mode):
+        """The guarded log has a finite derivative at a ratio <= 0."""
+        lo = pt.dscalar("lo")
+        result = interpolate_code4(
+            pt.constant(np.asarray([-0.5, 0.0, 0.5])),  # (3,)
+            pt.constant(self.nom_value, dtype="float64"),
+            pt.constant(self.hi_value, dtype="float64"),
+            lo,
+        )
+        gradient = function([lo], pt.grad(result.sum(), lo), mode=mode)(lo_value)
+        assert np.isfinite(gradient)
+
+    def test_positive_ratios_unchanged(self):
+        """Positive ratios give the values the plain-log implementation gave.
+
+        ``expected`` was produced by ``interpolate_code4`` before the guarded
+        log, for templates covering an up-shift, a ratio of 0.05 and a ``hi``
+        below the nominal.
+        """
+        alphas = np.asarray([-2.0, -1.0, -0.75, -0.3, 0.0, 0.2, 0.6, 0.95, 1.0, 1.7])
+        nom = np.asarray([100.0, 2.0, 4.0])  # (3,)
+        hi = np.asarray([120.0, 2.6, 3.5])  # (3,)
+        lo = np.asarray([80.0, 0.1, 4.4])  # (3,)
+        expected = np.asarray(
+            [
+                [6.4000000000000014e01, 5.0000000000000010e-03, 4.8400000000000007e00],
+                [8.0000000000000000e01, 1.0000000000000001e-01, 4.4000000000000004e00],
+                [8.4640934086670171e01, 2.7879834171343687e-01, 4.2981885714398542e00],
+                [9.3829807006498925e01, 1.2899022720861875e00, 4.1264319790444688e00],
+                [1.0000000000000000e02, 2.0000000000000000e00, 4.0000000000000000e00],
+                [1.0395566459875991e02, 2.2865508882672017e00, 3.9046488007960587e00],
+                [1.1169437937791129e02, 2.4453300329340837e00, 3.6974853163284425e00],
+                [1.1891159873406581e02, 2.5665609526138615e00, 3.5234685115847122e00],
+                [1.2000000000000000e02, 2.6000000000000001e00, 3.5000000000000000e00],
+                [1.3633523726386662e02, 3.1241630713616764e00, 3.1876723947778198e00],
+            ]
+        )  # (10, 3)
+
+        alpha = pt.dvector("alpha")
+        # alpha (10, 1) broadcasts against the (3,) templates to (10, 3).
+        result = interpolate_code4(
+            alpha[:, None], pt.constant(nom), pt.constant(hi), pt.constant(lo)
+        )
+        np.testing.assert_allclose(
+            function([alpha], result)(alphas), expected, rtol=1e-14, atol=0.0
+        )

@@ -12,15 +12,20 @@ import numpy as np
 from pydantic import Field
 
 from pyhs3.axes import BinnedAxes
-from pyhs3.collections import NamedCollection, NamedModel
+from pyhs3.collections import NamedCollection, OptionallyNamedModel
 
 # Import existing distributions for constraint terms
 from pyhs3.distributions.histfactory.data import SampleData
 from pyhs3.distributions.histfactory.modifiers import Modifiers
 
 
-class Sample(NamedModel):
-    """HistFactory sample specification."""
+class Sample(OptionallyNamedModel):
+    """HistFactory sample specification.
+
+    HS3 v0.3
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md)
+    makes the ``name`` optional: "custom string, unique within this function".
+    """
 
     hs3_since = "0.2"
 
@@ -82,6 +87,27 @@ class Samples(NamedCollection[Sample]):
     """
 
     root: list[Sample] = Field(default_factory=list)
+
+    def labels(self) -> list[str]:
+        """A name for each sample, in order, for outputs that need one.
+
+        pyhf and :mod:`hist` require every sample to have a name. A sample
+        without one at position ``i`` is called ``sample_<i>``, with
+        underscores appended while a named sample already has that name.
+
+        >>> Samples([{"data": {"contents": [1.0]}}, {"name": "bkg", "data": {"contents": [2.0]}}]).labels()
+        ['sample_0', 'bkg']
+        """
+        taken = {sample.name for sample in self}
+        labels = []
+        for index, sample in enumerate(self):
+            label = sample.name
+            if label is None:
+                label = f"sample_{index}"
+                while label in taken:
+                    label += "_"
+            labels.append(label)
+        return labels
 
 
 __all__ = ("Sample", "Samples")

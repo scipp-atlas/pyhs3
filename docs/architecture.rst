@@ -166,10 +166,10 @@ samples, the modifiers and their interpolation codes.
 
 **Modifier Naming in Dependency Graph:**
 
-Modifiers themselves have simple names (e.g., ``"lumi"``), but when incorporated into the dependency graph by ``histfactory_dist``, they are given unique identifiers by prepending the full context path. This design distinguishes individual modifier instances while allowing parameters to indicate correlation:
+Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3 v0.3 makes the ``name`` of a sample and of a modifier optional. When incorporated into the dependency graph by ``histfactory_dist``, each modifier is given a unique identifier from its position. Document names cannot contain ``/``, so these identifiers never clash with them. This design distinguishes individual modifier instances while allowing parameters to indicate correlation:
 
-- **Modifier names** in JSON/specification: Simple names like ``"lumi"``
-- **Internal graph node names**: Full path like ``"{dist_name}/{sample_name}/{modifier_type}/{modifier_name}"``
+- **Modifier names** in JSON/specification: Simple names like ``"lumi"``, optional
+- **Internal graph node names**: Positions like ``"{dist_name}/{sample_index}/{modifier_index}/{modifier_type}"``
 - **Parameter names**: Indicate correlation - modifiers sharing the same parameter name are correlated
 
 .. code-block:: python
@@ -182,7 +182,8 @@ Modifiers themselves have simple names (e.g., ``"lumi"``), but when incorporated
         # ...
     }
 
-    # Internally becomes node: "SR/signal/normsys/lumi" in the dependency graph
+    # As the first modifier of the first sample of channel "SR", it
+    # internally becomes node "SR/0/0/normsys" in the dependency graph
 
     {
         "name": "lumi",  # Same modifier name (different sample)
@@ -191,7 +192,8 @@ Modifiers themselves have simple names (e.g., ``"lumi"``), but when incorporated
         # ...
     }
 
-    # Internally becomes node: "CR/background/normsys/lumi" in the dependency graph
+    # As the first modifier of the second sample of channel "CR", it
+    # internally becomes node "CR/1/0/normsys" in the dependency graph
 
 This design allows:
 

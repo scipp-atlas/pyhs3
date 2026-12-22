@@ -491,3 +491,34 @@ class TestModifierInterpolationDescriptor:
         """pyhs3's HS3 v0.2 ``data.interpolation`` code is not read."""
         with pytest.raises(ValidationError, match="interpolation"):
             NormSysData(hi=1.1, lo=0.9, interpolation="code4")
+
+
+class TestOptionalModifierNames:
+    """HS3 v0.3: a modifier's ``name`` is optional, "unique within this sample".
+
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md
+    """
+
+    @staticmethod
+    def _unnamed(modifier_type):
+        return {k: v for k, v in VALID_MODIFIERS[modifier_type].items() if k != "name"}
+
+    @pytest.mark.parametrize("modifier_type", sorted(VALID_MODIFIERS))
+    def test_unnamed_modifier_loads_and_dumps_without_name(self, modifier_type):
+        spec = self._unnamed(modifier_type)
+        (modifier,) = Modifiers.model_validate([spec])
+        assert modifier.name is None
+        assert modifier.model_dump() == spec
+
+    def test_two_unnamed_modifiers_of_one_type(self):
+        modifiers = Modifiers.model_validate(
+            [self._unnamed("normsys"), self._unnamed("normsys")]
+        )
+        assert len(modifiers) == 2
+
+    def test_unnamed_modifier_is_named_by_its_parameters_in_messages(self):
+        spec = {**self._unnamed("normsys"), "constraints": ["a", "b"]}
+        with pytest.raises(
+            ValidationError, match="normsys modifier on 'alpha_lumi' has 2 constraints"
+        ):
+            Modifiers.model_validate([spec])

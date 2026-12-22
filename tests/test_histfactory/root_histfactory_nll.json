@@ -1,0 +1,75 @@
+{
+  "root": "6.42.02",
+  "initial": {
+    "Lumi": 1.0,
+    "alpha_bkg_norm": 0.0,
+    "alpha_bkg_shape": 0.0,
+    "gamma_mj_shape_bin_0": 1.0,
+    "gamma_mj_shape_bin_1": 1.0,
+    "gamma_stat_CR_bin_0": 1.0,
+    "gamma_stat_CR_bin_1": 1.0,
+    "gamma_stat_SR_bin_0": 1.0,
+    "gamma_stat_SR_bin_1": 1.0,
+    "gamma_stat_SR_bin_2": 1.0,
+    "mu": 1.0,
+    "nom_alpha_bkg_norm": 0.0,
+    "nom_alpha_bkg_shape": 0.0,
+    "nom_gamma_stat_CR_bin_0": 1.0,
+    "nom_gamma_stat_CR_bin_1": 1.0,
+    "nom_gamma_stat_SR_bin_0": 99.99999999999999,
+    "nom_gamma_stat_SR_bin_1": 56.25,
+    "nom_gamma_stat_SR_bin_2": 21.77777777777778,
+    "nominalLumi": 1.0
+  },
+  "points": {
+    "initial": {
+      "overrides": {},
+      "nll": 105.89319584633628,
+      "nll_roundtrip": 105.89319584633628
+    },
+    "mu_up": {
+      "overrides": {
+        "mu": 1.5
+      },
+      "nll": 105.9235136730899,
+      "nll_roundtrip": 105.9235136730899
+    },
+    "mu_down": {
+      "overrides": {
+        "mu": 0.5
+      },
+      "nll": 106.51171612741057,
+      "nll_roundtrip": 106.51171612741057
+    },
+    "alpha_shifted": {
+      "overrides": {
+        "alpha_bkg_shape": 0.7,
+        "alpha_bkg_norm": -0.4
+      },
+      "nll": 106.65876851863148,
+      "nll_roundtrip": 106.65876851863148
+    },
+    "staterror_poisson_shifted": {
+      "overrides": {
+        "gamma_stat_SR_bin_1": 1.08
+      },
+      "nll": 105.98222130370158,
+      "nll_roundtrip": 105.98222130370158
+    },
+    "staterror_gauss_shifted": {
+      "overrides": {
+        "gamma_stat_CR_bin_0": 0.95
+      },
+      "nll": 106.3285180183359,
+      "nll_roundtrip": 106.3285180183359
+    },
+    "shapefactor_lumi_shifted": {
+      "overrides": {
+        "gamma_mj_shape_bin_1": 1.3,
+        "Lumi": 1.01
+      },
+      "nll": 105.94705840787836,
+      "nll_roundtrip": 105.94705840787836
+    }
+  }
+}

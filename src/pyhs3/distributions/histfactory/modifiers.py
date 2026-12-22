@@ -17,7 +17,7 @@ from pydantic import (
 from pytensor.configdefaults import config
 
 from pyhs3.base import HasDependencies
-from pyhs3.collections import HS3Item
+from pyhs3.collections import OptionallyNamedModel
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory import interpolations
 from pyhs3.exceptions import custom_error_msg
@@ -64,7 +64,7 @@ class HistoSysData(ModifierData):
 
 
 # base modifier
-class Modifier(HS3Item, HasDependencies, ABC):
+class Modifier(OptionallyNamedModel, HasDependencies, ABC):
     """Base class for modifier effects (multiplicative or additive).
 
     HS3 v0.3
@@ -72,7 +72,8 @@ class Modifier(HS3Item, HasDependencies, ABC):
     names the ``parameters`` controlling a modifier and, in ``constraints``,
     one constraint distribution (or ``null``) for each of them. The
     constraints add no term to the likelihood: a likelihood containing the
-    prediction lists them itself.
+    prediction lists them itself. The ``name`` is optional, "unique within
+    this sample"; modifiers that share a parameter are correlated through it.
     """
 
     # A key the modifier does not define is an error. Ignoring it would change
@@ -80,7 +81,6 @@ class Modifier(HS3Item, HasDependencies, ABC):
     # not read would leave the parameter unconstrained.
     model_config = ConfigDict(extra="forbid")
 
-    name: str
     type: str
     parameters: list[str]
     constraints: list[str | None] | None = Field(
@@ -94,12 +94,23 @@ class Modifier(HS3Item, HasDependencies, ABC):
             self.parameters
         ):
             msg = (
-                f"{self.type} modifier '{self.name}' has {len(self.constraints)} "
+                f"{self.type} modifier {self.label} has {len(self.constraints)} "
                 f"constraints for {len(self.parameters)} parameters; HS3 needs one "
                 "entry per parameter"
             )
             raise ValueError(msg)
         return self
+
+    @property
+    def label(self) -> str:
+        """The modifier as messages refer to it, by its quoted name or else its parameters.
+
+        >>> NormFactorModifier(parameters=["mu"]).label
+        "on 'mu'"
+        """
+        if self.name is not None:
+            return repr(self.name)
+        return "on " + ", ".join(repr(parameter) for parameter in self.parameters)
 
     @property
     def is_multiplicative(self) -> bool:
@@ -187,7 +198,7 @@ class InterpolatedModifier(ParameterModifier, ABC):
             return self.interpolation
         if self._default_interpolation is None:
             msg = (
-                f"{self.type} modifier '{self.name}' has no 'interpolation' and "
+                f"{self.type} modifier {self.label} has no 'interpolation' and "
                 "its channel has no 'default_interpolation'; HS3 v0.3 requires one"
             )
             raise ValueError(msg)
@@ -314,7 +325,7 @@ class HistoSysModifier(InterpolatedModifier):
         interpolation = super().resolve_interpolation(default)
         if not interpolation.is_additive:
             msg = (
-                f"histosys modifier '{self.name}' has an interpolation of type "
+                f"histosys modifier {self.label} has an interpolation of type "
                 "'mult', a multiplicative histosys, which pyhs3 does not implement"
             )
             raise NotImplementedError(msg)
@@ -358,7 +369,7 @@ class ShapeFactorModifier(ParametersModifier):
             # FutureWarning, not DeprecationWarning: the document's author,
             # not a library developer, is the one who must change it.
             warnings.warn(
-                f"Modifier '{self.name}' uses the type 'shapesys', which HS3 "
+                f"Modifier {self.label} uses the type 'shapesys', which HS3 "
                 "deprecates; use 'shapefactor' instead",
                 FutureWarning,
                 stacklevel=2,

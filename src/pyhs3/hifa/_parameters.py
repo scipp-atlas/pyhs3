@@ -34,7 +34,7 @@ class _PerBinUse:
     start: int
     # The HS3 parameters of its bins here, in bin order.
     parameters: list[str]
-    # The HS3 modifiers carrying it there, for the error messages.
+    # The labels of the HS3 modifiers carrying it there, for the error messages.
     modifiers: list[str] = field(default_factory=list)
     # A Barlow-Beeston lite group, which may span several samples.
     lite: bool = False
@@ -178,6 +178,8 @@ class _Registry:
     ) -> str:
         """Register the parameters of one per-bin modifier; return the pyhf name.
 
+        ``modifier`` is the HS3 modifier's label, for the error messages.
+
         Raises:
             ValueError: For parameters that are not one group ``name_bin_i``,
                 ``name_bin<i>`` or ``name_i`` with consecutive ``i``, or a
@@ -186,7 +188,7 @@ class _Registry:
         group = _bin_group(parameters)
         if group is None:
             msg = (
-                f"{modifier_type} '{modifier}' in channel '{channel}' has parameters "
+                f"{modifier_type} {modifier} in channel '{channel}' has parameters "
                 f"{parameters}, which are not one group <name>_bin_<i>, "
                 f"<name>_bin<i> or <name>_<i> with consecutive i; pyhf names the "
                 f"bins of one modifier name[0], name[1], ..."
@@ -208,8 +210,9 @@ class _Registry:
             # Only a lite group spans samples; pyhf would combine any other
             # per-bin modifier's uses into one constraint, which pyhs3 does not.
             msg = (
-                f"{modifier_type} '{modifier}' shares its parameters with "
-                f"{use.modifiers} in channel '{channel}': pyhf combines the uses "
+                f"{modifier_type} '{name}' shares its parameters between modifiers "
+                f"{'; '.join([*use.modifiers, modifier])} in channel '{channel}': "
+                f"pyhf combines the uses "
                 f"of one name on more than one sample into one constraint, but "
                 f"pyhs3 constrains each shapesys on its own"
             )

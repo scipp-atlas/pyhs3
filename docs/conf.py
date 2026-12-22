@@ -258,7 +258,7 @@ def _readable_root_type(
             lines[i] = f"**Root Type:** {restify(hints['root'], 'smart')}"
 
 
-def _hs3_since_note(
+def _hs3_notes(
     _app: Sphinx,
     what: str,
     _name: str,
@@ -266,20 +266,33 @@ def _hs3_since_note(
     _options: Any,
     lines: list[str],
 ) -> None:
-    """Note the HS3 version that introduced a component type.
+    """Note the HS3 version that introduced a component type, and its spec section.
 
-    The note appears only on types newer than the oldest HS3 version pyhs3
-    reads; a document of any supported version may use the others. The
+    The version note appears only on types newer than the oldest HS3 version
+    pyhs3 reads; a document of any supported version may use the others. The
     version comes from the class's ``hs3_since``, the one place it is stored.
-    Sphinx's ``versionadded`` stays for pyhs3's own versions. The note goes
-    after the summary paragraph, above the field tables that
+    Sphinx's ``versionadded`` stays for pyhs3's own versions.
+
+    The link to the type's section in the HS3 standard comes from
+    ``hs3_ref``, a label of the standard's Sphinx inventory. The nitpicky
+    build (``-n -W``) fails on a label the inventory lacks, which is how the
+    labels are checked.
+
+    Both notes go after the summary paragraph, above the field tables that
     sphinxcontrib-pydantic appends.
     """
     if what != "class" or not (isinstance(obj, type) and issubclass(obj, HS3Item)):
         return
-    if hs3_version_key(obj.hs3_since) > hs3_version_key(SUPPORTED_HS3_VERSIONS[0]):
-        end = lines.index("") if "" in lines else len(lines)
-        lines[end:end] = ["", f"Added in HS3 {obj.hs3_since}."]
+    notes: list[str] = []
+    since = obj.hs3_since
+    if since is not None and hs3_version_key(since) > hs3_version_key(
+        SUPPORTED_HS3_VERSIONS[0]
+    ):
+        notes += ["", f"Added in HS3 {since}."]
+    if obj.hs3_ref is not None:
+        notes += ["", f"HS3 spec: :ref:`hs3:{obj.hs3_ref}`"]
+    end = lines.index("") if "" in lines else len(lines)
+    lines[end:end] = notes
 
 
 def setup(app: Sphinx) -> None:
@@ -288,7 +301,7 @@ def setup(app: Sphinx) -> None:
     # Connected after sphinxcontrib-pydantic's own handler, so it runs after
     # that handler has written the root type line.
     app.connect("autodoc-process-docstring", _readable_root_type)
-    app.connect("autodoc-process-docstring", _hs3_since_note)
+    app.connect("autodoc-process-docstring", _hs3_notes)
     # Runs before doxylink's own builder-inited handler (default priority 500).
     app.connect("builder-inited", _drop_stale_doxylink_cache, priority=400)
 

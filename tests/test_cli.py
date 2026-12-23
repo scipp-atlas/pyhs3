@@ -1029,7 +1029,7 @@ def test_plot_unsupported_fmt(binned_workspace):
 
 @requires_matplotlib
 def test_plot_binned_2d_heatmap(tmp_path, monkeypatch):
-    """2D BinnedData renders as a pcolormesh heatmap (docs/visualization.rst)."""
+    """2D BinnedData renders as a pcolormesh heatmap (docs/howto/plot_histograms.rst)."""
     spec = {
         "metadata": {"hs3_version": "0.3"},
         "data": [

@@ -1,20 +1,30 @@
-Histogram Visualization
-=======================
+.. diataxis: how-to
+.. status: implemented
 
-pyhs3 provides convenient methods to convert data objects into `hist.Hist <https://hist.readthedocs.io/en/latest/>`_ histograms for visualization and analysis using the scikit-hep ecosystem.
+Plot Data and Samples as Histograms
+===================================
 
-Converting Data to Histograms
-------------------------------
+You have binned or unbinned data, or HistFactory samples and channels, and
+want to plot them. Each of these classes has a ``to_hist()`` method that
+returns a `hist.Hist <https://hist.readthedocs.io/en/latest/>`_, which you
+plot with its ``plot()`` method or with matplotlib. ``hist.Hist.plot()``
+needs the ``plot`` extra:
 
-pyhs3 provides ``to_hist()`` methods on several data classes that convert them into ``hist.Hist`` objects. These histograms can then be plotted using matplotlib or other visualization tools.
+.. code-block:: console
 
-BinnedData to hist
-~~~~~~~~~~~~~~~~~~
+   $ pip install 'pyhs3[plot]'
 
-``BinnedData`` represents histogram data with bin contents and optional uncertainties. The ``to_hist()`` method creates a ``hist.Hist`` object that preserves the binning and uncertainties.
+The examples below assume ``import matplotlib.pyplot as plt``.
+
+Plot binned data
+----------------
+
+:meth:`~pyhs3.data.BinnedData.to_hist` keeps the binning of the data's axes
+and, when the data has an uncertainty, stores its ``sigma`` as the variance
+of each bin.
 
 1D Regular Binning
-^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -39,7 +49,7 @@ BinnedData to hist
    plt.title("1D Regular Binning")
 
 1D Irregular Binning
-^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -64,7 +74,7 @@ BinnedData to hist
    plt.title("Variable-Width Bins")
 
 Binned Data with Uncertainties
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -93,7 +103,7 @@ Binned Data with Uncertainties
    plt.title("Histogram with Uncertainties")
 
 2D Histograms
-^^^^^^^^^^^^^
+~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -124,13 +134,15 @@ Binned Data with Uncertainties
    plt.ylabel("y")
    plt.title("2D Histogram")
 
-UnbinnedData to hist
-~~~~~~~~~~~~~~~~~~~~
+Plot unbinned data
+------------------
 
-``UnbinnedData`` represents individual data points (events). The ``to_hist()`` method bins these entries according to the axis specifications.
+:meth:`~pyhs3.data.UnbinnedData.to_hist` bins the entries into ``nbins``
+regular bins per continuous axis (50 unless you pass ``nbins``), between the
+axis bounds, and applies the weights when the data has them.
 
 1D Unbinned Data
-^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -157,7 +169,7 @@ UnbinnedData to hist
    plt.title("Binning Unbinned Data")
 
 Unbinned Data with Weights
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -186,7 +198,7 @@ Unbinned Data with Weights
    plt.title("Weighted Unbinned Data")
 
 2D Unbinned Data
-^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -218,19 +230,22 @@ Unbinned Data with Weights
    plt.ylabel("y")
    plt.title("2D Unbinned Data Binned")
 
-HistFactory Sample to hist
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Plot a HistFactory sample
+-------------------------
 
-HistFactory ``Sample`` objects contain histogram data with statistical errors. The ``to_hist()`` method requires an ``Axes`` object since the sample itself doesn't store axis information.
+A sample stores its bin contents and errors but no axes, so
+:meth:`~pyhs3.distributions.histfactory.samples.Sample.to_hist` takes the
+binning as a ``BinnedAxes``, usually the axes of the channel the sample
+belongs to.
 
 Basic Sample Conversion
-^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
 
    from pyhs3.distributions.histfactory.samples import Sample
-   from pyhs3.axes import Axes
+   from pyhs3.axes import BinnedAxes
 
    # Create a HistFactory sample
    sample = Sample(
@@ -242,7 +257,7 @@ Basic Sample Conversion
    )
 
    # Provide axes for binning
-   axes = Axes([{"name": "mass", "min": 100.0, "max": 140.0, "nbins": 4}])
+   axes = BinnedAxes([{"name": "mass", "min": 100.0, "max": 140.0, "nbins": 4}])
 
    # Convert to hist
    h = sample.to_hist(axes)
@@ -253,13 +268,13 @@ Basic Sample Conversion
    plt.title("HistFactory Sample")
 
 Comparing Multiple Samples
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
 
    from pyhs3.distributions.histfactory.samples import Sample
-   from pyhs3.axes import Axes
+   from pyhs3.axes import BinnedAxes
 
    # Create multiple samples
    signal = Sample(
@@ -273,7 +288,7 @@ Comparing Multiple Samples
    )
 
    # Common axes for both samples
-   axes = Axes([{"name": "observable", "min": 0.0, "max": 4.0, "nbins": 4}])
+   axes = BinnedAxes([{"name": "observable", "min": 0.0, "max": 4.0, "nbins": 4}])
 
    # Convert and plot both
    h_signal = signal.to_hist(axes)
@@ -286,13 +301,16 @@ Comparing Multiple Samples
    plt.legend()
    plt.title("Signal vs Background")
 
-HistFactory Channel to hist
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Plot a HistFactory channel
+--------------------------
 
-HistFactory ``HistFactoryDistChannel`` objects represent complete channels with multiple samples. The ``to_hist()`` method creates a single histogram with a categorical "process" axis for distinguishing between samples, followed by the binning axes.
+:meth:`~pyhs3.distributions.HistFactoryDistChannel.to_hist` returns one
+histogram for all samples of the channel: a categorical ``process`` axis of
+sample names comes first, followed by the channel's binning axes. Select a
+sample by name, as in ``h["signal", :]``.
 
 Basic Channel Conversion
-^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -329,7 +347,7 @@ Basic Channel Conversion
    plt.title("HistFactory Channel")
 
 Stacked Histogram from Channel
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. plot::
    :include-source:
@@ -361,8 +379,7 @@ Stacked Histogram from Channel
 
    h = channel.to_hist()
 
-   # Create stacked histogram
-   # Note: hist.stack() requires individual histograms, so we extract them
+   # Select each process from the categorical axis
    signal = h["Signal", :]
    qcd = h["QCD", :]
    wjets = h["W+jets", :]
@@ -379,96 +396,18 @@ Stacked Histogram from Channel
    plt.legend()
    plt.title("Stacked HistFactory Channel")
 
-Customizing Plots
-------------------
+Correlations are not plotted
+----------------------------
 
-The ``hist.Hist`` objects returned by ``to_hist()`` support the full matplotlib customization API:
+``hist.Hist`` stores one variance per bin and has no place for correlations.
+:meth:`~pyhs3.data.BinnedData.to_hist` of data with a ``GaussianUncertainty``
+keeps the ``sigma`` of each bin and drops the correlation matrix, so keep
+the ``BinnedData`` object if you need it.
 
-.. plot::
-   :include-source:
-
-   from pyhs3.data import BinnedData
-   from pyhs3.axes import RegularAxis
-
-   data = BinnedData(
-       name="custom",
-       type="binned",
-       contents=[12.0, 18.0, 15.0, 22.0, 19.0, 14.0],
-       axes=[RegularAxis(name="x", min=0.0, max=6.0, nbins=6)]
-   )
-
-   h = data.to_hist()
-
-   # Customize the plot
-   h.plot(
-       histtype="fill",
-       alpha=0.5,
-       color="steelblue",
-       edgecolor="darkblue",
-       linewidth=2,
-       label="Custom Style"
-   )
-
-   plt.xlabel("Variable", fontsize=14, fontweight="bold")
-   plt.ylabel("Counts", fontsize=14, fontweight="bold")
-   plt.title("Customized Histogram", fontsize=16)
-   plt.grid(True, alpha=0.3, linestyle="--")
-   plt.legend(fontsize=12)
-   plt.show()
-
-Working with hist Objects
---------------------------
-
-Once you have a ``hist.Hist`` object, you can use all the features of the hist library:
-
-.. code-block:: python
-
-   from pyhs3.data import BinnedData
-   from pyhs3.axes import RegularAxis
-
-   data = BinnedData(
-       name="analysis",
-       type="binned",
-       contents=[10.0, 20.0, 15.0],
-       axes=[RegularAxis(name="x", min=0.0, max=3.0, nbins=3)],
-   )
-
-   h = data.to_hist()
-
-   # Access histogram properties
-   values = h.values()  # Bin contents
-   edges = h.axes[0].edges  # Bin edges
-   centers = h.axes[0].centers  # Bin centers
-
-   # Statistical operations
-   total = h.sum()  # Sum of all bins
-   mean = h.values().mean()  # Mean of bin values
-
-   # Rebin the histogram
-   h_rebinned = h[::2j]  # Rebin by factor of 2
-
-   # Save to file
-   import pickle
-
-   with open("histogram.pkl", "wb") as f:
-       pickle.dump(h, f)
-
-Limitations
------------
-
-Correlation Matrices Not Preserved
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-When converting ``BinnedData`` with ``GaussianUncertainty`` that includes correlation matrices,
-only the sigma (standard deviation) values are preserved in the ``hist.Hist`` object. The correlation
-information is not included because ``hist`` does not support correlated uncertainties.
-
-If you need to preserve correlation information, keep the original ``BinnedData`` object alongside
-the histogram for visualization purposes.
-
-Further Reading
+Further reading
 ---------------
 
-- `hist documentation <https://hist.readthedocs.io/>`_
-- `matplotlib documentation <https://matplotlib.org/>`_
-- `scikit-hep ecosystem <https://scikit-hep.org/>`_
+- `hist documentation <https://hist.readthedocs.io/>`_, for rebinning,
+  slicing and styling a ``hist.Hist``
+- :doc:`/howto/evaluate_and_visualize_from_the_cli`, to plot data from the
+  command line

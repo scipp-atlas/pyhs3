@@ -12,7 +12,7 @@
 
    howto/load_workspace
    howto/evaluate_model
-   visualization
+   howto/plot_histograms
    howto/debug_model
    howto/minimize_nll
    howto/fit_model

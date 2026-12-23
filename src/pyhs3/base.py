@@ -157,7 +157,9 @@ class Evaluable(NamedModel, ABC):
         constants (dict[str, TensorVar]): Generated PyTensor constants for numeric values.
     """
 
-    model_config = ConfigDict(serialize_by_alias=True)
+    # A key a component does not define is an error rather than silently
+    # dropped, as on modifiers, axes and data.
+    model_config = ConfigDict(serialize_by_alias=True, extra="forbid")
 
     name: str = Field(..., json_schema_extra={"preprocess": False}, repr=True)
     type: str = Field(..., json_schema_extra={"preprocess": False}, repr=False)

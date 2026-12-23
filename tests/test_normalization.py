@@ -244,7 +244,7 @@ class TestDistributionNormalization:
                 return observable**2 / 2.0
 
         # Set parameters based on the analyzed expression
-        dist = CustomDist(name="test", expression="x")
+        dist = CustomDist(name="test")
         x_var = pt.vector("x")
         context = Context(parameters={"x": x_var}, observables={"x": (0, 10)})
 
@@ -277,7 +277,7 @@ class TestDistributionNormalization:
             def likelihood(self, context: Context) -> TensorVar:
                 return context["x"]
 
-        dist = NonNormalizableDist(name="test", expression="x")
+        dist = NonNormalizableDist(name="test")
         x_var = pt.vector("x")
         # An observable matching "x" is present, but _normalizable=False must
         # short-circuit before any normalization machinery is invoked.

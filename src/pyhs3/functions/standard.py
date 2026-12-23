@@ -694,6 +694,8 @@ class ProcessNormalizationFunction(Function):
         asymmThetaList: Names of asymmetric variation nuisance parameters
         logAsymmKappa: List of [logKappaLo, logKappaHi] pairs for asymmetric variations (optional)
         otherFactorList: Names of additional multiplicative factors
+        expression_name: Name ROOT writes for the function as ``expression``
+            (optional, unused)
     """
 
     type: Literal["CMS::process_normalization"] = Field(
@@ -711,6 +713,14 @@ class ProcessNormalizationFunction(Function):
         default_factory=list, json_schema_extra={"preprocess": False}, repr=False
     )
     otherFactorList: list[str] = Field(default_factory=list, repr=False)
+    # ROOT writes ``expression``, the function's own name; pyhs3 does not use
+    # it. The alias keeps it from shadowing Evaluable.expression.
+    expression_name: str | None = Field(
+        default=None,
+        alias="expression",
+        json_schema_extra={"preprocess": False},
+        repr=False,
+    )
 
     def _expression(self, context: Context) -> TensorVar:
         """

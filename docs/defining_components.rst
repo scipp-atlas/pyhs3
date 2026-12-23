@@ -1,214 +1,143 @@
 Defining Custom Functions and Distributions
 ============================================
 
-This guide shows how to create custom Functions and Distributions for use with pyhs3. These custom components should follow the :external+hs3:ref:`HS3 specification <hs3.sec:distributions>` for distributions and :external+hs3:ref:`functions <hs3.sec:functions>`.
-Both Functions and Distributions inherit from the ``Evaluable`` base class, which provides
-automatic parameter preprocessing to eliminate boilerplate validation code.
+pyhs3 builds every function and distribution of a workspace from a Python
+class. To support a ``type`` that pyhs3 does not ship, you write a subclass
+of :class:`~pyhs3.functions.Function` or
+:class:`~pyhs3.distributions.Distribution` and register it. Custom components
+follow the :external+hs3:ref:`HS3 specification <hs3.sec:distributions>` for
+distributions and :external+hs3:ref:`functions <hs3.sec:functions>`.
 
-Quick Start
------------
+.. diataxis: how-to
+.. status: implemented
 
-Creating a custom distribution or function requires:
+Write a distribution
+--------------------
 
-1. **Inherit** from ``Distribution`` or ``Function``
-2. **Define fields** with appropriate type annotations
-3. **Implement** the ``likelihood()`` method (distributions) or the ``_expression()`` method (functions); ``expression()`` calls ``_expression()`` and names the result
-4. **Register** your component (optional)
+Subclass :class:`~pyhs3.distributions.Distribution`, give it a ``type``
+literal and one field per input, and implement ``likelihood()``, the density
+up to a constant factor:
 
-The ``Evaluable`` base class automatically handles parameter processing based on your field type annotations.
+.. doctest:: components
 
-Basic Distribution Example
---------------------------
+    >>> from typing import Literal
+    >>> import numpy as np
+    >>> import pytensor.tensor as pt
+    >>> from pyhs3 import Model
+    >>> from pyhs3.distributions import Distribution, Distributions
+    >>> from pyhs3.functions import Functions
+    >>> from pyhs3.parameter_context import ParameterContext
+    >>> from pyhs3.parameter_points import ParameterPoint, ParameterSet
+    >>> class CustomGaussianDist(Distribution):
+    ...     """Gaussian density, up to its normalization."""
+    ...     type: Literal["custom_gaussian"] = "custom_gaussian"
+    ...     x: str
+    ...     mean: str | float  # a parameter name or a number
+    ...     sigma: str | float
+    ...     def likelihood(self, context):
+    ...         x = context[self._parameters["x"]]
+    ...         mean = context[self._parameters["mean"]]
+    ...         sigma = context[self._parameters["sigma"]]
+    ...         return pt.exp(-0.5 * ((x - mean) / sigma) ** 2)
+    ...
 
-Here's a simple custom Gaussian distribution:
+The base class turns each field into the name of a tensor in the model's
+context, and ``self._parameters[field]`` holds that name. A string names a
+parameter, function or distribution; a number becomes a constant that the
+class creates for you, named ``constant_<name>_<field>``:
 
-.. code-block:: python
+.. doctest:: components
 
-    from typing import Literal
-    import pytensor.tensor as pt
-    from pyhs3.distributions.core import Distribution
-    from pyhs3.context import Context
-    from pyhs3.typing.aliases import TensorVar
+    >>> signal = CustomGaussianDist(name="signal", x="x", mean="mu", sigma=0.5)
+    >>> signal._parameters["sigma"]
+    'constant_signal_sigma'
+    >>> sorted(signal.parameters)
+    ['constant_signal_sigma', 'mu', 'x']
 
+:class:`~pyhs3.base.Evaluable` lists the field types this applies to. A
+``bool`` field, a field left at ``None``, and a field you mark with
+``json_schema_extra={"preprocess": False}`` are not treated as inputs.
 
-    class CustomGaussianDist(Distribution):
-        """Custom Gaussian distribution implementation."""
+A model normalizes the density over each observable it depends on (see
+:doc:`/explanation/normalization`), so ``likelihood()`` can leave out
+constant factors. Here ``x`` is an observable on :math:`[-5, 5]`, so the
+model evaluates all events in one call and returns shape ``(N, 1)``:
 
-        type: Literal["custom_gaussian"] = "custom_gaussian"
-        mean: str | float  # Parameter name or numeric value
-        sigma: str | float  # Parameter name or numeric value
+.. doctest:: components
 
-        def likelihood(self, context: Context) -> TensorVar:
-            """Evaluate the Gaussian PDF (main probability model)."""
-            # Get processed parameters from context
-            mean_val = context[self._parameters["mean"]]
-            sigma_val = context[self._parameters["sigma"]]
+    >>> model = Model(
+    ...     context=ParameterContext(
+    ...         parameter_set=ParameterSet(
+    ...             name="default", parameters=[ParameterPoint(name="mu", value=0.0)]
+    ...         ),
+    ...     ),
+    ...     distributions=Distributions([signal]),
+    ...     functions=Functions([]),
+    ...     observables={"x": (-5.0, 5.0)},
+    ...     progress=False,
+    ... )
+    >>> density = model.pdf("signal", x=np.array([0.0, 0.5]), mu=np.array(0.0))
+    >>> density.shape
+    (2, 1)
+    >>> np.round(density.ravel(), 4)
+    array([0.7979, 0.4839])
 
-            # Assume 'x' is the observable variable
-            x = context["x"]  # Would come from domain/data definition
+Where a closed form of the log-density exists, also override
+``log_likelihood()``. The default takes the log of ``likelihood()``, which
+underflows to ``-inf`` far from the mode where the log-density is finite.
 
-            # Gaussian PDF formula
-            norm = 1.0 / (sigma_val * pt.sqrt(2 * pt.pi))
-            exp_term = pt.exp(-0.5 * ((x - mean_val) / sigma_val) ** 2)
-            return norm * exp_term
+Do not override ``expression()`` or ``log_expression()``: they apply the
+normalization to ``likelihood()`` and ``log_likelihood()``.
 
-**What happens automatically:**
+.. diataxis: how-to
+.. status: implemented
 
-- If ``mean="mu_param"``, then ``self._parameters["mean"] == "mu_param"``
-- If ``mean=1.5``, then ``self._parameters["mean"] == "constant_myname_mean"`` and a constant is created
-- The ``parameters`` property returns all parameter names this distribution depends on
-- The ``constants`` property provides PyTensor constants for numeric values
+Write a function
+----------------
 
-Basic Function Example
-----------------------
+Subclass :class:`~pyhs3.functions.Function` and implement ``_expression()``.
+The public ``expression()`` calls it and names the result. A list field of
+names and numbers becomes one input per entry, and
+``get_parameter_list(context, field)`` returns their tensors in the original
+order. A field that configures the function rather than naming an input
+needs ``json_schema_extra={"preprocess": False}``, and you can check it with
+a Pydantic validator:
 
-Here's a custom product function:
+.. doctest:: components
 
-.. code-block:: python
+    >>> from pydantic import Field, model_validator
+    >>> from pyhs3.functions import Function
+    >>> class WeightedProductFunction(Function):
+    ...     """Product of factors, each raised to its weight."""
+    ...     type: Literal["weighted_product"] = "weighted_product"
+    ...     factors: list[str | float]
+    ...     weights: list[float] = Field(json_schema_extra={"preprocess": False})
+    ...     @model_validator(mode="after")
+    ...     def check_lengths(self):
+    ...         if len(self.factors) != len(self.weights):
+    ...             raise ValueError("factors and weights must have the same length")
+    ...         return self
+    ...     def _expression(self, context):
+    ...         result = pt.constant(1.0)
+    ...         factors = self.get_parameter_list(context, "factors")
+    ...         for factor, weight in zip(factors, self.weights, strict=True):
+    ...             result = result * factor**weight
+    ...         return result
+    ...
+    >>> norm = WeightedProductFunction(name="norm", factors=["a", 2.0], weights=[2.0, 0.5])
+    >>> sorted(norm.parameters)
+    ['a', 'constant_norm_factors[1]']
 
-    from typing import Literal
-    import pytensor.tensor as pt
-    from pyhs3.functions.core import Function
-    from pyhs3.context import Context
-    from pyhs3.typing.aliases import TensorVar
+.. diataxis: how-to
+.. status: implemented
 
+Register a component
+--------------------
 
-    class WeightedProductFunction(Function):
-        """Product function with weights."""
-
-        type: Literal["weighted_product"] = "weighted_product"
-        factors: list[str | float]  # Mix of parameter names and values
-        weights: list[str | float]  # Corresponding weights
-
-        def expression(self, context: Context) -> TensorVar:
-            """Evaluate weighted product: prod(factor[i] ** weight[i])."""
-            # Get parameter lists in original order
-            factor_vals = self.get_parameter_list(context, "factors")
-            weight_vals = self.get_parameter_list(context, "weights")
-
-            result = pt.constant(1.0)
-            for factor, weight in zip(factor_vals, weight_vals, strict=True):
-                result = result * (factor**weight)
-            return result
-
-**What happens automatically:**
-
-- ``factors=["param1", 2.0, "param2"]`` creates indexed parameters: ``factors[0]``, ``factors[1]``, ``factors[2]``
-- ``get_parameter_list(context, "factors")`` reconstructs the original list from context
-- Constants are generated for numeric values: ``constant_myname_factors[1]`` for ``2.0``
-
-Automatic Parameter Processing
-------------------------------
-
-The ``Evaluable`` base class automatically processes field annotations:
-
-**Supported Field Types:**
-
-.. code-block:: python
-
-    class MyComponent(Evaluable):
-        # String fields -> direct parameter mapping
-        param_name: str  # -> self._parameters["param_name"] = field_value
-
-        # Numeric fields -> generate constants
-        numeric_val: (
-            float  # -> self._parameters["numeric_val"] = "constant_name_numeric_val"
-        )
-
-        # Union types -> runtime detection
-        mixed_param: str | float  # -> string or constant depending on value
-        flexible: str | int | float  # -> handles any combination
-
-        # Lists -> indexed processing
-        string_list: list[str]  # -> param_name[0], param_name[1], ...
-        mixed_list: list[str | float]  # -> mix of strings and generated constants
-
-        # Excluded fields
-        config_flag: bool  # -> automatically excluded
-        internal_val: float = Field(  # -> explicitly excluded
-            default=1.0, json_schema_extra={"preprocess": False}
-        )
-
-**Exclusion Rules:**
-
-- **Boolean fields** are automatically excluded (not parameters)
-- **Fields marked** with ``json_schema_extra={"preprocess": False}`` are excluded
-- **Base class fields** (``name``, ``type``) are excluded
-- **None values** are skipped
-
-Advanced Examples
------------------
-
-**Complex Distribution with Mixed Parameters:**
-
-.. code-block:: python
-
-    from pydantic import Field
-
-
-    class FlexibleDist(Distribution):
-        type: Literal["flexible"] = "flexible"
-
-        # Core parameters (will be processed)
-        location: str | float
-        scale: str | float
-        coefficients: list[str | float]
-
-        # Configuration (excluded from processing)
-        use_log_scale: bool = False
-        tolerance: float = Field(default=1e-6, json_schema_extra={"preprocess": False})
-
-        def likelihood(self, context: Context) -> TensorVar:
-            loc = context[self._parameters["location"]]
-            scale = context[self._parameters["scale"]]
-
-            # Get coefficient list
-            coeffs = self.get_parameter_list(context, "coefficients")
-
-            # Use configuration values directly
-            if self.use_log_scale:
-                scale = pt.exp(scale)
-
-            # ... implementation
-            return result
-
-**Function with Validation:**
-
-.. code-block:: python
-
-    from pydantic import model_validator
-
-
-    class ValidatedFunction(Function):
-        type: Literal["validated"] = "validated"
-        inputs: list[str]
-        weights: list[float] = Field(json_schema_extra={"preprocess": False})
-
-        @model_validator(mode="after")
-        def validate_lengths(self) -> "ValidatedFunction":
-            """Custom validation after auto-processing."""
-            if len(self.inputs) != len(self.weights):
-                raise ValueError("inputs and weights must have same length")
-            return self
-
-        def expression(self, context: Context) -> TensorVar:
-            # inputs were auto-processed into indexed parameters
-            input_vals = self.get_parameter_list(context, "inputs")
-
-            result = pt.constant(0.0)
-            for inp, weight in zip(input_vals, self.weights, strict=True):
-                result = result + inp * weight
-            return result
-
-Registration and Discovery
---------------------------
-
-**Option 1: Manual Registration**
-
-Add your components to the appropriate registry, keyed by the value of the
-class's ``type`` field: ``pyhs3.functions.registered_functions`` for functions,
-``pyhs3.distributions.registered_distributions`` for distributions. A workspace
-that names that ``type`` then loads your class:
+Add your class to the registry, keyed by the value of the class's ``type``
+field: ``pyhs3.functions.registered_functions`` for functions,
+``pyhs3.distributions.registered_distributions`` for distributions. A
+workspace that names that ``type`` then loads your class:
 
 .. doctest:: registration
 
@@ -230,174 +159,58 @@ that names that ``type`` then loads your class:
     'DoubledFunction'
 
 A workspace looks each entry's ``type`` up in these registries when it
-validates, so register your classes before you load a workspace that uses them.
-An unregistered ``type`` fails validation with a message that lists the
+validates, so register your classes before you load a workspace that uses
+them. An unregistered ``type`` fails validation with a message that lists the
 registered types. Instances you construct in Python skip the lookup, so
-``Distributions([CustomGaussianDist(...)])`` works without registering.
+``Distributions([CustomGaussianDist(...)])`` works without registering, as in
+`Write a distribution`_.
 
-**Option 2: Plugin System** (if available)
+.. diataxis: how-to
+.. status: implemented
 
-Check if pyhs3 supports a plugin entry point system for automatic discovery.
+Provide an analytic normalization
+---------------------------------
 
-Usage in Workspaces
--------------------
+Without further code, the model normalizes your distribution numerically
+(see :doc:`/explanation/normalization`). To normalize it exactly, override
+``normalization_expression(context, observable_name)`` to return an
+antiderivative :math:`F(x)` of ``likelihood()``; the model evaluates
+:math:`F(x_{\max}) - F(x_{\min})` itself. Return ``None`` for an observable
+you have no antiderivative for, and the model integrates numerically
+instead. For a density :math:`f(x) = x`:
 
-Once defined, your custom components work like built-in ones:
+.. doctest:: components
 
-.. code-block:: python
+    >>> from pytensor.compile.maker import function
+    >>> from pyhs3.context import Context
+    >>> class LinearDist(Distribution):
+    ...     """Density proportional to x."""
+    ...     type: Literal["linear_dist"] = "linear_dist"
+    ...     x: str
+    ...     def likelihood(self, context):
+    ...         return context[self._parameters["x"]]
+    ...     def normalization_expression(self, context, observable_name):
+    ...         if observable_name != self._parameters["x"]:
+    ...             return None
+    ...         return context[observable_name] ** 2 / 2.0  # F(x) = x^2 / 2
+    ...
+    >>> linear = LinearDist(name="linear", x="x")
+    >>> x_var = pt.vector("x")
+    >>> context = Context(parameters={"x": x_var}, observables={"x": (0.0, 10.0)})
+    >>> f = function([x_var], linear.expression(context))
+    >>> xs = np.linspace(0.0, 10.0, 10000)  # shape (10000,)
+    >>> bool(abs(np.trapezoid(f(xs), xs) - 1.0) < 1e-10)
+    True
 
-    # In JSON/YAML workspace definition
-    {
-        "distributions": [
-            {
-                "name": "signal_pdf",
-                "type": "custom_gaussian",
-                "mean": "mu_signal",  # Parameter reference
-                "sigma": 0.1,  # Numeric constant
-            }
-        ],
-        "functions": [
-            {
-                "name": "weighted_norm",
-                "type": "weighted_product",
-                "factors": ["norm1", "norm2", 1.5],  # Mixed types
-                "weights": [2.0, 1.0, 0.5],  # Config values
-            }
-        ],
-    }
+The antiderivative must hold with the distribution's other inputs fixed. If
+one of them is computed from the observable, return ``None`` so the model
+falls back to numerical integration.
 
-    # In Python
-    workspace = Workspace.load("my_workspace.json")
-    model = workspace.model(domain="default_domain")
+.. diataxis: how-to
+.. status: implemented
 
-    # Your components are automatically instantiated and available
-
-Error Handling and Debugging
------------------------------
-
-**Common Issues:**
-
-1. **Unsupported field type:**
-
-   .. code-block:: python
-
-       class BadDist(Distribution):
-           type: Literal["bad"] = "bad"
-           complex_field: dict  # Not supported!
-
-   **Fix:** Add ``json_schema_extra={"preprocess": False}`` or use supported types.
-
-2. **Missing implementation:**
-
-   .. code-block:: python
-
-       dist = MyDist(name="test", param="value")
-       # TypeError: Can't instantiate abstract class MyDist without an implementation for abstract method 'likelihood'
-
-   **Fix:** Implement the ``likelihood()`` method for distributions or the ``_expression()`` method for functions.
-
-3. **Context key errors:**
-
-   .. code-block:: python
-
-       def expression(self, context):
-           return context["missing_param"]  # KeyError!
-
-   **Fix:** Use ``self._parameters`` or ``self.get_parameter_list()`` to get correct keys.
-
-**Debugging Tips:**
-
-.. code-block:: python
-
-    # Inspect what was auto-processed
-    dist = MyDist(name="test", param1="alpha", param2=1.5)
-    print("Parameters:", dist.parameters)  # All parameter names
-    # Parameters: ...
-    print("Internal mapping:", dist._parameters)  # Field -> parameter mapping
-    # Internal mapping: ...
-    print("Constants:", list(dist.constants.keys()))  # Generated constant names
-    # Constants: ...
-    print("Constant values:", dist._constants_values)  # Stored numeric values
-    # Constant values: ...
-
-Distribution Architecture: likelihood() and log_prob_terms()
--------------------------------------------------------------
-
-A distribution implements ``likelihood(context)``, its unnormalized probability density, and optionally ``log_likelihood(context)`` for an analytic log form:
-
-.. code-block:: python
-
-    def likelihood(self, context: Context) -> TensorVar:
-        """Main probability density function."""
-        # Implement your PDF here
-        # Example: Gaussian PDF, Poisson PMF, etc.
-
-``expression()`` and ``log_expression()`` add the normalization over the observables in the context; do not override them. Constraint terms do not belong in a distribution's density: a likelihood lists its constraint distributions, e.g. in ``aux_distributions``, and ``Model.log_prob`` adds each listed term, as often as it is listed. Terms that enter the likelihood once per channel, like the extended Poisson yield term of a ``MixtureDist``, which involves the observed event count, are declared via ``log_prob_terms()`` (below).
-
-**Structured log-likelihood contributions: log_prob_terms()**
-
-Not every term a distribution contributes to the joint log-likelihood is a per-event log-density. ``Distribution.log_prob_terms(expressions, distributions)`` lets a distribution describe its contributions structurally, returning a ``LogProbTerms`` with two kinds of terms:
-
-- ``per_event``: log-density terms evaluated on every entry and summed over events (with per-event weights applied when present)
-- ``channel``: scalar terms added once per channel (e.g. the ``-nu`` yield term of an extended ``MixtureDist``)
-
-The default implementation returns a single per-event ``log(PDF)`` term, which is correct for most distributions. ``ProductDist`` overrides it to collect the terms of every factor (delegating to each factor's own ``log_prob_terms``, so composition nests): paired with data, a product is a plain product on every entry, so a factor of parameters alone enters once per entry. ``MixtureDist`` overrides it to contribute the extended yield term. ``Model.log_prob`` calls this hook for each channel and owns the assembly (event weighting and summing), so new distribution types with channel-level terms only need to override ``log_prob_terms()``, never ``Model.log_prob`` itself.
-
-**Key Points:**
-
-- ``expression()`` and ``log_expression()`` return the normalized density; tests and direct usage get it automatically
-- Most distributions only need to implement ``likelihood()``
-
-Distribution Normalization
----------------------------
-
-All continuous distributions in pyhs3 are **automatically normalized** over the domain of their observables. This ensures that probability density functions (PDFs) integrate to 1.0 over the specified observable range.
-
-**When normalization applies:**
-
-- **With observables**: When a model specifies observable bounds (e.g., ``observables={"x": (0, 10)}``), distributions are normalized over that domain
-- **Without observables**: Distributions remain unnormalized (raw likelihood)
-- **HistFactory**: Explicitly opts out via ``_normalizable = False`` (already normalized by design)
-
-**Example:**
-
-.. code-block:: python
-
-    from pyhs3.distributions.basic import GaussianDist
-
-    # Define distribution
-    gauss = GaussianDist(name="signal", mean="mu", sigma="sigma", x="x")
-
-    # With observables: normalized over [100, 160]
-    model = Model(
-        distributions=[gauss],
-        observables={"x": (100.0, 160.0)},
-        # ... other fields
-    )
-    # The distribution will integrate to 1.0 over [100, 160]
-
-**Providing analytical normalization:**
-
-Override ``normalization_expression()`` to return the antiderivative for efficient analytical integration:
-
-.. code-block:: python
-
-    class LinearDist(Distribution):
-        def likelihood(self, context: Context) -> TensorVar:
-            return context["x"]  # f(x) = x
-
-        def normalization_expression(
-            self, context: Context, observable_name: str
-        ) -> TensorVar:
-            observable = context[observable_name]
-            return observable**2 / 2.0  # F(x) = x²/2
-
-Without an analytical expression, pyhs3 uses 64-point Gauss-Legendre quadrature for numerical integration.
-
-For complete details, see :doc:`/normalization`.
-
-Batching Many Instances of a Component
---------------------------------------
+Batch many instances of a component
+-----------------------------------
 
 A workspace can hold hundreds of instances of one function or distribution
 type, such as one :class:`~pyhs3.functions.InterpolationFunction` per sample
@@ -425,7 +238,6 @@ enable debug logging for pyhs3:
 
 Functions
 ~~~~~~~~~
-
 
 Besides ``_expression``, a batchable type implements the classmethod
 :meth:`~pyhs3.functions.BatchableFunction.batch_expressions`. It receives:
@@ -576,15 +388,97 @@ As for functions, compare the batched log densities with each member's own
 ``log_expression`` in your tests, as above: nothing checks the elementwise
 promise at run time.
 
-Best Practices
---------------
+.. diataxis: how-to
+.. status: implemented
 
-1. **Use descriptive type literals** for easy identification
-2. **Document your components** with clear docstrings and examples
-3. **Handle edge cases** in your ``likelihood()`` or ``_expression()`` method
-4. **Test thoroughly** with different parameter combinations
-5. **Consider performance** - PyTensor operations should be efficient
-6. **Follow naming conventions** - use clear, descriptive field names
-7. **Validate inputs** when auto-processing isn't sufficient
+Fix a component that does not build
+-----------------------------------
 
-The automatic parameter processing handles most common cases, letting you focus on the mathematical implementation rather than parameter management boilerplate.
+A field whose type the base class cannot turn into an input raises a
+``RuntimeError`` when you create an instance. The message names the field and
+where it is declared. Mark the field with
+``json_schema_extra={"preprocess": False}`` if it is not an input, or change
+its type:
+
+.. doctest:: components
+
+    >>> class OptionsDist(Distribution):
+    ...     type: Literal["options"] = "options"
+    ...     x: str
+    ...     options: dict
+    ...     def likelihood(self, context):
+    ...         return context[self._parameters["x"]]
+    ...
+    >>> OptionsDist(name="d", x="x", options={})  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    RuntimeError: Unable to handle `options` with type `builtins.dict` on OptionsDist...
+
+A class that leaves ``likelihood()`` (distributions) or ``_expression()``
+(functions) unimplemented cannot be instantiated:
+
+.. doctest:: components
+
+    >>> class IncompleteDist(Distribution):
+    ...     type: Literal["incomplete"] = "incomplete"
+    ...     x: str
+    ...
+    >>> IncompleteDist(name="d", x="x")  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    TypeError: Can't instantiate abstract class IncompleteDist...
+
+A ``KeyError`` while the model builds your component means it looked up a
+name the context does not hold. Look inputs up through
+``self._parameters[field]`` or ``self.get_parameter_list(context, field)``,
+which hold the names of the tensors the model creates, including the
+generated constants, rather than through a literal string. To see those
+names for an instance, read ``parameters`` and ``constants``:
+
+.. doctest:: components
+
+    >>> sorted(signal.constants)
+    ['constant_signal_sigma']
+
+.. diataxis: explanation
+.. status: implemented
+
+How a distribution's terms enter the likelihood
+-----------------------------------------------
+
+A distribution implements ``likelihood(context)``, its unnormalized
+probability density, and optionally ``log_likelihood(context)`` for an
+analytic log form. ``expression()`` and ``log_expression()`` add the
+normalization over the observables in the context, so tests and direct use
+of a distribution get the normalized density.
+
+Constraint terms do not belong in a distribution's density: a likelihood
+lists its constraint distributions in ``aux_distributions``, and
+:attr:`~pyhs3.Model.log_prob` adds each listed term, as often as it is
+listed. Terms that enter the likelihood once per channel, like the extended
+Poisson yield term of a :class:`~pyhs3.distributions.MixtureDist`, which
+involves the observed event count, are declared through
+:meth:`~pyhs3.distributions.Distribution.log_prob_terms`.
+
+Not every term a distribution contributes to the joint log-likelihood is a
+per-event log-density. ``log_prob_terms(expressions, log_expressions,
+distributions)`` lets a distribution describe its contributions
+structurally, returning a :class:`~pyhs3.distributions.core.LogProbTerms`
+with two kinds of terms:
+
+- ``per_event``: log-density terms evaluated on every entry and summed over
+  events (with per-event weights applied when present);
+- ``channel``: terms added once per channel (e.g. the ``-nu`` yield term of
+  an extended ``MixtureDist``).
+
+The default implementation returns a single per-event term, the
+distribution's log-density, which is correct for most distributions.
+:class:`~pyhs3.distributions.ProductDist` overrides it to collect the terms
+of every factor, delegating to each factor's own ``log_prob_terms``, so
+composition nests: paired with data, a product is a plain product on every
+entry, so a factor of parameters alone enters once per entry.
+``MixtureDist`` overrides it to contribute the extended yield term.
+:attr:`~pyhs3.Model.log_prob` calls this hook for each channel and owns the
+assembly (event weighting and summing), so a distribution type with
+channel-level terms overrides ``log_prob_terms()``, never ``Model.log_prob``
+itself.

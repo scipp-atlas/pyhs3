@@ -78,160 +78,126 @@ def _twice_nll(mean: float, sigma: float) -> float:
     return float(-2.0 * np.sum(logpdf))
 
 
-@pytest.fixture
-def gaussian_path(tmp_path: Path) -> Path:
-    path = tmp_path / "hs3.json"
-    path.write_text(json.dumps(_gaussian_document(with_likelihood=False)))
-    return path
+_PAIR = {"pdf": "gauss", "data": "gaussData"}
+_REFERENCE = {"mean": 1.0, "sigma": 3.0, "x": 0.0}
 
 
-def test_twice_delta_nll_scan_on_pdf_data_pair(gaussian_path: Path) -> None:
-    adapter = backend.PyHS3Backend()
-    workspace = adapter.load_workspace(gaussian_path)
-    original = gaussian_path.read_bytes()
-    points = [[-1.0], [1.0], [3.0]]
-
-    actual = adapter.run_twice_delta_nll_scan(
-        workspace,
-        {
-            "target": {"pdf": "gauss", "data": "gaussData"},
-            "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
-            "scan_parameters": ["mean"],
-            "scan_points": points,
-        },
-        gaussian_path,
-    )
-
-    expected = [_twice_nll(mean, 3.0) - _twice_nll(1.0, 3.0) for [mean] in points]
-    np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
-    # The adapter reads the fixture and never rewrites it.
-    assert gaussian_path.read_bytes() == original
-
-
-def test_twice_delta_nll_scan_varies_several_parameters(gaussian_path: Path) -> None:
-    adapter = backend.PyHS3Backend()
-    workspace = adapter.load_workspace(gaussian_path)
-    points = [[0.0, 2.0], [1.0, 3.0], [2.0, 4.0]]
-
-    actual = adapter.run_twice_delta_nll_scan(
-        workspace,
-        {
-            "target": {"pdf": "gauss", "data": "gaussData"},
-            "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
-            "scan_parameters": ["mean", "sigma"],
-            "scan_points": points,
-        },
-        gaussian_path,
-    )
-
-    expected = [
-        _twice_nll(mean, sigma) - _twice_nll(1.0, 3.0) for mean, sigma in points
-    ]
-    np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
-
-
-def test_twice_delta_nll_scan_on_named_likelihood(tmp_path: Path) -> None:
-    path = tmp_path / "hs3.json"
-    path.write_text(json.dumps(_gaussian_document(with_likelihood=True)))
-    adapter = backend.PyHS3Backend()
-    workspace = adapter.load_workspace(path)
-    points = [[-1.0], [3.0]]
-
-    actual = adapter.run_twice_delta_nll_scan(
-        workspace,
-        {
-            "target": {"likelihood": "gaussLikelihood"},
-            "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
-            "scan_parameters": ["mean"],
-            "scan_points": points,
-        },
-        path,
-    )
-
-    expected = [_twice_nll(mean, 3.0) - _twice_nll(1.0, 3.0) for [mean] in points]
-    np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
-
-
-@pytest.fixture
-def const_sigma_path(tmp_path: Path) -> Path:
-    document = _gaussian_document(with_likelihood=False)
-    document["parameter_points"][0]["parameters"][1]["const"] = True
+def _write(tmp_path: Path, *, with_likelihood: bool, const_sigma: bool) -> Path:
+    document = _gaussian_document(with_likelihood=with_likelihood)
+    document["parameter_points"][0]["parameters"][1]["const"] = const_sigma
     path = tmp_path / "hs3.json"
     path.write_text(json.dumps(document))
     return path
 
 
-def test_scan_over_const_parameter_fails(
-    const_sigma_path: Path,
+def _scan(path: Path, check: dict[str, Any]) -> list[float]:
+    adapter = backend.PyHS3Backend()
+    return adapter.run_twice_delta_nll_scan(adapter.load_workspace(path), check, path)
+
+
+@pytest.mark.parametrize(
+    ("target", "const_sigma", "scan_parameters", "points"),
+    [
+        pytest.param(
+            _PAIR, False, ["mean"], [[-1.0], [1.0], [3.0]], id="pdf-data-pair"
+        ),
+        pytest.param(
+            {"likelihood": "gaussLikelihood"},
+            False,
+            ["mean"],
+            [[-1.0], [3.0]],
+            id="named-likelihood",
+        ),
+        pytest.param(
+            _PAIR,
+            False,
+            ["mean", "sigma"],
+            [[0.0, 2.0], [1.0, 3.0], [2.0, 4.0]],
+            id="several-parameters",
+        ),
+        # A reference point may list a const parameter at its own value.
+        pytest.param(_PAIR, True, ["mean"], [[-1.0], [3.0]], id="const-at-its-value"),
+    ],
+)
+def test_twice_delta_nll_scan(
+    tmp_path: Path,
+    target: dict[str, str],
+    const_sigma: bool,
+    scan_parameters: list[str],
+    points: list[list[float]],
 ) -> None:
-    adapter = backend.PyHS3Backend()
-    workspace = adapter.load_workspace(const_sigma_path)
+    path = _write(
+        tmp_path, with_likelihood="likelihood" in target, const_sigma=const_sigma
+    )
+    original = path.read_bytes()
 
-    # sigma is const, so it is baked into the graph and a scan over it would
-    # evaluate the baked value at every point.
-    with pytest.raises(
-        KeyError,
-        match=r"Not free parameters of this likelihood: \['sigma'\]",
-    ):
-        adapter.run_twice_delta_nll_scan(
-            workspace,
-            {
-                "target": {"pdf": "gauss", "data": "gaussData"},
-                "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
-                "scan_parameters": ["sigma"],
-                "scan_points": [[2.0]],
-            },
-            const_sigma_path,
-        )
-
-
-def test_reference_point_differing_from_const_value_fails(
-    const_sigma_path: Path,
-) -> None:
-    adapter = backend.PyHS3Backend()
-    workspace = adapter.load_workspace(const_sigma_path)
-
-    with pytest.raises(
-        AssertionError,
-        match=r"reference point moves const parameters \['sigma'\]",
-    ):
-        adapter.run_twice_delta_nll_scan(
-            workspace,
-            {
-                "target": {"pdf": "gauss", "data": "gaussData"},
-                "reference_point": {"mean": 1.0, "sigma": 2.0, "x": 0.0},
-                "scan_parameters": ["mean"],
-                "scan_points": [[2.0]],
-            },
-            const_sigma_path,
-        )
-
-
-def test_reference_point_matching_const_value_scans(const_sigma_path: Path) -> None:
-    adapter = backend.PyHS3Backend()
-    workspace = adapter.load_workspace(const_sigma_path)
-    points = [[-1.0], [3.0]]
-
-    actual = adapter.run_twice_delta_nll_scan(
-        workspace,
+    actual = _scan(
+        path,
         {
-            "target": {"pdf": "gauss", "data": "gaussData"},
-            "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
-            "scan_parameters": ["mean"],
+            "target": target,
+            "reference_point": _REFERENCE,
+            "scan_parameters": scan_parameters,
             "scan_points": points,
         },
-        const_sigma_path,
     )
 
-    expected = [_twice_nll(mean, 3.0) - _twice_nll(1.0, 3.0) for [mean] in points]
+    reference = _twice_nll(_REFERENCE["mean"], _REFERENCE["sigma"])
+    expected = []
+    for point in points:
+        values = _REFERENCE | dict(zip(scan_parameters, point, strict=True))
+        expected.append(_twice_nll(values["mean"], values["sigma"]) - reference)
     np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
+    # The adapter reads the fixture and never rewrites it.
+    assert path.read_bytes() == original
 
 
-def test_structure_lists_pdfs_functions_and_data(gaussian_path: Path) -> None:
+# sigma is const, so it is built into the graph: scanning it, or a reference
+# point that moves it, would silently evaluate the built-in value.
+@pytest.mark.parametrize(
+    ("scan_parameters", "sigma", "error", "match"),
+    [
+        pytest.param(
+            ["sigma"],
+            3.0,
+            KeyError,
+            r"Not free parameters of this likelihood: \['sigma'\]",
+            id="scan-over-const",
+        ),
+        pytest.param(
+            ["mean"],
+            2.0,
+            AssertionError,
+            r"reference point moves const parameters \['sigma'\]",
+            id="reference-moves-const",
+        ),
+    ],
+)
+def test_twice_delta_nll_scan_rejects_moving_a_const_parameter(
+    tmp_path: Path,
+    scan_parameters: list[str],
+    sigma: float,
+    error: type[Exception],
+    match: str,
+) -> None:
+    path = _write(tmp_path, with_likelihood=False, const_sigma=True)
+
+    with pytest.raises(error, match=match):
+        _scan(
+            path,
+            {
+                "target": _PAIR,
+                "reference_point": _REFERENCE | {"sigma": sigma},
+                "scan_parameters": scan_parameters,
+                "scan_points": [[2.0]],
+            },
+        )
+
+
+def test_structure_lists_pdfs_functions_and_data(tmp_path: Path) -> None:
+    path = _write(tmp_path, with_likelihood=False, const_sigma=False)
     adapter = backend.PyHS3Backend()
-    workspace = adapter.load_workspace(gaussian_path)
 
-    assert adapter.structure(workspace) == {
+    assert adapter.structure(adapter.load_workspace(path)) == {
         "pdfs": ["gauss"],
         "functions": [],
         "data": ["gaussData"],

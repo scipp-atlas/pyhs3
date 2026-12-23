@@ -36,7 +36,7 @@
 
    explanation/building_a_model
    explanation/broadcasting
-   normalization
+   explanation/normalization
    explanation/batched_families
    explanation/duplicate_subexpressions
    explanation/comparing_nll_with_roofit

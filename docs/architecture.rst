@@ -74,7 +74,7 @@ Normalization and JAX
 ``src/pyhs3/normalization.py`` computes the normalization integral of a
 distribution over a bounded observable by Gauss-Legendre quadrature, the
 numerical fallback when the distribution provides no analytic
-``normalization_expression()`` (see :doc:`normalization`). ``src/pyhs3/transpile.py`` converts a PyTensor
+``normalization_expression()`` (see :doc:`/explanation/normalization`). ``src/pyhs3/transpile.py`` converts a PyTensor
 expression into a JAX function, for the optional ``jax`` extra.
 
 Project Structure
@@ -279,7 +279,7 @@ Adding New Distributions
    default pyhs3 integrates it numerically; provide
    ``normalization_expression()`` for an exact integral, or set
    ``_normalizable = False`` for a distribution that is normalized by
-   construction (see :doc:`normalization`)
+   construction (see :doc:`/explanation/normalization`)
 5. Add the class to its module's ``distributions`` registry. Workspaces look
    each entry's ``type`` up in ``registered_distributions`` in
    ``src/pyhs3/distributions/__init__.py``, which merges the registries of the

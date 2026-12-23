@@ -967,7 +967,7 @@ class RelativisticBreitWignerDist(Distribution):
 
     The density is normalized over the observable's domain by the standard
     automatic normalization (64-point Gauss-Legendre quadrature, see
-    :doc:`/normalization`). The line shape has a square-root onset at the
+    :doc:`/explanation/normalization`). The line shape has a square-root onset at the
     observed channel's threshold, which the quadrature resolves poorly if the
     threshold lies inside the domain; start the domain at or above the
     threshold.

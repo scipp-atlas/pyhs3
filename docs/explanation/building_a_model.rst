@@ -121,7 +121,7 @@ the fact. This is also why ``model.log_prob`` is what gets passed to
 :func:`pyhs3.jaxify` for gradient-based minimization, instead of jaxifying a
 probability-space ``pdf`` and taking a log of the result.
 
-See :doc:`/normalization` for how pyhs3 normalizes a distribution over its
+See :doc:`/explanation/normalization` for how pyhs3 normalizes a distribution over its
 observable domain, a separate concern from the log-space summation
 described here.
 

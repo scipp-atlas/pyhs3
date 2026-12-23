@@ -82,6 +82,13 @@ jobs:
         python-version: ["3.12", "3.13", "3.14"]
         runs-on: [ubuntu-latest, windows-latest, macos-15]
         variant: [default]
+        # macOS runners are scarce and often queue for a long time, so macOS
+        # runs only the newest Python.
+        exclude:
+          - runs-on: macos-15
+            python-version: "3.12"
+          - runs-on: macos-15
+            python-version: "3.13"
         include:
           # Default
           - python-version: "3.12"

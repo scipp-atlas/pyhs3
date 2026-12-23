@@ -8,4 +8,4 @@ rules:
       # step runs on ubuntu-latest, windows-latest, and macos-15, and their
       # default shells (bash vs pwsh) use different environment-variable
       # syntax, which would break the Windows and macOS runs.
-      - ci.yml:120
+      - ci.yml:127

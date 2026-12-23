@@ -601,15 +601,18 @@ class TestDataDomainRange:
         """Two inline data sets of one name are two data sets, each checked."""
         axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
         spec = self._spec(axis, axis)
-        gauss = GaussianDist(name="g", x="x_obs", mean="mean", sigma=1.0)
+        spec["domains"][0]["axes"].append({"name": "y_obs", "min": -10.0, "max": 10.0})
         inline = Likelihood(
             name="L_inline",
-            distributions=[gauss, gauss],
+            distributions=[
+                GaussianDist(name="g_x", x="x_obs", mean="mean", sigma=1.0),
+                GaussianDist(name="g_y", x="y_obs", mean="mean", sigma=1.0),
+            ],
             data=[
                 UnbinnedData(name="d_inline", axes=[axis], entries=[[1.0]]),
                 UnbinnedData(
                     name="d_inline",
-                    axes=[{"name": "x_obs", "min": 0.0, "max": 10.0}],
+                    axes=[{"name": "y_obs", "min": 0.0, "max": 10.0}],
                     entries=[[2.0]],
                 ),
             ],
@@ -617,8 +620,28 @@ class TestDataDomainRange:
         spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd_inline' gives axis 'x_obs' the range "
+            match=r"Analysis 'A0': data set 'd_inline' gives axis 'y_obs' the range "
             r"\(0\.0, 10\.0\), but domain 'dom0' gives it \(-10\.0, 10\.0\)",
+        ):
+            Workspace(**spec)
+
+    def test_inline_likelihood_checked_as_a_listed_one(self):
+        """An inline likelihood gets the checks of a listed one after factoring."""
+        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
+        spec = self._spec(axis, axis)
+        gauss = GaussianDist(name="g", x="x_obs", mean="mean", sigma=1.0)
+        inline = Likelihood(
+            name="L_inline",
+            distributions=[gauss, gauss],
+            data=[
+                UnbinnedData(name="d_one", axes=[axis], entries=[[1.0]]),
+                UnbinnedData(name="d_two", axes=[axis], entries=[[2.0]]),
+            ],
+        )
+        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Likelihood 'L_inline' has duplicate observable axis names",
         ):
             Workspace(**spec)
 

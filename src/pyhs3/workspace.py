@@ -235,11 +235,7 @@ class Workspace(BaseModel):
         if components_ok:
             for likelihood in resolved:
                 try:
-                    factored = self._factor_likelihood(likelihood, referenced_names)
-                    factored.validate_unique_axis_names(self)
-                    self._check_aux_distributions_use_no_data(
-                        factored, referenced_names
-                    )
+                    self._check_factored(likelihood, referenced_names)
                 except (TypeError, ValueError) as exc:
                     errors.append(str(exc))
                 else:
@@ -265,6 +261,20 @@ class Workspace(BaseModel):
                 f"  - {e}" for e in errors
             )
             raise WorkspaceValidationError(msg)
+
+    def _check_factored(
+        self, likelihood: Likelihood, referenced_names: ReferencedNames
+    ) -> None:
+        """Factor a resolved likelihood and check its pairs.
+
+        Raises:
+            TypeError, ValueError: When it does not factor, two of its data sets
+                give one observable axis different values, or an auxiliary
+                distribution uses data.
+        """
+        factored = self._factor_likelihood(likelihood, referenced_names)
+        factored.validate_unique_axis_names(self)
+        self._check_aux_distributions_use_no_data(factored, referenced_names)
 
     def _resolve_analysis(
         self,
@@ -303,7 +313,7 @@ class Workspace(BaseModel):
             if len(errors) > count:
                 return
             try:
-                self._factor_likelihood(likelihood, referenced_names)
+                self._check_factored(likelihood, referenced_names)
             except (TypeError, ValueError) as exc:
                 errors.append(str(exc))
                 return

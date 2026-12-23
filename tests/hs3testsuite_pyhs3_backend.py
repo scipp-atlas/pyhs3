@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, NoReturn, cast
@@ -12,13 +13,12 @@ import pytensor
 from pytensor.graph.traversal import explicit_graph_inputs
 
 from pyhs3 import Workspace
-from pyhs3.likelihoods import Likelihood
 from pyhs3.model import Model
 
 type Check = Mapping[str, Any]
 type GraphInput = Any
 type Evaluator = Callable[..., Any]
-type FailureStage = Literal["workspace_import", "structure_check", "evaluation"]
+type FailureStage = Literal["workspace_import", "evaluation"]
 
 FAILURE_STAGE_MARKER = "pyhs3_failure_stage="
 
@@ -57,49 +57,28 @@ class PyHS3Backend:
             "data": _names(workspace.data),
         }
 
-    def run_structure_check(self, workspace: Workspace, check: Check) -> None:
-        """Require the requested objects while allowing additional objects."""
-        try:
-            actual = self.structure(workspace)
-            target = _require_mapping(check.get("target", {}), "structure target")
-
-            for key in ("pdfs", "functions", "data"):
-                required = set(_string_sequence(target.get(key, ()), f"target {key}"))
-                missing = required.difference(actual[key])
-                if missing:
-                    msg = f"missing {key}: {sorted(missing)}"
-                    raise AssertionError(msg)
-        except BackendFailure:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            _raise_backend_failure("structure_check", exc)
-
     def run_twice_delta_nll_scan(
-        self, workspace: Workspace, check: Check
+        self, workspace: Workspace, check: Check, hs3_path: Path
     ) -> list[float]:
-        """Evaluate the suite's twice-delta-NLL scan for one PDF/data pair."""
+        """Evaluate the suite's twice-delta-NLL scan for one likelihood."""
         try:
-            return self._run_twice_delta_nll_scan(workspace, check)
+            return self._run_twice_delta_nll_scan(workspace, check, hs3_path)
         except BackendFailure:
             raise
         except Exception as exc:  # noqa: BLE001
             _raise_backend_failure("evaluation", exc)
 
     def _run_twice_delta_nll_scan(
-        self, workspace: Workspace, check: Check
+        self, workspace: Workspace, check: Check, hs3_path: Path
     ) -> list[float]:
         target = _require_mapping(check.get("target"), "scan target")
-        pdf_name = _required_string(target, "pdf", "scan target")
-        data_name = _required_string(target, "data", "scan target")
-
-        distribution = _get_named(workspace.distributions, pdf_name, "distribution")
-        data = _get_named(workspace.data, data_name, "data")
-        likelihood = Likelihood(
-            name=f"hs3suite_{pdf_name}_{data_name}",
-            distributions=[distribution],
-            data=[data],
-        )
-        model = workspace.model(likelihood, progress=False, mode=self.mode)
+        if "likelihood" in target:
+            likelihood_name = _required_string(target, "likelihood", "scan target")
+        else:
+            workspace, likelihood_name = _with_pair_likelihood(
+                workspace, target, hs3_path
+            )
+        model = workspace.model(likelihood_name, progress=False, mode=self.mode)
 
         twice_nll = -2.0 * model.log_prob
         inputs = _named_graph_inputs(twice_nll)
@@ -113,36 +92,45 @@ class PyHS3Backend:
         reference_point = _require_mapping(
             check.get("reference_point"), "reference point"
         )
-        scan_parameter = _required_string(check, "scan_parameter", "scan check")
-        if scan_parameter not in reference_point:
-            msg = f"reference point does not define scan parameter {scan_parameter!r}"
+        scan_parameters = _string_sequence(
+            check.get("scan_parameters"), "scan parameters"
+        )
+        undefined = [name for name in scan_parameters if name not in reference_point]
+        if undefined:
+            msg = f"reference point does not define scan parameters {undefined}"
             raise AssertionError(msg)
 
+        # Every scan point starts from the reference point, so the values of one
+        # point never leak into the next.
         base_values = self._base_values(model, check, inputs)
-        reference_values = dict(base_values)
-        reference_values[scan_parameter] = reference_point[scan_parameter]
         reference = _evaluate_scalar(
             evaluator,
             inputs,
-            reference_values,
+            base_values,
             context="reference point",
         )
 
-        scan_points = _number_sequence(check.get("scan_points"), "scan points")
+        scan_points = _point_sequence(
+            check.get("scan_points"), len(scan_parameters), "scan points"
+        )
         results: list[float] = []
         for index, point in enumerate(scan_points):
             point_values = dict(base_values)
-            point_values[scan_parameter] = point
+            point_values.update(zip(scan_parameters, point, strict=True))
+            coordinates = ", ".join(
+                f"{name}={value:.17g}"
+                for name, value in zip(scan_parameters, point, strict=True)
+            )
             value = _evaluate_scalar(
                 evaluator,
                 inputs,
                 point_values,
-                context=f"scan point {index} ({scan_parameter}={point:.17g})",
+                context=f"scan point {index} ({coordinates})",
             )
             delta = value - reference
             if not np.isfinite(delta):
                 msg = (
-                    f"scan point {index} ({scan_parameter}={point:.17g}) produced "
+                    f"scan point {index} ({coordinates}) produced "
                     f"non-finite twice-delta-NLL {delta!r}"
                 )
                 raise AssertionError(msg)
@@ -204,6 +192,30 @@ def _get_named(collection: Any | None, name: str, label: str) -> Any:
         msg = f"{label} {name!r} not found"
         raise AssertionError(msg)
     return item
+
+
+def _with_pair_likelihood(
+    workspace: Workspace, target: Mapping[str, Any], hs3_path: Path
+) -> tuple[Workspace, str]:
+    """Return a workspace that defines a likelihood for one PDF/data pair.
+
+    ``Workspace.model`` builds a likelihood by name, and a fixture that targets
+    a PDF/data pair need not define a likelihood for it. The document is
+    reloaded with one added likelihood rather than edited on disk: a backend
+    reads fixtures and never rewrites them.
+    """
+    pdf_name = _required_string(target, "pdf", "scan target")
+    data_name = _required_string(target, "data", "scan target")
+    _get_named(workspace.distributions, pdf_name, "distribution")
+    _get_named(workspace.data, data_name, "data")
+
+    likelihood_name = f"hs3suite_{pdf_name}_{data_name}"
+    with hs3_path.open(encoding="utf-8") as stream:
+        document = json.load(stream)
+    document.setdefault("likelihoods", []).append(
+        {"name": likelihood_name, "distributions": [pdf_name], "data": [data_name]}
+    )
+    return Workspace(**document), likelihood_name
 
 
 def _named_graph_inputs(expression: Any) -> list[GraphInput]:
@@ -325,3 +337,16 @@ def _number_sequence(value: object, label: str) -> list[float]:
     except (TypeError, ValueError) as exc:
         msg = f"{label} must contain only numbers"
         raise AssertionError(msg) from exc
+
+
+def _point_sequence(value: object, size: int, label: str) -> list[list[float]]:
+    """Read a sequence of scan points, each a sequence of ``size`` numbers."""
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        msg = f"{label} must be a sequence of points"
+        raise AssertionError(msg)  # noqa: TRY004
+    points = [_number_sequence(point, f"{label} entry") for point in value]
+    for index, point in enumerate(points):
+        if len(point) != size:
+            msg = f"{label} entry {index} has {len(point)} values; expected {size}"
+            raise AssertionError(msg)
+    return points

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from scipy import stats
 
 from pyhs3.model import Model
 
@@ -34,33 +36,12 @@ def _workspace_stub() -> Any:
     )
 
 
-def test_structure_check_requires_subset_and_allows_extras() -> None:
-    adapter = backend.PyHS3Backend()
-    adapter.run_structure_check(
-        _workspace_stub(),
-        {
-            "target": {
-                "pdfs": ["model"],
-                "functions": ["mean"],
-                "data": ["observed"],
-            }
-        },
-    )
-
-
-def test_structure_check_reports_missing_object_category() -> None:
-    adapter = backend.PyHS3Backend()
-    with pytest.raises(
-        backend.BackendFailure, match=r"missing pdfs: \['absent'\]"
-    ) as exc_info:
-        adapter.run_structure_check(
-            _workspace_stub(),
-            {"target": {"pdfs": ["absent"], "functions": [], "data": []}},
-        )
-    assert exc_info.value.stage == "structure_check"
-    assert str(exc_info.value).startswith(
-        "pyhs3_failure_stage=structure_check: missing pdfs"
-    )
+def test_structure_lists_pdfs_functions_and_data() -> None:
+    assert backend.PyHS3Backend.structure(_workspace_stub()) == {
+        "pdfs": ["extra_pdf", "model"],
+        "functions": ["mean"],
+        "data": ["observed"],
+    }
 
 
 def test_workspace_import_failure_has_stable_stage_marker(
@@ -89,6 +70,7 @@ def test_evaluation_failure_has_stable_stage_marker() -> None:
         backend.PyHS3Backend().run_twice_delta_nll_scan(
             _workspace_stub(),
             {"target": {"pdf": "absent", "data": "observed"}},
+            Path("unused.json"),
         )
 
     assert exc_info.value.stage == "evaluation"
@@ -135,3 +117,179 @@ def test_base_values_apply_reference_data_and_literal_precedence() -> None:
     assert values["mu"] == 2.0
     np.testing.assert_array_equal(values["x"], [0.5, 1.5])
     assert values["3.5"] == 3.5
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ([[1.0], [2.0, 3.0]], "entry 1 has 2 values; expected 1"),
+        ([1.0, 2.0], "must be a sequence of numbers"),
+        ("1.0", "must be a sequence of points"),
+    ],
+)
+def test_point_sequence_rejects_malformed_scan_points(
+    value: object, message: str
+) -> None:
+    with pytest.raises(AssertionError, match=message):
+        backend._point_sequence(value, 1, "scan points")
+
+
+# A Gaussian on x in [-10, 10] with three unbinned entries, in the shape of the
+# suite's rf101_basics fixture.
+_ENTRIES = [-1.9957836239477250, -1.5476936135248645, 2.3229466140450312]
+
+
+def _gaussian_document(*, with_likelihood: bool) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "metadata": {"hs3_version": "0.3"},
+        "distributions": [
+            {
+                "name": "gauss",
+                "type": "gaussian_dist",
+                "x": "x",
+                "mean": "mean",
+                "sigma": "sigma",
+            }
+        ],
+        "data": [
+            {
+                "name": "gaussData",
+                "type": "unbinned",
+                "axes": [{"name": "x", "min": -10.0, "max": 10.0}],
+                "entries": [[value] for value in _ENTRIES],
+            }
+        ],
+        "domains": [
+            {
+                "name": "default_domain",
+                "type": "product_domain",
+                "axes": [
+                    {"name": "mean", "min": -10.0, "max": 10.0},
+                    {"name": "sigma", "min": 0.1, "max": 10.0},
+                    {"name": "x", "min": -10.0, "max": 10.0},
+                ],
+            }
+        ],
+        "parameter_points": [
+            {
+                "name": "default_values",
+                "parameters": [
+                    {"name": "mean", "value": 1.0},
+                    {"name": "sigma", "value": 3.0},
+                    {"name": "x", "value": 0.0},
+                ],
+            }
+        ],
+    }
+    if with_likelihood:
+        document["likelihoods"] = [
+            {
+                "name": "gaussLikelihood",
+                "distributions": ["gauss"],
+                "data": ["gaussData"],
+            }
+        ]
+    return document
+
+
+def _twice_nll(mean: float, sigma: float) -> float:
+    # The Gaussian is normalized over the data axis x in [-10, 10].
+    lower, upper = (-10.0 - mean) / sigma, (10.0 - mean) / sigma
+    logpdf = stats.truncnorm.logpdf(_ENTRIES, lower, upper, loc=mean, scale=sigma)
+    return float(-2.0 * np.sum(logpdf))
+
+
+@pytest.fixture
+def gaussian_path(tmp_path: Path) -> Path:
+    path = tmp_path / "hs3.json"
+    path.write_text(json.dumps(_gaussian_document(with_likelihood=False)))
+    return path
+
+
+def test_twice_delta_nll_scan_on_pdf_data_pair(gaussian_path: Path) -> None:
+    adapter = backend.PyHS3Backend()
+    workspace = adapter.load_workspace(gaussian_path)
+    original = gaussian_path.read_bytes()
+    points = [[-1.0], [1.0], [3.0]]
+
+    actual = adapter.run_twice_delta_nll_scan(
+        workspace,
+        {
+            "target": {"pdf": "gauss", "data": "gaussData"},
+            "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
+            "scan_parameters": ["mean"],
+            "scan_points": points,
+        },
+        gaussian_path,
+    )
+
+    expected = [_twice_nll(mean, 3.0) - _twice_nll(1.0, 3.0) for [mean] in points]
+    np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
+    # The adapter reads the fixture and never rewrites it.
+    assert gaussian_path.read_bytes() == original
+
+
+def test_twice_delta_nll_scan_varies_several_parameters(gaussian_path: Path) -> None:
+    adapter = backend.PyHS3Backend()
+    workspace = adapter.load_workspace(gaussian_path)
+    points = [[0.0, 2.0], [1.0, 3.0], [2.0, 4.0]]
+
+    actual = adapter.run_twice_delta_nll_scan(
+        workspace,
+        {
+            "target": {"pdf": "gauss", "data": "gaussData"},
+            "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
+            "scan_parameters": ["mean", "sigma"],
+            "scan_points": points,
+        },
+        gaussian_path,
+    )
+
+    expected = [
+        _twice_nll(mean, sigma) - _twice_nll(1.0, 3.0) for mean, sigma in points
+    ]
+    np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
+
+
+def test_twice_delta_nll_scan_on_named_likelihood(tmp_path: Path) -> None:
+    path = tmp_path / "hs3.json"
+    path.write_text(json.dumps(_gaussian_document(with_likelihood=True)))
+    adapter = backend.PyHS3Backend()
+    workspace = adapter.load_workspace(path)
+    points = [[-1.0], [3.0]]
+
+    actual = adapter.run_twice_delta_nll_scan(
+        workspace,
+        {
+            "target": {"likelihood": "gaussLikelihood"},
+            "reference_point": {"mean": 1.0, "sigma": 3.0, "x": 0.0},
+            "scan_parameters": ["mean"],
+            "scan_points": points,
+        },
+        path,
+    )
+
+    expected = [_twice_nll(mean, 3.0) - _twice_nll(1.0, 3.0) for [mean] in points]
+    np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-9)
+
+
+def test_scan_parameter_missing_from_reference_point_fails(
+    gaussian_path: Path,
+) -> None:
+    adapter = backend.PyHS3Backend()
+    workspace = adapter.load_workspace(gaussian_path)
+
+    with pytest.raises(
+        backend.BackendFailure,
+        match=r"reference point does not define scan parameters \['sigma'\]",
+    ):
+        adapter.run_twice_delta_nll_scan(
+            workspace,
+            {
+                "target": {"pdf": "gauss", "data": "gaussData"},
+                "reference_point": {"mean": 1.0, "x": 0.0},
+                "scan_parameters": ["sigma"],
+                "scan_points": [[2.0]],
+            },
+            gaussian_path,
+        )

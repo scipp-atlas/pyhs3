@@ -12,7 +12,7 @@ Creating a custom distribution or function requires:
 
 1. **Inherit** from ``Distribution`` or ``Function``
 2. **Define fields** with appropriate type annotations
-3. **Implement** the ``likelihood()`` method (distributions) or ``expression()`` method (functions)
+3. **Implement** the ``likelihood()`` method (distributions) or the ``_expression()`` method (functions); ``expression()`` calls ``_expression()`` and names the result
 4. **Register** your component (optional)
 
 The ``Evaluable`` base class automatically handles parameter processing based on your field type annotations.
@@ -294,7 +294,7 @@ Error Handling and Debugging
        dist = MyDist(name="test", param="value")
        # TypeError: Can't instantiate abstract class MyDist without an implementation for abstract method 'likelihood'
 
-   **Fix:** Implement the ``likelihood()`` method for distributions or ``expression()`` method for functions.
+   **Fix:** Implement the ``likelihood()`` method for distributions or the ``_expression()`` method for functions.
 
 3. **Context key errors:**
 
@@ -581,7 +581,7 @@ Best Practices
 
 1. **Use descriptive type literals** for easy identification
 2. **Document your components** with clear docstrings and examples
-3. **Handle edge cases** in your ``expression()`` method
+3. **Handle edge cases** in your ``likelihood()`` or ``_expression()`` method
 4. **Test thoroughly** with different parameter combinations
 5. **Consider performance** - PyTensor operations should be efficient
 6. **Follow naming conventions** - use clear, descriptive field names

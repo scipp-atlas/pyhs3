@@ -105,6 +105,7 @@ intersphinx_mapping = get_intersphinx_mapping(
         "matplotlib",
         "numpy",
         "pydantic",
+        "scipy",
         "sympy",
     }
 )

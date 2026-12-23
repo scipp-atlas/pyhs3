@@ -1015,7 +1015,7 @@ class GenNormalDist(Distribution):
     between models with no clear preference.
 
     The pyhs3 parameter names (``mean``, ``alpha``, ``beta``) map onto
-    :func:`scipy.stats.gennorm` as ``loc = mean``, ``scale = alpha``,
+    :data:`scipy.stats.gennorm` as ``loc = mean``, ``scale = alpha``,
     ``beta = beta`` with no additional scale factor.
 
     Parameters:
@@ -1045,7 +1045,7 @@ class GenNormalDist(Distribution):
             f(x; \mu, \alpha, \beta) = \frac{\beta}{2\alpha\,\Gamma(1/\beta)}
             \exp\left\{ -\left( \frac{|x-\mu|}{\alpha} \right)^\beta \right\}
 
-        matching :func:`scipy.stats.gennorm`. When the model carries a finite
+        matching :data:`scipy.stats.gennorm`. When the model carries a finite
         observable domain, :meth:`normalization_expression` renormalizes this
         over that domain exactly.
 

@@ -12,7 +12,7 @@ from typing import Annotated, Any, cast
 
 from pydantic import Field, model_validator
 
-from pyhs3.axes import CategoricalAxis
+from pyhs3.axes import CategoricalAxis, FixedAxis
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.data import BinnedData, CombinedData, PointData, UnbinnedData
 from pyhs3.domains import Domain, Domains
@@ -101,6 +101,13 @@ class Analysis(NamedModel):
         an axis for the same variate, the two give the same lower and upper
         bound, where an absent bound equals only an absent bound.
 
+        The range of a categorical axis is its set of categories, in any order
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176),
+        so it never equals the range of a continuous or binned axis. A fixed
+        domain axis gives a value but no range, so it may not name a variate
+        with a data axis
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/175).
+
         Every sub-data set of a combined data set is checked, also one whose
         factor ``Workspace._factor_likelihood`` drops as identical to
         another: identical factors agree only on their variates, so the
@@ -113,27 +120,35 @@ class Analysis(NamedModel):
 
         Returns:
             One message per data axis and resolved domain that give the same
-            variate different ranges.
+            variate different ranges, or where the domain fixes the variate.
         """
         errors: list[str] = []
         for datum in _data_sets(likelihood.data or [], set()):
             for axis in datum.axes or []:
-                # Range agreement for categorical axes is an open spec
-                # question: https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176
-                if isinstance(axis, CategoricalAxis):
-                    continue
                 # An absent bound is an infinite one on both kinds of axis, and
-                # a binned axis gives its first and last edge.
-                data_range = (axis.min, axis.max)
+                # a binned axis gives its first and last edge. Categories are
+                # unique, so sorting them compares them as a set.
+                data_range = (
+                    sorted(axis.categories)
+                    if isinstance(axis, CategoricalAxis)
+                    else (axis.min, axis.max)
+                )
                 for domain in cast(Domains, self.domains):
-                    # A fixed domain axis gives no range, and whether it may
-                    # name a variate with a data axis is an open spec question:
-                    # https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/175.
-                    # get() gives (None, None) for it, for a categorical axis
-                    # (issue 176) and for no axis of the name.
-                    domain_range = domain.get(axis.name)
-                    if domain_range == (None, None):
+                    domain_axis = domain.axes.get(axis.name)
+                    if domain_axis is None:
                         continue
+                    if isinstance(domain_axis, FixedAxis):
+                        errors.append(
+                            f"Analysis '{self.name}': data set '{datum.name}' "
+                            f"has axis '{axis.name}', but domain '{domain.name}' "
+                            "fixes it"
+                        )
+                        continue
+                    domain_range = (
+                        sorted(domain_axis.categories)
+                        if isinstance(domain_axis, CategoricalAxis)
+                        else (domain_axis.min, domain_axis.max)
+                    )
                     # The spec requires the same bounds, so they compare exactly.
                     if domain_range != data_range:
                         errors.append(

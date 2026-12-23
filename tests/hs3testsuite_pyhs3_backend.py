@@ -85,7 +85,9 @@ def _with_pair_likelihood(
     """
     name = f"hs3suite_{target['pdf']}_{target['data']}"
     document = json.loads(hs3_path.read_text(encoding="utf-8"))
-    document.setdefault("likelihoods", []).append(
-        {"name": name, "distributions": [target["pdf"]], "data": [target["data"]]}
-    )
+    # ``likelihoods`` may be absent or null.
+    document["likelihoods"] = [
+        *(document.get("likelihoods") or []),
+        {"name": name, "distributions": [target["pdf"]], "data": [target["data"]]},
+    ]
     return Workspace(**document), name

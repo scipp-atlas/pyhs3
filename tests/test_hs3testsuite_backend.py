@@ -151,6 +151,26 @@ def test_twice_delta_nll_scan(
     assert path.read_bytes() == original
 
 
+def test_twice_delta_nll_scan_on_pair_with_null_likelihoods(tmp_path: Path) -> None:
+    document = _gaussian_document(with_likelihood=False)
+    document["likelihoods"] = None
+    path = tmp_path / "hs3.json"
+    path.write_text(json.dumps(document))
+
+    actual = _scan(
+        path,
+        {
+            "target": _PAIR,
+            "reference_point": _REFERENCE,
+            "scan_parameters": ["mean"],
+            "scan_points": [[3.0]],
+        },
+    )
+
+    expected = _twice_nll(3.0, 3.0) - _twice_nll(1.0, 3.0)
+    np.testing.assert_allclose(actual, [expected], rtol=1e-8, atol=1e-9)
+
+
 # sigma is const, so it is built into the graph: scanning it, or a reference
 # point that moves it, would silently evaluate the built-in value.
 @pytest.mark.parametrize(

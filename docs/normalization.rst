@@ -164,7 +164,7 @@ Distributions can provide analytical normalization expressions to avoid numerica
    ...
    >>>
    >>> # Verify the distribution normalizes correctly
-   >>> dist = LinearDist(name="linear", expression="x")
+   >>> dist = LinearDist(name="linear")
    >>> x_var = pt.vector("x")
    >>> from pyhs3.context import Context
    >>> context = Context(parameters={"x": x_var}, observables={"x": (0, 10)})

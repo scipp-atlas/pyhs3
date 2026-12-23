@@ -885,3 +885,81 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
         assert list(analysis.domains) == ["dom"]
         assert likelihood.data == ["obs"]
         assert ws.analyses["A"].likelihood is ws.likelihoods["L"]
+
+
+class TestUnknownKeysIssue483:
+    """Distributions and functions reject keys they do not define (#483)."""
+
+    @staticmethod
+    def workspace(distributions=(), functions=()):
+        return {
+            "metadata": {"hs3_version": "0.3"},
+            "distributions": list(distributions),
+            "functions": list(functions),
+        }
+
+    def test_distribution_with_unknown_key_rejected(self):
+        gauss = {
+            "name": "gauss",
+            "type": "gaussian_dist",
+            "x": "x",
+            "mean": 0.0,
+            "sigma": 1.0,
+            "width": 2.0,
+        }
+        with pytest.raises(
+            ValueError,
+            match=r"distributions\.0\.width\n\s+Extra inputs are not permitted",
+        ):
+            Workspace(**self.workspace(distributions=[gauss]))
+
+    def test_function_with_unknown_key_rejected(self):
+        total = {"name": "total", "type": "sum", "summands": ["a", "b"], "bogus": 1}
+        with pytest.raises(
+            ValueError,
+            match=r"functions\.0\.bogus\n\s+Extra inputs are not permitted",
+        ):
+            Workspace(**self.workspace(functions=[total]))
+
+    def test_generic_dist_with_axes_rejected(self):
+        generic = {
+            "name": "pdf",
+            "type": "generic_dist",
+            "expression": "x",
+            "axes": [{"name": "x", "min": 0.0, "max": 1.0}],
+        }
+        with pytest.raises(
+            ValueError,
+            match=r"distributions\.0\.axes\n\s+Extra inputs are not permitted",
+        ):
+            Workspace(**self.workspace(distributions=[generic]))
+
+    def test_unknown_key_on_direct_construction_names_class_and_key(self):
+        with pytest.raises(ValueError, match=r"GaussianDist\nwidth\n"):
+            GaussianDist(name="gauss", x="x", mean=0.0, sigma=1.0, width=2.0)
+
+    def test_process_normalization_accepts_expression(self):
+        # ROOT writes ``expression`` (the function's own name) on CMS::process_normalization.
+        norm = {
+            "name": "n_exp",
+            "type": "CMS::process_normalization",
+            "expression": "n_exp",
+            "nominalValue": 0.7,
+            "otherFactorList": ["r"],
+        }
+        ws = Workspace(**self.workspace(functions=[norm]))
+        assert ws.functions["n_exp"].nominalValue == 0.7
+        assert ws.functions["n_exp"].model_dump()["expression"] == "n_exp"
+
+    def test_process_normalization_rejects_other_unknown_key(self):
+        norm = {
+            "name": "n_exp",
+            "type": "CMS::process_normalization",
+            "expression": "n_exp",
+            "kappa": 1.1,
+        }
+        with pytest.raises(
+            ValueError,
+            match=r"functions\.0\.kappa\n\s+Extra inputs are not permitted",
+        ):
+            Workspace(**self.workspace(functions=[norm]))

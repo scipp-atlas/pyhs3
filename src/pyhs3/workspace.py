@@ -278,9 +278,10 @@ class Workspace(BaseModel):
 
         A listed likelihood is checked in its factored form from
         ``factored_by_id``. An inline likelihood is resolved and factored as
-        a listed one is, and is not factored when its references, or the
+        a listed one is, and is not factored when its references, the
         components of the combined distributions and data sets
-        (``components_ok`` false), fail to resolve.
+        (``components_ok`` false), or the components of its own combined
+        distributions and data sets fail to resolve.
         """
         count = len(errors)
         self._resolve_analysis_fields(analysis, errors)
@@ -294,6 +295,12 @@ class Workspace(BaseModel):
             # An inline likelihood, factored as Workspace.model does
             self._resolve_likelihood_fields(likelihood, errors)
             if len(errors) > count or not components_ok:
+                return
+            # Its own combined objects may be ones the workspace does not list
+            self._resolve_combined_components(
+                errors, [*likelihood.distributions, *(likelihood.data or [])]
+            )
+            if len(errors) > count:
                 return
             try:
                 paired = self._factor_likelihood(likelihood, referenced_names)
@@ -551,28 +558,36 @@ class Workspace(BaseModel):
                 )
                 raise ValueError(msg)
 
-    def _resolve_combined_components(self, errors: list[str]) -> None:
-        """Resolve the components of the combined distributions and data sets."""
+    def _resolve_combined_components(
+        self, errors: list[str], items: Iterable[Any] | None = None
+    ) -> None:
+        """Resolve the components of the combined distributions and data sets.
+
+        ``items`` holds the objects whose components are resolved, by default
+        every distribution and data set of the workspace; the components name
+        distributions and data sets of the workspace either way.
+        """
         distributions = self.distributions or Distributions()
         data = self.data or Data([])
-        for dist in distributions:
-            if isinstance(dist, CombinedDist):
-                for component in dist.components:
+        if items is None:
+            items = [*distributions, *data]
+        for item in items:
+            if isinstance(item, CombinedDist):
+                for component in item.components:
                     for target in self._resolve_fk_list(
                         [component.dist],
                         distributions,
-                        f"combined_dist '{dist.name}'",
+                        f"combined_dist '{item.name}'",
                         "distribution",
                         errors,
                     ):
                         component.resolve(target)
-        for datum in data:
-            if isinstance(datum, CombinedData):
-                for sub in datum.components:
+            elif isinstance(item, CombinedData):
+                for sub in item.components:
                     for target in self._resolve_fk_list(
                         [sub.dataset],
                         data,
-                        f"combined data '{datum.name}'",
+                        f"combined data '{item.name}'",
                         "data",
                         errors,
                     ):

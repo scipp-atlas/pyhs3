@@ -140,7 +140,7 @@ The typical flow through pyhs3:
 
    - PyTensor compiles optimized computation
    - The graph is symbolic, so PyTensor can differentiate it
-   - Batch evaluation supported via broadcasting (see :doc:`broadcasting`)
+   - Batch evaluation supported via broadcasting (see :doc:`/explanation/broadcasting`)
 
 :doc:`/explanation/building_a_model` explains these steps from the user's side.
 
@@ -235,7 +235,7 @@ Performance Considerations
 - Compile time grows with the size of the PyTensor graph, so the first
   evaluation of a large model is dominated by compilation
 - Evaluate many points at once through broadcasting rather than in a Python
-  loop (see :doc:`broadcasting`)
+  loop (see :doc:`/explanation/broadcasting`)
 - :doc:`explanation/batched_families` and
   :doc:`explanation/duplicate_subexpressions` explain how pyhs3 keeps large
   graphs small

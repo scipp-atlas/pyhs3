@@ -125,7 +125,7 @@ this way marks ``x`` as a plain vector parameter rather than an observable —
 pyhs3 broadcasts a non-observable vector override differently from an
 observable's data axis. Observables carried by a likelihood's data are
 vectorized for you automatically, without needing this override at all; see
-:doc:`/broadcasting` for the full rules on which parameters can be vectors,
+:doc:`/explanation/broadcasting` for the full rules on which parameters can be vectors,
 which shape convention applies to each, and how their shapes combine.
 
 Evaluate a joint likelihood for a fit

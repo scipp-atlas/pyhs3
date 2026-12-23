@@ -98,7 +98,7 @@ a scalar, so a model built from a likelihood can be evaluated against every
 event or bin at once instead of one at a time. The mechanics of vector
 parameters — how to opt an ordinary parameter into the same treatment, and
 what changes about evaluation once you do — are covered in
-:doc:`/broadcasting`, not here.
+:doc:`/explanation/broadcasting`, not here.
 
 Why the joint likelihood is exposed in log space
 ----------------------------------------------------

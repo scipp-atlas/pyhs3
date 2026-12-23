@@ -931,7 +931,7 @@ class Model:
         A 0-d PyTensor ``TensorVar`` when every parameter is a scalar, and
         a 1-D one of shape ``(M,)`` when parameters are batched over ``M``
         points (e.g. a profile scan with a ``pt.vector`` parameter; see
-        :doc:`/broadcasting`).  Observable data and parameters listed in
+        :doc:`/explanation/broadcasting`).  Observable data and parameters listed in
         :attr:`free_params` are symbolic free inputs; parameters with
         ``const=True`` are baked as compile-time constants and do not appear
         as free inputs.  The expression is suitable for JAX transpilation,

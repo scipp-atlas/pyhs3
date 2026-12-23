@@ -71,15 +71,17 @@ class Distribution(Evaluable, ABC):
     handling parameter management, constant generation, and symbolic
     expression evaluation using PyTensor.
 
-    Distributions separate the main probability model (likelihood) from
-    additional extended likelihood terms (e.g., constraints). The complete
-    probability is the product of both terms.
+    A distribution's density is its likelihood(). Constraint terms are not
+    part of it: a likelihood lists its constraint distributions, and the model
+    adds each one. Terms that enter the likelihood once per channel instead of
+    once per event, such as an extended yield term, come from log_prob_terms().
 
     All distributions are automatically normalized over the domain of their
     observables unless explicitly opted out via _normalizable = False.
 
     Inherits parameter processing functionality from Evaluable.
-    Subclasses must implement _expression() to define computation logic.
+    Subclasses must implement likelihood() to define computation logic;
+    _expression() wraps it with the normalization.
     """
 
     _normalizable: bool = PrivateAttr(default=True)

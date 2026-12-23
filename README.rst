@@ -119,7 +119,7 @@ This is how you use the ``pyhs3`` Python API to build a statistical model direct
    ...     parameter_points=[param_points],
    ...     domains=[domain],
    ... )
-   >>> model = ws.model(0)
+   >>> model = ws.model(domain="default_domain")
    <BLANKLINE>
    >>> print(model)
    Model(
@@ -185,7 +185,7 @@ This is the same model built using HS3 JSON-like dictionary format:
    ...     ],
    ... }
    >>> ws = pyhs3.Workspace(**workspace_data)
-   >>> model = ws.model(0)
+   >>> model = ws.model(domain="default_domain")
    <BLANKLINE>
    >>> print(model)
    Model(
@@ -211,7 +211,7 @@ This is the same model built using HS3 JSON-like dictionary format:
    >>>
    >>> # Can recreate workspace from serialized dictionary
    >>> ws_roundtrip = pyhs3.Workspace(**serialized_dict)
-   >>> model_roundtrip = ws_roundtrip.model(0)
+   >>> model_roundtrip = ws_roundtrip.model(domain="default_domain")
    <BLANKLINE>
    >>> print("Round-trip model:", model_roundtrip.context.name)
    Round-trip model: default_values

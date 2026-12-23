@@ -5,6 +5,7 @@ Tests for ParameterContext and Workspace.parameter_context.
 from __future__ import annotations
 
 import dataclasses
+from functools import partial
 
 import numpy as np
 import pytest
@@ -208,44 +209,31 @@ class TestWorkspaceParameterContextAnalysis:
     """Workspace.parameter_context for an analysis target."""
 
     def test_init_resolution(self, ws):
-        context = ws.parameter_context(ws.analyses["A"])
+        context = ws.parameter_context("A")
         assert context.name == "nominal"
         assert context.values == {"mu": 0.0, "sigma": 1.0}
         assert context.const == frozenset({"sigma"})
         assert context.bounds == {"mu": (-10.0, 10.0), "sigma": (0.1, 10.0)}
 
     def test_parameters_of_interest(self, ws):
-        assert ws.parameter_context(ws.analyses["A"]).parameters_of_interest == ("mu",)
+        assert ws.parameter_context("A").parameters_of_interest == ("mu",)
 
     def test_no_parameters_of_interest(self, ws):
-        assert ws.parameter_context(ws.analyses["merged"]).parameters_of_interest == ()
+        assert ws.parameter_context("merged").parameters_of_interest == ()
 
     def test_merged_domains(self, ws):
-        context = ws.parameter_context(ws.analyses["merged"])
+        context = ws.parameter_context("merged")
         assert context.bounds == {
             "mu": (-10.0, 10.0),
             "sigma": (0.1, 10.0),
             "nu": (0.0, np.inf),
         }
 
-    @pytest.mark.parametrize("override", ["alt", 1])
-    def test_parameter_set_override_replaces_init(self, ws, override):
-        context = ws.parameter_context(ws.analyses["A"], parameter_set=override)
+    def test_parameter_set_override_replaces_init(self, ws):
+        context = ws.parameter_context("A", parameter_set="alt")
         assert context.name == "alt"
         assert context.values == {"mu": 1.0, "sigma": 2.0}
         assert context.const == frozenset()
-
-    def test_parameter_set_instance_override(self, ws):
-        custom = ParameterSet(
-            name="custom",
-            parameters=[
-                ParameterPoint(name="mu", value=7.0),
-                ParameterPoint(name="sigma", value=2.0),
-            ],
-        )
-        context = ws.parameter_context(ws.analyses["A"], parameter_set=custom)
-        assert context.parameter_set is custom
-        assert context.values == {"mu": 7.0, "sigma": 2.0}
 
     def test_no_init_has_no_starting_values(self):
         """Without an init, the free parameters have no starting values."""
@@ -258,11 +246,11 @@ class TestWorkspaceParameterContextAnalysis:
             }
         )
         with pytest.raises(MissingInitialValueError, match="mu, sigma"):
-            ws.parameter_context(ws.analyses["A"])
+            ws.parameter_context("A")
 
     def test_domain_override_raises(self, ws):
-        with pytest.raises(ValueError, match="domain override"):
-            ws.parameter_context(ws.analyses["A"], domain="second_domain")
+        with pytest.raises(ValueError, match="domain= cannot be given"):
+            ws.parameter_context("A", domain="second_domain")
 
     def test_unknown_init_raises(self):
         ws = Workspace(
@@ -279,7 +267,7 @@ class TestWorkspaceParameterContextAnalysis:
             }
         )
         with pytest.raises(ValueError, match="unknown parameter set 'missing'"):
-            ws.parameter_context(ws.analyses["A"])
+            ws.parameter_context("A")
 
     def test_section_2_7_violation_raises(self, ws):
         """sigma is outside the domain and only const in 'nominal', not in 'alt'."""
@@ -297,7 +285,7 @@ class TestWorkspaceParameterContextAnalysis:
             }
         )
         with pytest.raises(UnlistedParameterError, match=r"section 2\.7") as excinfo:
-            ws.parameter_context(ws.analyses["A"])
+            ws.parameter_context("A")
         assert excinfo.value.parameters == ["mu"]
 
     def test_section_2_7_checks_override(self):
@@ -305,6 +293,16 @@ class TestWorkspaceParameterContextAnalysis:
         ws = Workspace(
             **{
                 **_WS_DICT,
+                "parameter_points": [
+                    *_WS_DICT["parameter_points"],
+                    {
+                        "name": "fixed",
+                        "parameters": [
+                            {"name": "mu", "value": 0.0, "const": True},
+                            {"name": "sigma", "value": 1.0, "const": True},
+                        ],
+                    },
+                ],
                 "analyses": [
                     {
                         "name": "A",
@@ -314,59 +312,187 @@ class TestWorkspaceParameterContextAnalysis:
                 ],
             }
         )
-        fixed = ParameterSet(
-            name="fixed",
-            parameters=[
-                ParameterPoint(name="mu", value=0.0, const=True),
-                ParameterPoint(name="sigma", value=1.0, const=True),
-            ],
-        )
         with pytest.raises(UnlistedParameterError):
-            ws.parameter_context(ws.analyses["A"])
-        assert ws.parameter_context(ws.analyses["A"], parameter_set=fixed).const == {
+            ws.parameter_context("A")
+        assert ws.parameter_context("A", parameter_set="fixed").const == {
             "mu",
             "sigma",
         }
 
 
-class TestWorkspaceParameterContextOtherTargets:
-    """Workspace.parameter_context for likelihood, name and domain-index targets."""
+_AVAILABLE = "analyses: A, merged; likelihoods: L; domains: first_domain, second_domain"
 
-    def test_likelihood_defaults(self, ws):
-        context = ws.parameter_context(ws.likelihoods["L"])
+
+class TestWorkspaceTargetNamesIssue508:
+    """Workspace.model and parameter_context take the kind of target by keyword, by name."""
+
+    @pytest.fixture(params=["model", "parameter_context"])
+    def resolve(self, request, ws):
+        """Workspace.model (without a progress bar) or Workspace.parameter_context."""
+        if request.param == "model":
+            return partial(ws.model, progress=False)
+        return ws.parameter_context
+
+    def test_positional_name_is_an_analysis(self, ws):
+        assert ws.parameter_context("A") == ws.parameter_context(analysis="A")
+        assert ws.parameter_context("A").parameters_of_interest == ("mu",)
+
+    def test_positional_name_is_not_a_likelihood(self, resolve):
+        with pytest.raises(ValueError, match="no analysis named 'L'") as excinfo:
+            resolve("L")
+        assert _AVAILABLE in str(excinfo.value)
+
+    def test_analysis_parameter_set_replaces_init(self, ws):
+        context = ws.parameter_context(analysis="A", parameter_set="alt")
+        assert context.name == "alt"
+        assert context.parameters_of_interest == ("mu",)
+
+    def test_likelihood(self, ws):
+        context = ws.parameter_context(likelihood="L")
         assert context.name == "nominal"
         assert context.bounds == {"mu": (-10.0, 10.0), "sigma": (0.1, 10.0)}
         assert context.parameters_of_interest == ()
 
-    def test_likelihood_overrides(self, ws):
+    def test_likelihood_domain_and_parameter_set(self, ws):
         context = ws.parameter_context(
-            ws.likelihoods["L"], parameter_set="alt", domain="second_domain"
+            likelihood="L", domain="second_domain", parameter_set="alt"
         )
         assert context.name == "alt"
         assert context.bounds == {"nu": (0.0, np.inf)}
 
-    def test_name_resolves_to_analysis(self, ws):
-        assert ws.parameter_context("A").parameters_of_interest == ("mu",)
-
-    def test_name_resolves_to_likelihood(self, ws):
-        assert ws.parameter_context("L", domain=1).bounds == {"nu": (0.0, np.inf)}
-
-    def test_name_falls_back_to_domain(self, ws):
-        assert ws.parameter_context("second_domain").bounds == {"nu": (0.0, np.inf)}
-
-    def test_name_analysis_domain_override_raises(self, ws):
-        with pytest.raises(ValueError, match="domain override"):
-            ws.parameter_context("A", domain=0)
-
-    def test_domain_index(self, ws):
-        context = ws.parameter_context(1, parameter_set="alt")
+    def test_domain_only(self, ws):
+        context = ws.parameter_context(domain="second_domain", parameter_set="alt")
         assert context.name == "alt"
         assert context.bounds == {"nu": (0.0, np.inf)}
+        assert context.parameters_of_interest == ()
+
+    def test_domain_only_falls_back_to_first_parameter_point(self, ws):
+        assert ws.parameter_context(domain="first_domain").name == "nominal"
 
     def test_model_uses_context(self, ws):
         """Workspace.model builds from the same resolution as parameter_context."""
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         assert model.free_params == {"mu": 0.0}
+
+    def test_model_of_likelihood(self, ws):
+        model = ws.model(likelihood="L", progress=False)
+        np.testing.assert_allclose(model.data["x"], [0.5, 1.0])
+
+    def test_model_of_domain_builds_full_graph(self, ws):
+        model = ws.model(domain="first_domain", progress=False)
+        assert "sig" in model.distributions
+        with pytest.raises(RuntimeError, match="likelihood context"):
+            _ = model.data
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"domain": "second_domain"},
+            {"domain": "second_domain", "parameter_set": "alt"},
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("args", "target"),
+        [(("A",), {}), ((), {"analysis": "A"})],
+        ids=["positional", "keyword"],
+    )
+    def test_analysis_with_domain_raises(self, resolve, kwargs, args, target):
+        with pytest.raises(
+            ValueError, match="domain= cannot be given with an analysis"
+        ):
+            resolve(*args, **target, **kwargs)
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{}, {"parameter_set": "alt"}],
+        ids=["nothing", "parameter_set-only"],
+    )
+    def test_no_target_raises(self, resolve, kwargs):
+        with pytest.raises(
+            ValueError, match="no analysis, likelihood or domain"
+        ) as excinfo:
+            resolve(**kwargs)
+        assert _AVAILABLE in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        ("args", "kwargs"),
+        [
+            ((), {"analysis": "A", "likelihood": "L"}),
+            (("A",), {"likelihood": "L"}),
+            (("A",), {"analysis": "A"}),
+        ],
+        ids=[
+            "analysis-and-likelihood",
+            "positional-and-likelihood",
+            "positional-and-analysis",
+        ],
+    )
+    def test_more_than_one_target_raises(self, resolve, args, kwargs):
+        with pytest.raises(ValueError, match="more than one target") as excinfo:
+            resolve(*args, **kwargs)
+        assert _AVAILABLE in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"analysis": "nope"}, "no analysis named 'nope'"),
+            ({"likelihood": "nope"}, "no likelihood named 'nope'"),
+            ({"domain": "nope"}, "no domain named 'nope'"),
+            ({"likelihood": "L", "domain": "nope"}, "no domain named 'nope'"),
+            ({"analysis": 0}, "no analysis named 0"),
+            ({"likelihood": "L", "domain": 0}, "no domain named 0"),
+        ],
+    )
+    def test_unknown_name_raises(self, resolve, kwargs, match):
+        with pytest.raises(ValueError, match=match) as excinfo:
+            resolve(**kwargs)
+        assert _AVAILABLE in str(excinfo.value)
+
+    @pytest.mark.parametrize("parameter_set", ["nope", 1])
+    @pytest.mark.parametrize(
+        "kwargs", [{"analysis": "A"}, {"likelihood": "L"}, {"domain": "first_domain"}]
+    )
+    def test_unknown_parameter_set_raises(self, resolve, kwargs, parameter_set):
+        with pytest.raises(
+            ValueError,
+            match=rf"no parameter point named {parameter_set!r} in the workspace "
+            r"\(parameter points: nominal, alt\)",
+        ):
+            resolve(**kwargs, parameter_set=parameter_set)
+
+    def test_parameter_set_object_raises(self, resolve):
+        """A parameter point built in Python bypasses load-time validation."""
+        with pytest.raises(ValueError, match="no parameter point named"):
+            resolve(likelihood="L", parameter_set=ParameterSet(name="nominal"))
+
+    def test_empty_workspace_lists_none(self):
+        ws = Workspace(metadata={"hs3_version": "0.3"})
+        with pytest.raises(
+            ValueError,
+            match="analyses: none; likelihoods: none; domains: none",
+        ):
+            ws.parameter_context(domain="d")
+
+    @pytest.fixture
+    def ws_likelihood_only(self) -> Workspace:
+        """The workspace without domains, parameter points or analyses."""
+        return Workspace(
+            **{
+                key: value
+                for key, value in _WS_DICT.items()
+                if key not in {"domains", "parameter_points", "analyses"}
+            }
+        )
+
+    def test_likelihood_without_domains_or_parameter_points(self, ws_likelihood_only):
+        """A likelihood still builds when the workspace lists no domains or points."""
+        context = ws_likelihood_only.parameter_context(likelihood="L")
+        assert context.name == "default"
+        assert context.bounds == {}
+
+    def test_no_parameter_points_lists_none(self, ws_likelihood_only):
+        with pytest.raises(ValueError, match=r"\(parameter points: none\)"):
+            ws_likelihood_only.parameter_context(likelihood="L", parameter_set="p")
 
 
 def _fixed_axis_ws(
@@ -398,14 +524,14 @@ class TestWorkspaceFixedAxis:
 
     def test_fixed_parameter_need_not_be_in_parameter_point(self):
         ws = _fixed_axis_ws([{"name": "mu", "value": 0.5}])
-        context = ws.parameter_context(ws.analyses["A"])
+        context = ws.parameter_context("A")
         assert context.values == {"mu": 0.5, "sigma": 2.0}
         assert context.const == frozenset({"sigma"})
         assert context.bounds == {"mu": (-10.0, 10.0)}
 
     def test_fixed_parameter_is_baked(self):
         ws = _fixed_axis_ws([{"name": "mu", "value": 0.5}])
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         assert model.free_params == {"mu": 0.5}
         nll = model.compile_nll()
         assert nll.parameter_names == ("mu",)
@@ -420,7 +546,7 @@ class TestWorkspaceFixedAxis:
             [{"name": "mu", "value": 0.5}, {"name": "sigma", "value": 1.0}]
         )
         with pytest.raises(ValueError, match=r"'sigma' is fixed at 2\.0"):
-            ws.model(ws.analyses["A"], progress=False)
+            ws.model("A", progress=False)
 
     def test_categorical_parameter_not_implemented(self):
         """Parsing accepts a categorical parameter; building a model with one is not supported."""
@@ -450,11 +576,9 @@ class TestWorkspaceFixedAxis:
             ],
         }
         ws = Workspace(**ws_dict)
-        assert ws.parameter_context(ws.analyses["A"]).categories == {
-            "sigma": ["narrow", "wide"]
-        }
+        assert ws.parameter_context("A").categories == {"sigma": ["narrow", "wide"]}
         with pytest.raises(NotImplementedError, match="categorical parameter 'sigma'"):
-            ws.model(ws.analyses["A"], progress=False)
+            ws.model("A", progress=False)
 
 
 @pytest.mark.parametrize(
@@ -469,6 +593,6 @@ class TestWorkspaceFixedAxis:
 def test_unbounded_domain_axis_reaches_compiled_bounds(axis, expected):
     """An absent bound of a continuous domain axis is -inf/inf in CompiledNLL.bounds."""
     ws = _fixed_axis_ws([{"name": "mu", "value": 0.5}], mu_axis=axis)
-    nll = ws.model(ws.analyses["A"], progress=False).compile_nll()
+    nll = ws.model("A", progress=False).compile_nll()
     assert nll.parameter_names == ("mu",)
     assert tuple(nll.bounds[0]) == expected

@@ -998,7 +998,7 @@ def test_simplemodel_uncorrelated_pyhf(pars, datadir):
             datadir.joinpath("simplemodel_uncorrelated-background_hs3.json").read_text()
         )
     )
-    model_pyhs3 = ws_pyhs3.model(0)
+    model_pyhs3 = ws_pyhs3.model(domain="simPdf_asimovData_nuisance_parameters")
 
     # Get observed data
     obs_data = None
@@ -1093,7 +1093,7 @@ def test_simplemodel_correlated_pyhf(pars, datadir):
             datadir.joinpath("simplemodel_correlated-background_hs3.json").read_text()
         )
     )
-    model_pyhs3 = ws_pyhs3.model(0)
+    model_pyhs3 = ws_pyhs3.model(domain="simPdf_asimovData_nuisance_parameters")
 
     # Get observed data
     obs_data = None
@@ -2043,7 +2043,7 @@ class TestOptionalNames:
             ],
             domains=[{"name": "dom", "type": "product_domain", "axes": []}],
         )
-        return ws.model(ws.likelihoods["L"], parameter_set="pp", progress=False)
+        return ws.model(likelihood="L", parameter_set="pp", progress=False)
 
     def test_unnamed_channel_evaluates_as_the_named_one(self):
         named = self._model(self._channel(named=True))

@@ -253,6 +253,7 @@ Test interactions between components:
 
    import pyhs3
    from pyhs3.distributions import GaussianDist
+   from pyhs3.domains import ProductDomain
    from pyhs3.parameter_points import ParameterSet, ParameterPoint
 
 
@@ -274,8 +275,9 @@ Test interactions between components:
                        ],
                    )
                ],
+               domains=[ProductDomain(name="default_domain", axes=[])],
            )
-           model = ws.model(0)
+           model = ws.model(domain="default_domain", parameter_set="default")
            assert len(model.parameters) == 3
 
 End-to-End Tests
@@ -302,7 +304,7 @@ Test with real data and complete workflows:
                workspace_data = json.load(f)
 
            ws = pyhs3.Workspace(**workspace_data)
-           model = ws.model(0)
+           model = ws.model(domain="default_domain")
 
            # Validate against expected results
            assert model is not None
@@ -435,6 +437,7 @@ Use pytest fixtures for common test setup:
 
    import pytest
    from pyhs3 import Workspace
+   from pyhs3.domains import ProductDomain
 
 
    @pytest.fixture
@@ -443,12 +446,13 @@ Use pytest fixtures for common test setup:
        return Workspace(
            metadata={"hs3_version": "0.3"},
            distributions=[...],
+           domains=[ProductDomain(name="default_domain", axes=[])],
        )
 
 
    def test_with_fixture(simple_workspace):
        """Test using the fixture."""
-       model = simple_workspace.model(0)
+       model = simple_workspace.model(domain="default_domain")
        assert model is not None
 
 Parametrized Tests

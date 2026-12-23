@@ -497,9 +497,7 @@ def compiled_logpdf(ws: Workspace):
     The returned callable takes every parameter by name; the compiled NLL only
     takes the free ones, with the fixed ones baked in at their initial values.
     """
-    nll = ws.model(ws.analyses[measurement(ws)], progress=False).compile_nll(
-        gradient=False
-    )
+    nll = ws.model(measurement(ws), progress=False).compile_nll(gradient=False)
 
     def logpdf(point: dict[str, float]) -> float:
         free = {name: point[name] for name in nll.parameter_names}
@@ -610,7 +608,7 @@ def assert_expected_data_matches(pyhf_model, model, point: dict[str, float]) -> 
 
 def test_model_expected_data_at_init(models):
     pyhf_model, _, ws, _ = models
-    model = ws.model(ws.analyses[measurement(ws)], progress=False)
+    model = ws.model(measurement(ws), progress=False)
     init = {p.name: p.value for p in model_parameters(ws)}
     assert_expected_data_matches(pyhf_model, model, init)
 
@@ -618,7 +616,7 @@ def test_model_expected_data_at_init(models):
 @pytest.mark.parametrize("seed", SEEDS)
 def test_model_expected_data_random_points(models, seed):
     pyhf_model, _, ws, _ = models
-    model = ws.model(ws.analyses[measurement(ws)], progress=False)
+    model = ws.model(measurement(ws), progress=False)
     for point in random_points(ws, seed):
         assert_expected_data_matches(pyhf_model, model, point)
 
@@ -686,7 +684,7 @@ def test_inverse_hessian_matches_pyhf_covariance():
     )
     pyhf_order = [hs3_name(name) for name in pyhf_model.config.par_names]
     ws = from_hifa(spec)
-    nll = ws.model(ws.analyses[measurement(ws)], progress=False).compile_nll()
+    nll = ws.model(measurement(ws), progress=False).compile_nll()
     best_fit = dict(zip(pyhf_order, fit[:, 0], strict=True))
 
     covariance = np.linalg.inv(nll.hessian(nll.to_vector(best_fit)))
@@ -745,7 +743,7 @@ def aux_models(request):
     spec = SPECS[request.param]
     pyhf_model = pyhf.Workspace(spec).model(modifier_settings=MODIFIER_SETTINGS)
     ws = from_hifa(spec)
-    model = ws.model(ws.analyses[measurement(ws)], progress=False)
+    model = ws.model(measurement(ws), progress=False)
     return pyhf_model, model, ws, AUXDATA_SPECS[request.param]
 
 

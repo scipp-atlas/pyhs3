@@ -124,9 +124,7 @@ def _log_prob(
     ws: Workspace, likelihood: str, parameter_set: str | None = None
 ) -> float:
     """The likelihood's log_prob at the starting point of ``parameter_set``."""
-    model = ws.model(
-        ws.likelihoods[likelihood], parameter_set=parameter_set, progress=False
-    )
+    model = ws.model(likelihood=likelihood, parameter_set=parameter_set, progress=False)
     inputs = [v for v in explicit_graph_inputs([model.log_prob]) if v.name]
     fn = pytensor.function(inputs, model.log_prob)
     point = {**model.data, **model.nominal_params}
@@ -158,7 +156,7 @@ class TestCombinedEvaluation:
     def test_a_key_without_sub_data_set_contributes_nothing(self):
         """'A key of components without a sub-data set in the paired combined data set contributes no factor'."""
         ws = Workspace(**_base())
-        model = ws.model(ws.likelihoods["combined"], progress=False)
+        model = ws.model(likelihood="combined", progress=False)
         _ = model.log_prob
         assert "g_vr" not in model.log_distributions
         assert "x_vr" not in model.parameters
@@ -166,7 +164,7 @@ class TestCombinedEvaluation:
     def test_the_columns_introduce_no_parameter(self):
         """'the axis declares labels only and introduces no variable or observable'."""
         ws = Workspace(**_base())
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         _ = model.log_prob
         assert "channel" not in model.parameters
         assert set(model.free_params) == {"mu"}
@@ -711,7 +709,7 @@ class TestArrayEvaluation:
     def test_each_component_is_a_constraint_term_with_its_own_auxdata(self):
         ws = Workspace(**_array_spec())
         model = ws.model(
-            ws.likelihoods["array_aux"], parameter_set="aux_start", progress=False
+            likelihood="array_aux", parameter_set="aux_start", progress=False
         )
         assert model.auxdata == {
             "gauss_constraints[nom_a]": pytest.approx(0.2),
@@ -758,7 +756,7 @@ class TestArrayEvaluation:
         spec["likelihoods"] = [spec["likelihoods"][0]]
         spec["analyses"] = []
         ws = Workspace(**spec)
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="main", progress=False)
         # x_sr and x_cr are observables of the likelihood's data, shape (1,).
         point = {"mu": 0.7, "x_sr": [0.5], "x_cr": [2.0], "x_vr": 1.0}
         combined = model.logpdf_unsafe("model", **point)

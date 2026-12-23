@@ -21,9 +21,20 @@ distribution isn't there, or you need to see what pyhs3 actually compiled.
     ...             "sigma": "sigma",
     ...         }
     ...     ],
+    ...     "domains": [
+    ...         {
+    ...             "name": "default_domain",
+    ...             "type": "product_domain",
+    ...             "axes": [
+    ...                 {"name": "x", "min": -5.0, "max": 5.0},
+    ...                 {"name": "mu", "min": -2.0, "max": 2.0},
+    ...                 {"name": "sigma", "min": 0.1, "max": 3.0},
+    ...             ],
+    ...         }
+    ...     ],
     ... }
     >>> ws = pyhs3.Workspace(**workspace_json)
-    >>> model = ws.model(0, progress=False)
+    >>> model = ws.model(domain="default_domain", progress=False)
 
 Check what the model discovered
 -----------------------------------
@@ -127,8 +138,8 @@ modeling mistake:
 
 .. code-block:: python
 
-    debug_model = ws.model(0, mode="DebugMode")
-    nanguard_model = ws.model(0, mode="NanGuardMode")
+    debug_model = ws.model(domain="default_domain", mode="DebugMode")
+    nanguard_model = ws.model(domain="default_domain", mode="NanGuardMode")
 
 See :class:`~pyhs3.Model` for every ``mode`` value pyhs3 accepts (documented
 in its constructor docstring).

@@ -50,10 +50,6 @@ class ModifierNode(HasDependencies):
         """Parameter names the wrapped modifier depends on."""
         return self._modifier.dependencies
 
-    def expression(self, context: Context) -> TensorVar:
-        """Delegate expression building to the wrapped modifier."""
-        return self._modifier.expression(context)
-
 
 class HistFactoryPrediction(Evaluable, HasInternalNodes):
     r"""

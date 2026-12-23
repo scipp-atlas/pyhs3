@@ -98,7 +98,7 @@ def _workspace(
 
 def _log_prob(ws: Workspace) -> float:
     """log_prob of the workspace's likelihood at its parameter point."""
-    model = ws.model(ws.likelihoods["L"], parameter_set="pp", progress=False)
+    model = ws.model(likelihood="L", parameter_set="pp", progress=False)
     lp = model.log_prob
     inputs = {
         v.name: v
@@ -265,7 +265,7 @@ class TestLikelihoodTerms:
             aux=["alpha_constraint"],
             values={"alpha": 0.5},
         )
-        model = ws.model(ws.likelihoods["L"], parameter_set="pp", progress=False)
+        model = ws.model(likelihood="L", parameter_set="pp", progress=False)
         # Shape (2,): the mean of each bin, scaled by the normsys at alpha = 0.5.
         rates = model.expected_data(alpha=0.5)["SR"]
         poisson = _poisson_log([50.0, 60.0], list(rates))

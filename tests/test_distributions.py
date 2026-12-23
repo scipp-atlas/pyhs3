@@ -1468,7 +1468,7 @@ class TestPoissonDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the distribution was created
         assert "count_dist" in model.distributions
@@ -1554,7 +1554,7 @@ class TestPoissonContinuousDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # n is a vector-kind observable: (2,) counts give a (2,) log-density.
         counts = np.array([2.5, 4.0])
@@ -1722,7 +1722,7 @@ class TestNumericParameters:
 
         # This should not raise "Unknown entity referenced: '1.0'" error
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the model was created successfully
         assert "mu" in model.parameters
@@ -1767,7 +1767,7 @@ class TestDependencyGraphErrors:
 
         # This should raise ValueError about circular dependency
         with pytest.raises(ValueError, match="Circular dependency detected in graph"):
-            ws.model(0, domain="test_domain", parameter_set="test_params")
+            ws.model(domain="test_domain", parameter_set="test_params")
 
     def test_bounded_scalar_applied_to_parameters(self):
         """Test that parameters get bounded scalar applied when domains exist."""
@@ -1803,7 +1803,7 @@ class TestDependencyGraphErrors:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the parameter is bounded
         assert "mu" in model.parameters
@@ -2015,7 +2015,7 @@ class TestCrossDependencies:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify both function and distribution were created
         assert "computed_mean" in model.functions
@@ -2055,7 +2055,7 @@ class TestCrossDependencies:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify both distribution and function were created
         assert "base_dist" in model.distributions
@@ -2107,7 +2107,7 @@ class TestCrossDependencies:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify all entities were created
         assert "func1" in model.functions
@@ -2248,7 +2248,7 @@ class TestUniformDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the distribution was created
         assert "uniform_dist" in model.distributions
@@ -2458,7 +2458,7 @@ class TestExponentialDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the distribution was created
         assert "exp_decay" in model.distributions
@@ -2682,7 +2682,7 @@ class TestLogNormalDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the distribution was created
         assert "lognorm_dist" in model.distributions
@@ -2850,7 +2850,7 @@ class TestPolynomialDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the distribution was created
         assert "poly_bkg" in model.distributions
@@ -3073,7 +3073,7 @@ class TestArgusDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         # Verify the distribution was created
         assert "argus_bkg" in model.distributions
@@ -3360,7 +3360,7 @@ class TestBukinDist:
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
         assert "bukin_sig" in model.distributions
 
         # One point per region: left tail, core, right tail.
@@ -3987,7 +3987,7 @@ class TestGenNormalDist:
             "metadata": {"hs3_version": "0.3"},
         }
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="pset")
+        model = ws.model(domain="test_domain", parameter_set="pset")
         assert "gn" in model.distributions
         pdf_value = model.pdf(
             "gn",
@@ -5678,7 +5678,7 @@ class TestRelativisticBreitWignerWorkspace:
         """
         resonance, channels, (lower, upper) = BW_CASES[case]
         ws = Workspace(**self._workspace(channels, resonance, lower, upper))
-        model = ws.model(0, domain="dom", parameter_set="pars", progress=False)
+        model = ws.model(domain="dom", parameter_set="pars", progress=False)
         xs = np.linspace(lower + 0.01, upper - 0.01, 41)
         result = model.pdf("resonance_shape", m=xs, m_bw=np.array(resonance))
         expected = _spec_bw_normalized(xs, resonance, channels, lower, upper)
@@ -5688,7 +5688,7 @@ class TestRelativisticBreitWignerWorkspace:
         """The model PDF integrates to one over the observable domain."""
         resonance, channels, (lower, upper) = BW_CASES["p_wave_rho_like"]
         ws = Workspace(**self._workspace(channels, resonance, lower, upper))
-        model = ws.model(0, domain="dom", parameter_set="pars", progress=False)
+        model = ws.model(domain="dom", parameter_set="pars", progress=False)
         xs = np.linspace(lower, upper, 20001)
         values = model.pdf("resonance_shape", m=xs, m_bw=np.array(resonance)).ravel()
         np.testing.assert_allclose(np.trapezoid(values, xs), 1.0, rtol=1e-4)

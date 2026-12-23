@@ -123,7 +123,7 @@ def unbatched(monkeypatch):
 
 def _model(duplicates: tuple[tuple[str, str], ...] = ()):
     ws = _workspace(duplicates)
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 _POINT = {
@@ -233,6 +233,7 @@ def _twin_products(cls: type[BatchableGaussian]) -> pyhs3.Workspace:
         )
     return pyhs3.Workspace(
         metadata={"hs3_version": "0.3"},
+        domains=[{"name": "default_domain", "type": "product_domain", "axes": []}],
         parameter_points=[
             {
                 "name": "init",
@@ -255,7 +256,7 @@ class TestFamiliesWithoutRowsOfTheirOwn:
         ],
     )
     def test_twin_families_match_the_per_member_build(self, cls, shared, request):
-        model = _twin_products(cls).model(0, progress=False)
+        model = _twin_products(cls).model(domain="default_domain", progress=False)
         assert (
             model.log_distributions["cB_a"] is model.log_distributions["cA_a"]
         ) == shared
@@ -263,6 +264,8 @@ class TestFamiliesWithoutRowsOfTheirOwn:
         value = model.logpdf("prod_B", **point)
         request.getfixturevalue("unbatched")
         reference = (
-            _twin_products(cls).model(0, progress=False).logpdf("prod_B", **point)
+            _twin_products(cls)
+            .model(domain="default_domain", progress=False)
+            .logpdf("prod_B", **point)
         )
         np.testing.assert_allclose(value, reference, rtol=1e-12)

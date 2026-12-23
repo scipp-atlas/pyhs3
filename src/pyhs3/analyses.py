@@ -29,21 +29,21 @@ from pyhs3.typing.annotations import (
 
 
 def _data_sets(
-    data: Iterable[Any], seen: set[int]
+    data: Iterable[Any], seen: set[str]
 ) -> Iterator[PointData | UnbinnedData | BinnedData]:
     """Each data set of ``data`` once, with a combined one replaced by its sub-data sets.
 
-    ``seen`` holds the ids of the data sets already given: inline data sets
-    may share a name, so a data set is told apart by identity.
+    ``seen`` holds the names of the data sets already given; names are unique
+    across the document (HS3 v0.3, "Global namespace").
     """
     for datum in data:
         # Numbers given in-line are no data sets.
         if (
             not isinstance(datum, PointData | UnbinnedData | BinnedData | CombinedData)
-            or id(datum) in seen
+            or datum.name in seen
         ):
             continue
-        seen.add(id(datum))
+        seen.add(datum.name)
         if isinstance(datum, CombinedData):
             yield from _data_sets([sub.target for sub in datum.components], seen)
         else:

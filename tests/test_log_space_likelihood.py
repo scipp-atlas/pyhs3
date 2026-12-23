@@ -200,7 +200,7 @@ def _underflow_workspace() -> tuple[Workspace, np.ndarray]:
 def test_pdf_underflows_but_logpdf_is_finite():
     """pdf underflows to 0.0; logpdf stays finite and matches Poisson log-pmf sum."""
     ws, contents = _underflow_workspace()
-    model = ws.model(next(iter(ws.likelihoods)), progress=False)
+    model = ws.model(likelihood="L", progress=False)
 
     observed = np.asarray(contents)
     # observed == expected for every bin
@@ -222,7 +222,7 @@ def test_pdf_underflows_but_logpdf_is_finite():
 def test_log_prob_is_finite_under_underflow():
     """The likelihood log_prob path is finite where the probability product underflows."""
     ws, contents = _underflow_workspace()
-    model = ws.model(next(iter(ws.likelihoods)), progress=False)
+    model = ws.model(likelihood="L", progress=False)
 
     lp = model.log_prob
     inputs = {
@@ -270,7 +270,7 @@ def test_logpdf_matches_log_pdf_for_gaussian():
             }
         ],
     )
-    model = ws.model(0, progress=False)
+    model = ws.model(domain="default", progress=False)
 
     for x in (-2.0, 0.0, 1.5, 3.0):
         pdf_val = float(np.asarray(model.pdf_unsafe("gauss", x=x, mu=0.0, sigma=1.0)))
@@ -319,7 +319,7 @@ def test_zero_bin_logprob_is_not_nan():
         ),
     )
     # Build without a likelihood so zero_observed stays symbolic (not baked).
-    model = ws.model(0, progress=False)
+    model = ws.model(domain="default_domain", progress=False)
     observed = np.zeros(1, dtype=np.float64)
 
     # logpdf at mu=0 → expected_rates=0.  With obs=0 this is Poisson(0|0)=1 → log=0.
@@ -837,7 +837,7 @@ def test_log_prob_finite_for_normsys_constraint_at_alpha_40():
     0.0 (exp(-40**2/2) < 2.2e-308).  See issue #243.
     """
     ws = _normsys_workspace(alpha_value=40.0)
-    model = ws.model(next(iter(ws.likelihoods)), progress=False)
+    model = ws.model(likelihood="L", progress=False)
 
     # The probability-space constraint underflows to 0.0 at |alpha|=40.
     assert norm.pdf(40.0) == 0.0
@@ -868,7 +868,7 @@ def test_logpdf_finite_for_normsys_constraint_at_alpha_40():
     scipy.stats.norm.logpdf(alpha). See issue #243.
     """
     ws = _normsys_workspace(alpha_value=40.0)
-    model = ws.model(next(iter(ws.likelihoods)), progress=False)
+    model = ws.model(likelihood="L", progress=False)
 
     logpdf_val = float(
         np.asarray(
@@ -1691,7 +1691,9 @@ def _evaluate_at(
 @pytest.fixture(scope="module", params=["CVM", "FAST_COMPILE"])
 def composite_model(request: pytest.FixtureRequest) -> hs3.Model:
     """The composite workspace built once per compile mode for TestLogNativeComposition."""
-    return _composite_workspace().model(0, progress=False, mode=request.param)
+    return _composite_workspace().model(
+        domain="default", progress=False, mode=request.param
+    )
 
 
 class TestLogNativeComposition:

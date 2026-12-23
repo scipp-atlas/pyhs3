@@ -89,7 +89,6 @@ def test_cross_distribution_parameter_sharing():
     # Verify model was created successfully (no circular dependencies)
     assert len(model.parameters) == 7
     assert len(model.distributions) == 2
-    assert len(model.modifiers) == 3
 
     # Verify cross-distribution parameter sharing
     px_dist = ws_pyhs3.distributions["px"]
@@ -106,13 +105,13 @@ def test_cross_distribution_parameter_sharing():
     # Verify modifier has unique name in dependency graph: the channel, the
     # positions of the sample and the modifier, and the modifier type
     assert lumi_modifier.name == "model_singlechannel/0/0/normfactor"
-    assert "model_singlechannel/0/0/normfactor" in model.modifiers
+    assert model.entity_type("model_singlechannel/0/0/normfactor") == "modifier"
     assert "mean2" in model.parameters
 
     # Verify other modifiers are also properly named
-    assert "model_singlechannel/1/0/normfactor" in model.modifiers
+    assert model.entity_type("model_singlechannel/1/0/normfactor") == "modifier"
     assert "mu" in model.parameters
-    assert "model_singlechannel/0/1/shapefactor" in model.modifiers
+    assert model.entity_type("model_singlechannel/0/1/shapefactor") == "modifier"
     assert "uncorr_bkguncrt_0" in model.parameters
     assert "uncorr_bkguncrt_1" in model.parameters
 
@@ -183,12 +182,11 @@ def test_histfactory_modifier_unique_naming():
     # Verify no circular dependencies by successful model creation
     assert len(model.parameters) == 3  # should be Lumi, mu, data
     assert len(model.distributions) == 1
-    assert len(model.modifiers) == 3
 
     # Verify modifiers have unique names in graph
-    assert "model_test/0/0/normfactor" in model.modifiers
-    assert "model_test/1/0/normfactor" in model.modifiers
-    assert "model_test/1/1/normfactor" in model.modifiers
+    assert model.entity_type("model_test/0/0/normfactor") == "modifier"
+    assert model.entity_type("model_test/1/0/normfactor") == "modifier"
+    assert model.entity_type("model_test/1/1/normfactor") == "modifier"
 
     # Verify parameters exist separately
     assert "Lumi" in model.parameters

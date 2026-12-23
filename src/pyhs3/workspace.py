@@ -310,9 +310,7 @@ class Workspace(BaseModel):
         # Resolve Analysis fields
         if self.analyses is not None:
             for analysis in self.analyses:
-                self._resolve_analysis(
-                    analysis, factors_by_id, referenced_names, components_ok, errors
-                )
+                self._resolve_analysis(analysis, factors_by_id, errors)
 
         if errors:
             msg = "Workspace has unresolved references:\n" + "\n".join(
@@ -338,45 +336,20 @@ class Workspace(BaseModel):
         self,
         analysis: Analysis,
         factors_by_id: dict[int, bool],
-        referenced_names: ReferencedNames,
-        components_ok: bool,
         errors: list[str],
     ) -> None:
         """Resolve the fields of an analysis and check the data ranges of its likelihood.
 
-        A listed likelihood is checked when it factors, as ``factors_by_id``
-        records. An inline likelihood is resolved and factored as a listed
-        one is, is checked when it factors, and is not factored when its references, the
-        components of the combined distributions and data sets
-        (``components_ok`` false), or the components of its own combined
-        distributions and data sets fail to resolve.
+        The likelihood, one the workspace lists, is checked when it factors,
+        as ``factors_by_id`` records.
         """
         count = len(errors)
         self._resolve_analysis_fields(analysis, errors)
         if len(errors) > count:
             return
         likelihood = cast(Likelihood, analysis.likelihood)
-        if id(likelihood) in factors_by_id:
-            if not factors_by_id[id(likelihood)]:
-                return
-        else:
-            # An inline likelihood, factored as Workspace.model does; it may
-            # carry objects the workspace does not list
-            self._resolve_likelihood_fields(likelihood, errors, keep_objects=True)
-            if len(errors) > count or not components_ok:
-                return
-            # Its own combined objects may be ones the workspace does not list
-            self._resolve_combined_components(
-                errors, [*likelihood.distributions, *(likelihood.data or [])]
-            )
-            if len(errors) > count:
-                return
-            try:
-                self._check_factored(likelihood, referenced_names)
-            except (TypeError, ValueError) as exc:
-                errors.append(str(exc))
-                return
-        errors.extend(analysis.data_domain_range_errors(likelihood))
+        if factors_by_id[id(likelihood)]:
+            errors.extend(analysis.data_domain_range_errors(likelihood))
 
     def _resolve_fk_list(
         self,
@@ -861,20 +834,29 @@ class Workspace(BaseModel):
 
     def _resolve_analysis_fields(self, analysis: Analysis, errors: list[str]) -> None:
         """Resolve foreign key fields on an Analysis."""
-        # Resolve likelihood
-        if self.likelihoods is not None:
-            if isinstance(analysis.likelihood, str):
-                lk = self.likelihoods.get(analysis.likelihood)
-                if lk is None:
-                    errors.append(
-                        f"Analysis '{analysis.name}' references unknown likelihood '{analysis.likelihood}'"
-                    )
-                else:
-                    analysis.likelihood = lk
-        else:
-            errors.append(
-                f"Analysis '{analysis.name}' references unknown likelihood '{analysis.likelihood}'"
+        # Resolve likelihood: HS3 v0.3, section 2.7, "name as reference to a
+        # likelihood defined in the top-level component likelihoods". A
+        # likelihood given as an object resolves by its name, as the other
+        # references do (_resolve_fk_list).
+        name = (
+            analysis.likelihood
+            if isinstance(analysis.likelihood, str)
+            else analysis.likelihood.name
+        )
+        lk = self.likelihoods.get(name) if self.likelihoods is not None else None
+        if lk is None:
+            listed = (
+                "the likelihoods "
+                + ", ".join(f"'{likelihood.name}'" for likelihood in self.likelihoods)
+                if self.likelihoods
+                else "no likelihoods"
             )
+            errors.append(
+                f"Analysis '{analysis.name}' references unknown likelihood "
+                f"'{name}'; the workspace lists {listed}"
+            )
+        else:
+            analysis.likelihood = lk
 
         # Resolve domains
         if self.domains is not None:

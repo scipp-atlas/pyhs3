@@ -1,110 +1,28 @@
 {
-  "schema_version": 1,
-  "suite_commit": "529b69bb26d6f38d6670359e56d89154ef00b66e",
-  "failures": {
-    "rf103_interprfuncs::twice_delta_nll_scan": {
-      "category": "numerical_mismatch",
-      "reason": "The generic_dist integrand has cusps from abs() and sqrt(abs()), and pyhs3 normalizes it with fixed 64-point Gauss-Legendre quadrature, which is inaccurate there. The frozen RooFit values also differ from the exact normalization integral by more than the fixture tolerance."
-    },
-    "rf110_normintegration::structure_import": {
-      "category": "unsupported_function",
-      "reason": "pyhs3 does not implement the integral function of HS3 v0.3."
-    },
-    "rf110_normintegration::twice_delta_nll_scan": {
-      "category": "unsupported_function",
-      "reason": "The likelihood cannot be built without the integral function."
-    },
-    "rf111_derivatives::structure_import": {
-      "category": "unsupported_function",
-      "reason": "pyhs3 does not implement the derivative function of HS3 v0.3."
-    },
-    "rf111_derivatives::twice_delta_nll_scan": {
-      "category": "unsupported_function",
-      "reason": "The likelihood cannot be built without the derivative function."
-    },
-    "rf207_comptools::structure_import": {
-      "category": "unsupported_distribution",
-      "reason": "pyhs3 does not implement chebychev_dist of HS3 v0.3."
-    },
-    "rf207_comptools::twice_delta_nll_scan": {
-      "category": "unsupported_distribution",
-      "reason": "The likelihood cannot be built without chebychev_dist."
-    },
-    "rf208_convolution_fft3::structure_import": {
-      "category": "unsupported_distribution",
-      "reason": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define."
-    },
-    "rf208_convolution_fft3::twice_delta_nll_scan": {
-      "category": "unsupported_distribution",
-      "reason": "The likelihood cannot be built without fft_convolution_dist."
-    },
-    "rf209_anaconv::structure_import": {
-      "category": "unsupported_distribution",
-      "reason": "pyhs3 does not implement decay_dist, mixture_model, gauss_model_function or truth_model_function, which HS3 v0.3 defines as provisional types."
-    },
-    "rf209_anaconv::twice_delta_nll_scan": {
-      "category": "unsupported_distribution",
-      "reason": "The likelihood cannot be built without decay_dist, mixture_model and the resolution-model functions."
-    },
-    "rf210_angularconv::structure_import": {
-      "category": "unsupported_distribution",
-      "reason": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define."
-    },
-    "rf210_angularconv::twice_delta_nll_scan": {
-      "category": "unsupported_distribution",
-      "reason": "The likelihood cannot be built without fft_convolution_dist."
-    },
-    "rf301_composition::structure_import": {
-      "category": "unsupported_function",
-      "reason": "pyhs3 does not implement the polynomial function of HS3 v0.3."
-    },
-    "rf301_composition::twice_delta_nll_scan": {
-      "category": "unsupported_function",
-      "reason": "The likelihood cannot be built without the polynomial function."
-    },
-    "rf302_utilfuncs::structure_import": {
-      "category": "unsupported_function",
-      "reason": "pyhs3 does not implement the polynomial function of HS3 v0.3."
-    },
-    "rf302_utilfuncs::twice_delta_nll_scan": {
-      "category": "unsupported_function",
-      "reason": "The likelihood cannot be built without the polynomial function."
-    },
-    "rf303_conditional::structure_import": {
-      "category": "unsupported_function",
-      "reason": "pyhs3 does not implement the polynomial function of HS3 v0.3."
-    },
-    "rf303_conditional::twice_delta_nll_scan": {
-      "category": "unsupported_function",
-      "reason": "The likelihood cannot be built without the polynomial function."
-    },
-    "rf305_condcorrprod::structure_import": {
-      "category": "unsupported_function",
-      "reason": "pyhs3 does not implement the polynomial function of HS3 v0.3."
-    },
-    "rf305_condcorrprod::twice_delta_nll_scan": {
-      "category": "unsupported_function",
-      "reason": "The likelihood cannot be built without the polynomial function."
-    },
-    "rf308_normintegration2d::structure_import": {
-      "category": "unsupported_function",
-      "reason": "pyhs3 does not implement the integral function of HS3 v0.3."
-    },
-    "rf308_normintegration2d::twice_delta_nll_scan": {
-      "category": "unsupported_function",
-      "reason": "The likelihood cannot be built without the integral function."
-    },
-    "rf309_ndimplot::twice_delta_nll_scan": {
-      "category": "evaluation_error",
-      "reason": "Building the model raises NotImplementedError: the Gaussian mean depends on y through fy(y), so the PDF needs normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396)."
-    },
-    "rf703_effpdfprod::structure_import": {
-      "category": "unsupported_distribution",
-      "reason": "pyhs3 does not implement efficiency_product_pdf_dist of HS3 v0.3."
-    },
-    "rf703_effpdfprod::twice_delta_nll_scan": {
-      "category": "unsupported_distribution",
-      "reason": "The likelihood cannot be built without efficiency_product_pdf_dist."
-    }
-  }
+  "rf103_interprfuncs::twice_delta_nll_scan": "The generic_dist integrand has cusps from abs() and sqrt(abs()), and pyhs3 normalizes it with fixed 64-point Gauss-Legendre quadrature, which is inaccurate there. The frozen RooFit values also differ from the exact normalization integral by more than the fixture tolerance.",
+  "rf110_normintegration::structure_import": "pyhs3 does not implement the integral function of HS3 v0.3.",
+  "rf110_normintegration::twice_delta_nll_scan": "The likelihood cannot be built without the integral function.",
+  "rf111_derivatives::structure_import": "pyhs3 does not implement the derivative function of HS3 v0.3.",
+  "rf111_derivatives::twice_delta_nll_scan": "The likelihood cannot be built without the derivative function.",
+  "rf207_comptools::structure_import": "pyhs3 does not implement chebychev_dist of HS3 v0.3.",
+  "rf207_comptools::twice_delta_nll_scan": "The likelihood cannot be built without chebychev_dist.",
+  "rf208_convolution_fft3::structure_import": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define.",
+  "rf208_convolution_fft3::twice_delta_nll_scan": "The likelihood cannot be built without fft_convolution_dist.",
+  "rf209_anaconv::structure_import": "pyhs3 does not implement decay_dist, mixture_model, gauss_model_function or truth_model_function, which HS3 v0.3 defines as provisional types.",
+  "rf209_anaconv::twice_delta_nll_scan": "The likelihood cannot be built without decay_dist, mixture_model and the resolution-model functions.",
+  "rf210_angularconv::structure_import": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define.",
+  "rf210_angularconv::twice_delta_nll_scan": "The likelihood cannot be built without fft_convolution_dist.",
+  "rf301_composition::structure_import": "pyhs3 does not implement the polynomial function of HS3 v0.3.",
+  "rf301_composition::twice_delta_nll_scan": "The likelihood cannot be built without the polynomial function.",
+  "rf302_utilfuncs::structure_import": "pyhs3 does not implement the polynomial function of HS3 v0.3.",
+  "rf302_utilfuncs::twice_delta_nll_scan": "The likelihood cannot be built without the polynomial function.",
+  "rf303_conditional::structure_import": "pyhs3 does not implement the polynomial function of HS3 v0.3.",
+  "rf303_conditional::twice_delta_nll_scan": "The likelihood cannot be built without the polynomial function.",
+  "rf305_condcorrprod::structure_import": "pyhs3 does not implement the polynomial function of HS3 v0.3.",
+  "rf305_condcorrprod::twice_delta_nll_scan": "The likelihood cannot be built without the polynomial function.",
+  "rf308_normintegration2d::structure_import": "pyhs3 does not implement the integral function of HS3 v0.3.",
+  "rf308_normintegration2d::twice_delta_nll_scan": "The likelihood cannot be built without the integral function.",
+  "rf309_ndimplot::twice_delta_nll_scan": "Building the model raises NotImplementedError: the Gaussian mean depends on y through fy(y), so the PDF needs normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396).",
+  "rf703_effpdfprod::structure_import": "pyhs3 does not implement efficiency_product_pdf_dist of HS3 v0.3.",
+  "rf703_effpdfprod::twice_delta_nll_scan": "The likelihood cannot be built without efficiency_product_pdf_dist."
 }

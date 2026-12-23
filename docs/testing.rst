@@ -98,83 +98,38 @@ Run specific tests:
 HS3TestSuite Conformance
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-The external `HS3TestSuite <https://github.com/hep-statistics-serialization-standard/HS3TestSuite>`_
-checks pyhs3 against RooFit-generated reference values stored with the suite.
-ROOT is not run during these tests: each tested suite revision is a frozen
-comparison with the RooFit values and tolerances committed at that revision.
-
-The suite lives in two repositories. ``HS3TestSuite`` holds the fixtures: the
-HS3 documents, their expected values and ``manifest.json``.
+The `HS3TestSuite <https://github.com/hep-statistics-serialization-standard/HS3TestSuite>`_
+holds HS3 documents with reference values computed by RooFit, and
 `HS3TestSuiteCode <https://github.com/hep-statistics-serialization-standard/HS3TestSuiteCode>`_
-holds the runner, which loads pyhs3 through the adapter in
-``tests/hs3testsuite_pyhs3_backend.py``. A fixture set belongs to one HS3
-version. Its ``master`` branch holds the fixtures for the current HS3 version,
-0.3, and a tag ``hs3-<version>-r<n>``, such as ``hs3-0.3-r1``, is one fixed
-revision of a fixture set that never moves.
+holds the runner that checks a backend against them. ROOT doesn't run during
+these tests. The runner loads pyhs3 through ``tests/hs3testsuite_pyhs3_backend.py``.
 
-pyhs3 pins a ``hs3-0.3-r<n>`` tag of the fixtures, by the commit the tag points
-to, and a commit of the runner. To run the current pin locally, check out both
-and point the test harness at them:
+``tests/hs3testsuite/pin.json`` pins both: the fixtures by a tag such as
+``hs3-0.3-r1`` (a fixed revision that never moves) and its commit, and the
+runner by a commit. To run the pinned revision locally:
 
 .. code-block:: bash
 
-   hs3suite_checkout="$(mktemp -d)"
    git clone --branch hs3-0.3-r1 \
        https://github.com/hep-statistics-serialization-standard/HS3TestSuite.git \
-       "$hs3suite_checkout"
-   hs3suite_runner="$(mktemp -d)"
+       /tmp/hs3suite
    git clone https://github.com/hep-statistics-serialization-standard/HS3TestSuiteCode.git \
-       "$hs3suite_runner"
-   git -C "$hs3suite_runner" checkout --detach \
-       5ce0f48a9460199bbb3079ba793cb34606fcaecf
-   export HS3TESTSUITE_ROOT="$hs3suite_checkout"
-   export HS3TESTSUITE_RUNNER_ROOT="$hs3suite_runner"
-   export HS3TESTSUITE_REPORT_DIR="$(mktemp -d)"
-   export PYTENSOR_FLAGS="base_compiledir=$(mktemp -d)"
-   pixi run -e py312 test-hs3suite
+       /tmp/hs3suite-runner
+   git -C /tmp/hs3suite-runner checkout --detach 5ce0f48a9460199bbb3079ba793cb34606fcaecf
+   HS3TESTSUITE_ROOT=/tmp/hs3suite HS3TESTSUITE_RUNNER_ROOT=/tmp/hs3suite-runner \
+       pixi run -e py312 test-hs3suite
 
-The integration test is skipped unless both ``HS3TESTSUITE_ROOT`` and
-``HS3TESTSUITE_RUNNER_ROOT`` are set, so the normal local and platform test
-matrix does not fetch external test data. Machine-readable results and a
-Markdown summary are written to ``HS3TESTSUITE_REPORT_DIR`` when it is set.
+Without both variables, ``tests/test_hs3testsuite.py`` is skipped. Each check of
+the suite is one test. A check listed in
+``tests/hs3testsuite/known_failures.json``, with its reason, is a strict
+expected failure: it fails the run if it starts passing, so the list stays
+current.
 
-The pinned tag, its commit and the digest of its ``manifest.json``, and the
-runner commit are recorded in ``tests/hs3testsuite/pin.json``. The test fails
-if either checkout is at another commit or has local changes. Unsupported checks
-are recorded in ``tests/hs3testsuite/known_failures.json`` as strict expected
-failures. A supported check that regresses fails normally, and an expected
-failure that starts passing is an unexpected pass and also fails. A known
-failure that moves to a different stage, such as from numerical comparison to
-workspace import, is also a regression. This forces the ledger to describe the
-currently pinned suite rather than silently accumulating stale entries.
-
-Moving to a newer ``hs3-0.3-r<n>`` tag, or to the fixtures of a newer HS3
-version, is a deliberate compatibility review, because the HS3 specification,
-fixtures, schemas, and RooFit reference values evolve. Never follow a branch.
-In a dedicated pull request:
-
-1. Check out the candidate tag of the fixtures and the candidate runner commit.
-2. Audit changes to schemas, fixture and check identifiers, feature tags,
-   tolerances, and RooFit reference vectors.
-3. Run the candidate checkouts without modifying the tracked pin or ledger:
-
-   .. code-block:: bash
-
-      pixi run -e py312 python tools/audit_hs3testsuite.py \
-          --suite-root /path/to/HS3TestSuite \
-          --runner-root /path/to/HS3TestSuiteCode \
-          --output-dir /tmp/pyhs3-hs3-audit
-
-   This explicit audit mode records the candidate commits and manifest digest
-   in its reports, under ``suite`` and ``runner`` in
-   ``hs3suite-results.json``, without weakening the exact-pin check used by CI.
-   Compare its JSON and Markdown reports with the report from the current pin.
-4. Review every added or removed check and every pass-to-fail or fail-to-pass
-   transition. New expected failures require an explicit reason in the ledger;
-   newly supported checks must be removed from it.
-5. Update the tag, commits and manifest digest in the pin file, the CI checkout
-   refs, this page's local checkout commands, and the strict expected-failure
-   ledger together. CI must validate that exact snapshot.
+To move to a newer tag, update ``pin.json``, the two checkout refs of the
+``hs3testsuite`` job in ``.github/workflows/ci.yml`` and the commands above, run
+the tests, and update ``known_failures.json`` from the result. Do this in its
+own pull request, and review every check that changed between passing and
+failing.
 
 Test Organization
 -----------------

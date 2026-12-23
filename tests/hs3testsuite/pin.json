@@ -1,10 +1,8 @@
 {
-  "schema_version": 2,
   "fixtures": {
     "repository": "hep-statistics-serialization-standard/HS3TestSuite",
     "tag": "hs3-0.3-r1",
-    "commit": "529b69bb26d6f38d6670359e56d89154ef00b66e",
-    "manifest_sha256": "9b3037eed1ed43b6a482f6a273a2727da6cee575766a5d971e397db637fb3bc0"
+    "commit": "529b69bb26d6f38d6670359e56d89154ef00b66e"
   },
   "runner": {
     "repository": "hep-statistics-serialization-standard/HS3TestSuiteCode",

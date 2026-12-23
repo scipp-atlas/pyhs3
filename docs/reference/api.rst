@@ -93,8 +93,9 @@ Functions
    SumFunction
    GenericFunction
    InterpolationFunction
-   ProcessNormalizationFunction
    HistFactoryFunction
+   HistogramFunction
+   RooRecursiveFractionFunction
 
 Distributions
 -------------
@@ -117,6 +118,7 @@ Distributions
    PoissonContinuousDist
    ExponentialDist
    LogNormalDist
+   GenNormalDist
    LandauDist
    MixtureDist
    ProductDist
@@ -136,10 +138,6 @@ Distributions
    RelativisticBreitWignerDist
    physics.RelativisticBreitWignerChannel
    HistFactoryDistChannel
-   FastVerticalInterpHistPdf2Dist
-   GGZZBackgroundDist
-   QQZZBackgroundDist
-   FastVerticalInterpHistPdf2D2Dist
 
 HistFactory
 -----------
@@ -169,6 +167,32 @@ HistFactory
    modifiers.HistoSysDataContents
    modifiers.Modifiers
    interpolations.Interpolation
+
+CMS
+---
+
+Functions and distributions whose HS3 ``type`` carries the ``CMS::`` prefix,
+as written by CMS Combine.
+
+.. currentmodule:: pyhs3.functions
+
+.. autosummary::
+   :toctree: _generated/
+   :nosignatures:
+
+   CMSAsymPowFunction
+   ProcessNormalizationFunction
+
+.. currentmodule:: pyhs3.distributions
+
+.. autosummary::
+   :toctree: _generated/
+   :nosignatures:
+
+   FastVerticalInterpHistPdf2Dist
+   FastVerticalInterpHistPdf2D2Dist
+   GGZZBackgroundDist
+   QQZZBackgroundDist
 
 Axes
 ----

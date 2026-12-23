@@ -28,7 +28,9 @@ from pyhs3.typing.annotations import (
 )
 
 
-def _data_sets(data: Iterable[Any], seen: set[int]) -> Iterator[Datum]:
+def _data_sets(
+    data: Iterable[Any], seen: set[int]
+) -> Iterator[PointData | UnbinnedData | BinnedData]:
     """Each data set of ``data`` once, with a combined one replaced by its sub-data sets.
 
     ``seen`` holds the ids of the data sets already given: inline data sets
@@ -41,7 +43,7 @@ def _data_sets(data: Iterable[Any], seen: set[int]) -> Iterator[Datum]:
         seen.add(id(datum))
         if isinstance(datum, CombinedData):
             yield from _data_sets([sub.target for sub in datum.components], seen)
-        else:
+        elif isinstance(datum, PointData | UnbinnedData | BinnedData):
             yield datum
 
 
@@ -112,8 +114,6 @@ class Analysis(NamedModel):
         """
         errors: list[str] = []
         for datum in _data_sets(likelihood.data or [], set()):
-            if not isinstance(datum, PointData | UnbinnedData | BinnedData):
-                continue
             for axis in datum.axes or []:
                 # Range agreement for categorical axes is an open spec
                 # question: https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176

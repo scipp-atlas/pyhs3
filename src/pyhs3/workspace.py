@@ -162,38 +162,19 @@ class Workspace(BaseModel):
         workspace, so the workspace resolves copies and loading, failed or not,
         leaves the caller's objects as they were. A shallow copy is enough for
         a likelihood or an analysis: resolution assigns new lists to their
-        fields and never changes a list in place. Nothing else is rebound, so
-        nothing else is copied.
+        fields and never changes a list in place, and an analysis names its
+        likelihood, which resolves to the workspace's copy. Nothing else is
+        rebound, so nothing else is copied.
         """
-        # id of a passed-in object -> (that object, its copy). Holding the
-        # object keeps its id from being reused while copying; one object
-        # passed twice, such as a listed likelihood an analysis holds, gets one
-        # copy, so the analysis still holds the listed likelihood.
-        owned: dict[int, tuple[Any, Any]] = {}
 
         def own(item: Any) -> Any:
-            if id(item) in owned:
-                return owned[id(item)][1]
-            copy: CombinedDist | CombinedData | Likelihood | Analysis
             if isinstance(item, CombinedDist | CombinedData):
-                copy = item.model_copy(
+                return item.model_copy(
                     update={"components": [c.model_copy() for c in item.components]}
                 )
-            elif isinstance(item, Likelihood):
-                # An inline likelihood's own combined objects are resolved too
-                copy = item.model_copy(
-                    update={
-                        field: [own(ref) for ref in refs]
-                        for field in ("distributions", "aux_distributions", "data")
-                        if (refs := getattr(item, field)) is not None
-                    }
-                )
-            elif isinstance(item, Analysis):
-                copy = item.model_copy(update={"likelihood": own(item.likelihood)})
-            else:
-                return item
-            owned[id(item)] = (item, copy)
-            return copy
+            if isinstance(item, Likelihood | Analysis):
+                return item.model_copy()
+            return item
 
         if self.distributions is not None:
             self.distributions = Distributions([own(d) for d in self.distributions])
@@ -289,11 +270,14 @@ class Workspace(BaseModel):
         factors_by_id: dict[int, bool] = {
             id(likelihood): False for likelihood in self.likelihoods or []
         }
-        components_ok = len(errors) == count
-        if components_ok:
+        if len(errors) == count:
             for likelihood in resolved:
                 try:
-                    self._check_factored(likelihood, referenced_names)
+                    factored = self._factor_likelihood(likelihood, referenced_names)
+                    factored.validate_unique_axis_names(self)
+                    self._check_aux_distributions_use_no_data(
+                        factored, referenced_names
+                    )
                 except (TypeError, ValueError) as exc:
                     errors.append(str(exc))
                 else:
@@ -317,20 +301,6 @@ class Workspace(BaseModel):
                 f"  - {e}" for e in errors
             )
             raise WorkspaceValidationError(msg)
-
-    def _check_factored(
-        self, likelihood: Likelihood, referenced_names: ReferencedNames
-    ) -> None:
-        """Factor a resolved likelihood and check its pairs.
-
-        Raises:
-            TypeError, ValueError: When it does not factor, two of its data sets
-                give one observable axis different values, or an auxiliary
-                distribution uses data.
-        """
-        factored = self._factor_likelihood(likelihood, referenced_names)
-        factored.validate_unique_axis_names(self)
-        self._check_aux_distributions_use_no_data(factored, referenced_names)
 
     def _resolve_analysis(
         self,
@@ -358,24 +328,18 @@ class Workspace(BaseModel):
         parent_label: str,
         entity_label: str,
         errors: list[str],
-        *,
-        keep_objects: bool = False,
     ) -> list[Any]:
         """Resolve the references in a list against a named collection, by name.
 
         A reference given as an object resolves by its name too, so the result
         holds this workspace's objects even when the object came from another
         workspace; names are unique across the document (HS3 v0.3, "Global
-        namespace"). ``keep_objects`` keeps object references as they are, for
-        an inline likelihood that carries its own objects. Numbers given
-        in-line in a likelihood's data are values, not references, and are
-        kept.
+        namespace"). Numbers given in-line in a likelihood's data are values,
+        not references, and are kept.
         """
         resolved: list[Any] = []
         for ref in refs:
-            if isinstance(ref, int | float) or (
-                keep_objects and not isinstance(ref, str)
-            ):
+            if isinstance(ref, int | float):
                 resolved.append(ref)
                 continue
             name = ref if isinstance(ref, str) else ref.name
@@ -613,20 +577,11 @@ class Workspace(BaseModel):
                 )
                 raise ValueError(msg)
 
-    def _resolve_combined_components(
-        self, errors: list[str], items: Iterable[Any] | None = None
-    ) -> None:
-        """Resolve the components of the combined distributions and data sets.
-
-        ``items`` holds the objects whose components are resolved, by default
-        every distribution and data set of the workspace; the components name
-        distributions and data sets of the workspace either way.
-        """
+    def _resolve_combined_components(self, errors: list[str]) -> None:
+        """Resolve the components of the combined distributions and data sets."""
         distributions = self.distributions or Distributions()
         data = self.data or Data([])
-        if items is None:
-            items = [*distributions, *data]
-        for item in items:
+        for item in [*distributions, *data]:
             if isinstance(item, CombinedDist):
                 for component in item.components:
                     for target in self._resolve_fk_list(
@@ -780,13 +735,9 @@ class Workspace(BaseModel):
             raise ValueError(msg)  # noqa: TRY004
 
     def _resolve_likelihood_fields(
-        self, likelihood: Likelihood, errors: list[str], *, keep_objects: bool = False
+        self, likelihood: Likelihood, errors: list[str]
     ) -> None:
-        """Resolve foreign key fields on a Likelihood.
-
-        ``keep_objects`` keeps the objects an inline likelihood carries
-        (:meth:`_resolve_fk_list`).
-        """
+        """Resolve foreign key fields on a Likelihood."""
         # Resolve distributions into plain lists: a term listed twice enters
         # the likelihood twice (HS3 v0.3, section 2.4).
         if self.distributions is not None:
@@ -796,7 +747,6 @@ class Workspace(BaseModel):
                 f"Likelihood '{likelihood.name}'",
                 "distribution",
                 errors,
-                keep_objects=keep_objects,
             )
 
             if likelihood.aux_distributions is not None:
@@ -806,7 +756,6 @@ class Workspace(BaseModel):
                     f"Likelihood '{likelihood.name}'",
                     "aux_distribution",
                     errors,
-                    keep_objects=keep_objects,
                 )
         else:
             errors.append(
@@ -826,7 +775,6 @@ class Workspace(BaseModel):
                     f"Likelihood '{likelihood.name}'",
                     "data",
                     errors,
-                    keep_objects=keep_objects,
                 ),
             )
         else:

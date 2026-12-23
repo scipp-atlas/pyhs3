@@ -871,7 +871,7 @@ def _suggested_parameter_set(ws: Workspace, analysis: Analysis) -> str | None:
             point holds every parameter outside its domains ``const``.
     """
     try:
-        ws.parameter_context(analysis)
+        ws.parameter_context(analysis.name)
     except UnlistedParameterError as err:
         if not err.const_parameter_sets:
             msg = (

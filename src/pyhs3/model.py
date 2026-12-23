@@ -291,8 +291,9 @@ class Model:
     def data(self) -> dict[str, npt.NDArray[np.float64]]:
         """Observed data arrays from the workspace, keyed by observable name.
 
-        Only available when the model was built via ``ws.model(analysis)`` or
-        ``ws.model(likelihood)``.  Raises ``RuntimeError`` otherwise.
+        Only available when the model was built from an analysis or a
+        likelihood (``ws.model("A")`` or ``ws.model(likelihood="L")``).
+        Raises ``RuntimeError`` otherwise.
 
         Returns a dict suitable for passing directly to a compiled or JAX
         function alongside :attr:`free_params`::
@@ -301,7 +302,7 @@ class Model:
             jg(**model.data, **model.free_params)
         """
         if self._likelihood is None:
-            msg = "data requires a likelihood context; build via ws.model(analysis)"
+            msg = "data requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
             raise RuntimeError(msg)
         return self._likelihood.data_arrays()
 
@@ -324,7 +325,7 @@ class Model:
             RuntimeError: If the model was built without a likelihood.
         """
         if self._likelihood is None:
-            msg = "observed_data requires a likelihood context; build via ws.model(analysis)"
+            msg = "observed_data requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
             raise RuntimeError(msg)
         return {
             dist.name: np.array(self._observed_constants[dist.name].data)
@@ -360,7 +361,7 @@ class Model:
                 from a pure model (``data: null``).
         """
         if self._likelihood is None:
-            msg = "auxdata requires a likelihood context; build via ws.model(analysis)"
+            msg = "auxdata requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
             raise RuntimeError(msg)
         _ = self.log_prob
         return {
@@ -690,7 +691,7 @@ class Model:
             ...         "version": "1.0.0",
             ...     }
             ... )
-            >>> model = ws.model(ws.analyses["meas"], progress=False)
+            >>> model = ws.model("meas", progress=False)
             >>> model.expected_data(mu=2.0)["model_SR"]  # shape (2,): one mean per bin
             array([60., 80.])
         """
@@ -843,7 +844,7 @@ class Model:
             ...         "version": "1.0.0",
             ...     }
             ... )
-            >>> model = ws.model(ws.analyses["meas"], progress=False)
+            >>> model = ws.model("meas", progress=False)
             >>> toys = model.sample_data(3, rng=np.random.default_rng(0), mu=2.0)
             >>> toys["model_SR"].shape  # (n, B): 3 toys of 2 bins
             (3, 2)
@@ -948,9 +949,10 @@ class Model:
         The workspace defaults for evaluation are available via :attr:`data`
         and :attr:`free_params`.
 
-        Only available when the model was built via ``ws.model(analysis)`` or
-        ``ws.model(likelihood)``.  Raises ``RuntimeError`` otherwise, and for
-        a pure model (``data: null``), which has no terms until data is
+        Only available when the model was built from an analysis or a
+        likelihood (``ws.model("A")`` or ``ws.model(likelihood="L")``).
+        Raises ``RuntimeError`` otherwise, and for a pure model
+        (``data: null``), which has no terms until data is
         paired with its distributions.  Raises ``ValueError`` for a
         distribution pyhs3 cannot evaluate on its data, such as one paired
         with an in-line number or point data without ``axes`` (pyhs3 cannot
@@ -959,7 +961,7 @@ class Model:
 
         Example::
 
-            model = ws.model(ws.analyses["CombinedPdf_combData"])
+            model = ws.model("CombinedPdf_combData")
             nll = -2 * model.log_prob
             jg = pyhs3.jaxify(nll)
             val = jg(**model.data, **model.free_params)
@@ -970,7 +972,7 @@ class Model:
     def _build_log_prob(self) -> TensorVar:
         """Build :attr:`log_prob`."""
         if self._likelihood is None:
-            msg = "log_prob requires a likelihood context; build via ws.model(analysis)"
+            msg = "log_prob requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
             raise RuntimeError(msg)
 
         if self._likelihood.data is None:
@@ -2185,8 +2187,9 @@ class Model:
             ...             ],
             ...         }
             ...     ],
+            ...     domains=[{"name": "dom", "type": "product_domain", "axes": []}],
             ... )
-            >>> model = ws.model(0, progress=False)
+            >>> model = ws.model(domain="dom", progress=False)
             >>> model.entity_type("gauss")
             'distribution'
             >>> model.entity_type("mu")

@@ -7,7 +7,7 @@ import os
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from functools import partial, singledispatchmethod
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,7 +25,7 @@ from pytensor.configdefaults import config
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.base import Evaluable, HasInternalNodes
-from pyhs3.collections import DOCUMENT_HS3_VERSION
+from pyhs3.collections import DOCUMENT_HS3_VERSION, NamedCollection, T
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
@@ -53,6 +53,12 @@ from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
 
 log = logging.getLogger(__name__)
+
+
+def _listed_names(collection: NamedCollection[Any] | None) -> str:
+    """The names in *collection*, comma-separated, or ``none``, for an error message."""
+    names = [item.name for item in collection or [] if item.name is not None]
+    return ", ".join(names) or "none"
 
 
 class Workspace(BaseModel):
@@ -936,12 +942,12 @@ class Workspace(BaseModel):
         Observables are a per-likelihood concept: an axis is only an observable
         of the data actually loaded by a given likelihood, and every analysis
         references exactly one likelihood, so axes from different likelihoods
-        are never combined in one calculation. The legacy ``model(int)`` and
-        name-fallback ``model(str)`` paths have no likelihood to scope to, so
+        are never combined in one calculation. The full-graph
+        ``model(domain=...)`` path has no likelihood to scope to, so
         observables are resolved from each likelihood independently (via
-        :meth:`_extract_observables`, the same resolution the per-likelihood
-        ``model(Likelihood)`` / ``model(Analysis)`` paths use) and only used
-        when every likelihood implies the same result.
+        :meth:`_extract_observables`, the same resolution the analysis and
+        likelihood paths use) and only used when every likelihood implies the
+        same result.
 
         Returns:
             Dictionary mapping observable names to (min, max) tuples; empty
@@ -966,7 +972,7 @@ class Workspace(BaseModel):
                     f"but likelihood '{likelihood.name}' implies {candidate}. "
                     f"Observables are resolved per likelihood; build the model "
                     f"from a specific likelihood instead, e.g. "
-                    f"workspace.model(workspace.likelihoods[{likelihood.name!r}])."
+                    f"workspace.model(likelihood={likelihood.name!r})."
                 )
                 raise ValueError(msg)
         return observables
@@ -1144,61 +1150,142 @@ class Workspace(BaseModel):
             msg += (
                 f" Every parameter outside the domains is const in "
                 f"{', '.join(repr(c) for c in candidates)}: "
-                f"pass ws.model(analysis, {options}) to use it."
+                f"pass ws.model({analysis.name!r}, {options}) to use it."
             )
         raise UnlistedParameterError(msg, offending, candidates)
 
+    @staticmethod
+    def _named(collection: NamedCollection[T] | None, name: object) -> T | None:
+        """The item of *collection* called *name*, or ``None``.
+
+        Only a ``str`` names an item: an index or an object built in Python
+        finds nothing, so every target is one the workspace lists.
+        """
+        if collection is None or not isinstance(name, str):
+            return None
+        return collection.get(name)
+
+    def _available_targets(self) -> str:
+        """The analyses, likelihoods and domains of the workspace, for an error message."""
+        return (
+            f"analyses: {_listed_names(self.analyses)}; "
+            f"likelihoods: {_listed_names(self.likelihoods)}; "
+            f"domains: {_listed_names(self.domains)}"
+        )
+
+    def _select_target(
+        self,
+        name: str | None,
+        *,
+        analysis: str | None,
+        likelihood: str | None,
+        domain: str | None,
+    ) -> Analysis | Likelihood | None:
+        """Resolve the target of :meth:`model` and :meth:`parameter_context`.
+
+        Returns:
+            The named analysis or likelihood, or ``None`` when only ``domain``
+            is given, for the full workspace graph.
+
+        Raises:
+            ValueError: If more than one target is given, none is, a name is
+                unknown, or ``domain`` is given with an analysis.
+        """
+        if sum(target is not None for target in (name, analysis, likelihood)) > 1:
+            msg = (
+                f"more than one target given: pass one analysis name "
+                f"(positionally or as analysis=) or one likelihood=. "
+                f"The workspace has {self._available_targets()}."
+            )
+            raise ValueError(msg)
+        if name is not None:
+            analysis = name
+        if analysis is not None:
+            if domain is not None:
+                msg = (
+                    "domain= cannot be given with an analysis: the analysis gives "
+                    "its own domains"
+                )
+                raise ValueError(msg)
+            analysis_obj = self._named(self.analyses, analysis)
+            if analysis_obj is None:
+                msg = (
+                    f"no analysis named {analysis!r} in the workspace. "
+                    f"It has {self._available_targets()}."
+                )
+                raise ValueError(msg)
+            return analysis_obj
+        if likelihood is not None:
+            likelihood_obj = self._named(self.likelihoods, likelihood)
+            if likelihood_obj is None:
+                msg = (
+                    f"no likelihood named {likelihood!r} in the workspace. "
+                    f"It has {self._available_targets()}."
+                )
+                raise ValueError(msg)
+            return likelihood_obj
+        if domain is None:
+            msg = (
+                f"no analysis, likelihood or domain given: pass an analysis name, "
+                f"likelihood= or domain=. The workspace has "
+                f"{self._available_targets()}."
+            )
+            raise ValueError(msg)
+        return None
+
     def _select_parameterset(
         self,
-        parameter_set: int | str | ParameterSet | None,
+        parameter_set: str | None,
         *,
         fallback_first: bool = True,
     ) -> ParameterSet:
-        """Resolve *parameter_set* to a :class:`~pyhs3.parameter_points.ParameterSet`.
+        """Resolve the name *parameter_set* to a :class:`~pyhs3.parameter_points.ParameterSet`.
 
         Args:
-            parameter_set: Explicit override -- a ``ParameterSet`` instance, an int
-                or str index into ``self.parameter_points``, or ``None`` to fall back.
+            parameter_set: The name of one of ``self.parameter_points``, or
+                ``None`` to fall back.
             fallback_first: When *parameter_set* is ``None`` and ``fallback_first``
                 is ``True`` (the default), fall back to ``parameter_points[0]``.
                 Pass ``False`` to return an empty default instead (used by the
                 ``Analysis`` path which manages its own ``init`` fallback).
+
+        Raises:
+            ValueError: If the workspace has no parameter point *parameter_set*.
         """
-        if isinstance(parameter_set, ParameterSet):
-            return parameter_set
         if parameter_set is not None:
-            if not self.parameter_points:
-                msg = f"parameter_set={parameter_set!r} was requested but no parameter_points are available in this workspace"
+            parameterset = self._named(self.parameter_points, parameter_set)
+            if parameterset is None:
+                msg = (
+                    f"no parameter point named {parameter_set!r} in the workspace "
+                    f"(parameter points: {_listed_names(self.parameter_points)})"
+                )
                 raise ValueError(msg)
-            return self.parameter_points[parameter_set]
+            return parameterset
         if fallback_first and self.parameter_points:
             return self.parameter_points[0]
         return ParameterSet(name="default", parameters=[])
 
-    def _select_domain(
-        self,
-        domain: int | str | Domain | None,
-        default_index: int | str | None = None,
-    ) -> Domain:
-        """Resolve *domain* to a :class:`~pyhs3.domains.Domain`.
+    def _select_domain(self, domain: str | None) -> Domain:
+        """Resolve the name *domain* to a :class:`~pyhs3.domains.Domain`.
 
         Args:
-            domain: Explicit override (a ``Domain`` instance, int, or str key) or
-                ``None`` to use *default_index*.
-            default_index: Index/key to use when *domain* is ``None``. If both are
-                ``None``, ``default_domain`` is preferred when present before
-                falling back to the first domain. If no domain collection exists,
-                returns a default ``ProductDomain``.
+            domain: The name of one of ``self.domains``, or ``None`` to prefer
+                ``default_domain`` when present before falling back to the
+                first domain. If no domain collection exists, returns a
+                default ``ProductDomain``.
+
+        Raises:
+            ValueError: If the workspace has no domain *domain*.
         """
-        if isinstance(domain, Domain):
-            return domain
         if domain is not None:
-            if not self.domains:
-                msg = f"domain={domain!r} was requested but no domains are available in this workspace"
+            domain_obj = self._named(self.domains, domain)
+            if domain_obj is None:
+                msg = (
+                    f"no domain named {domain!r} in the workspace. "
+                    f"It has {self._available_targets()}."
+                )
                 raise ValueError(msg)
-            return self.domains[domain]
-        if default_index is not None and self.domains:
-            return self.domains[default_index]
+            return domain_obj
         if self.domains:
             default_domain = self.domains.get("default_domain")
             if default_domain is not None:
@@ -1206,77 +1293,13 @@ class Workspace(BaseModel):
             return self.domains[0]
         return ProductDomain(name="default")
 
-    @singledispatchmethod
-    def parameter_context(
-        self,
-        target: int,
-        *,
-        parameter_set: int | str | ParameterSet | None = None,
-        domain: int | str | Domain | None = None,
+    def _analysis_context(
+        self, target: Analysis, parameter_set: str | None
     ) -> ParameterContext:
+        """The :class:`~pyhs3.parameter_context.ParameterContext` of an analysis.
+
+        See :meth:`parameter_context`.
         """
-        Resolve the :class:`~pyhs3.parameter_context.ParameterContext` for ``target``.
-
-        The context is what :meth:`model` builds the model from: the
-        referenced parameter point, the domain bounds and the parameters of
-        interest.  Dispatch is based on the type of ``target``, as in
-        :meth:`model`:
-
-        - :class:`~pyhs3.analyses.Analysis` -- the analysis domains, merged
-          into one when there are several; its ``init`` parameter point (an
-          empty one when it has none) unless ``parameter_set`` overrides it;
-          and its ``parameters_of_interest``.  The analysis must satisfy
-          HS3 section 2.7 with that parameter point.  ``domain`` cannot be
-          overridden.
-        - :class:`~pyhs3.likelihoods.Likelihood` -- ``domain`` falls back to
-          ``default_domain`` then index 0, and ``parameter_set`` to the first
-          parameter point; no parameters of interest.
-        - ``str`` -- searches analyses then likelihoods by name and resolves
-          as above; otherwise the name selects a domain, as for an ``int``.
-        - ``int`` -- ``target`` indexes into the workspace domains (unless
-          ``domain`` overrides it) and ``parameter_set`` falls back to the
-          first parameter point; no parameters of interest.
-
-        Args:
-            target: Dispatch key, as for :meth:`model`.
-            parameter_set: Override parameter set: a
-                :class:`~pyhs3.parameter_points.ParameterSet`, or an index or
-                name into the workspace parameter points.
-            domain: Override domain: a :class:`~pyhs3.domains.Domain`, or an
-                index or name into the workspace domains (not for analyses).
-
-        Returns:
-            :class:`~pyhs3.parameter_context.ParameterContext`: The resolved context.
-
-        Raises:
-            UnlistedParameterError: If an analysis violates HS3 section 2.7.
-            MissingInitialValueError: If a free parameter of an analysis has
-                no starting value in the parameter point.
-            UnknownParameterOfInterestError: If an analysis names a parameter
-                of interest that its likelihood does not use.
-            ValueError: If an analysis references an unknown ``init``, if
-                ``domain`` is given for an analysis, if an override is
-                requested from a workspace without parameter points or domains,
-                or if the parameter point disagrees with the domain (see
-                :class:`~pyhs3.parameter_context.ParameterContext`).
-        """
-        return ParameterContext(
-            parameter_set=self._select_parameterset(parameter_set),
-            domain=self._select_domain(domain, default_index=target),
-        )
-
-    @parameter_context.register
-    def _(
-        self,
-        target: Analysis,
-        *,
-        parameter_set: int | str | ParameterSet | None = None,
-        domain: int | str | Domain | None = None,
-    ) -> ParameterContext:
-        if domain is not None:
-            msg = "domain override not supported when target is an analysis"
-            raise ValueError(msg)
-
         # _resolve_foreign_keys guarantees both are resolved objects by construction.
         likelihood_obj = self._factor_likelihood(cast(Likelihood, target.likelihood))
         domains = cast(Domains, target.domains)
@@ -1322,76 +1345,112 @@ class Workspace(BaseModel):
 
         return context
 
-    @parameter_context.register
-    def _(
+    def _target_context(
         self,
-        target: Likelihood,  # noqa: ARG002  # pylint: disable=unused-argument
+        target: Analysis | Likelihood | None,
         *,
-        parameter_set: int | str | ParameterSet | None = None,
-        domain: int | str | Domain | None = None,
+        domain: str | None,
+        parameter_set: str | None,
     ) -> ParameterContext:
+        """The context of a target resolved by :meth:`_select_target`."""
+        if isinstance(target, Analysis):
+            return self._analysis_context(target, parameter_set)
         return ParameterContext(
             parameter_set=self._select_parameterset(parameter_set),
             domain=self._select_domain(domain),
         )
 
-    @parameter_context.register
-    def _(
+    def parameter_context(
         self,
-        target: str,
+        name: str | None = None,
+        /,
         *,
-        parameter_set: int | str | ParameterSet | None = None,
-        domain: int | str | Domain | None = None,
+        analysis: str | None = None,
+        likelihood: str | None = None,
+        domain: str | None = None,
+        parameter_set: str | None = None,
     ) -> ParameterContext:
-        # Search analyses first, then likelihoods; fall back to domain indexing.
-        if self.analyses:
-            analysis = self.analyses.get(target)
-            if analysis is not None:
-                if domain is not None:
-                    msg = "domain override not supported when target resolves to an analysis"
-                    raise ValueError(msg)
-                return self.parameter_context(analysis, parameter_set=parameter_set)
-        if self.likelihoods:
-            likelihood = self.likelihoods.get(target)
-            if likelihood is not None:
-                return self.parameter_context(
-                    likelihood, parameter_set=parameter_set, domain=domain
-                )
-        return ParameterContext(
-            parameter_set=self._select_parameterset(parameter_set),
-            domain=self._select_domain(domain, default_index=target),
-        )
+        """
+        Resolve the :class:`~pyhs3.parameter_context.ParameterContext` of a target.
 
-    @singledispatchmethod
+        The context is what :meth:`model` builds the model from: the
+        referenced parameter point, the domain bounds and the parameters of
+        interest.  The target is named by keyword, as for :meth:`model`, and
+        every name resolves to an object the workspace lists:
+
+        - an analysis (``name`` or ``analysis=``) -- the analysis domains,
+          merged into one when there are several; its ``init`` parameter
+          point (an empty one when it has none) unless ``parameter_set``
+          replaces it; and its ``parameters_of_interest``.  The analysis must
+          satisfy HS3 section 2.7 with that parameter point.  ``domain``
+          cannot be given.
+        - ``likelihood=`` -- ``domain`` falls back to ``default_domain`` then
+          the first domain, and ``parameter_set`` to the first parameter
+          point; no parameters of interest.
+        - ``domain=`` alone -- the named domain, and ``parameter_set`` falls
+          back to the first parameter point; no parameters of interest.
+
+        Args:
+            name: The name of an analysis, the same as ``analysis=``.
+            analysis: The name of an analysis.
+            likelihood: The name of a likelihood.
+            domain: The name of a domain (not for analyses).
+            parameter_set: The name of a parameter point.
+
+        Returns:
+            :class:`~pyhs3.parameter_context.ParameterContext`: The resolved context.
+
+        Raises:
+            UnlistedParameterError: If an analysis violates HS3 section 2.7.
+            MissingInitialValueError: If a free parameter of an analysis has
+                no starting value in the parameter point.
+            UnknownParameterOfInterestError: If an analysis names a parameter
+                of interest that its likelihood does not use.
+            ValueError: If no target or more than one is given (the message
+                lists the analyses, likelihoods and domains), if a name is not
+                in the workspace, if ``domain`` is given with an analysis, if
+                an analysis references an unknown ``init``, or if the
+                parameter point disagrees with the domain (see
+                :class:`~pyhs3.parameter_context.ParameterContext`).
+        """
+        target = self._select_target(
+            name, analysis=analysis, likelihood=likelihood, domain=domain
+        )
+        return self._target_context(target, domain=domain, parameter_set=parameter_set)
+
     def model(
         self,
-        target: int,
+        name: str | None = None,
+        /,
         *,
-        domain: int | str | Domain | None = None,
-        parameter_set: int | str | ParameterSet | None = None,
+        analysis: str | None = None,
+        likelihood: str | None = None,
+        domain: str | None = None,
+        parameter_set: str | None = None,
         progress: bool = True,
         mode: str = "CVM",
     ) -> Model:
         """
-        Constructs a :class:`~pyhs3.model.Model` rooted at ``target``.
+        Constructs a :class:`~pyhs3.model.Model` of a target.
 
-        Dispatch is based on the type of ``target``:
+        The kind of target is always explicit, so no name is ambiguous (HS3
+        keeps analyses outside the global namespace, so an analysis may share
+        its name with a likelihood or a domain).  Exactly one of these is the
+        target, and every name resolves to an object the workspace lists:
 
-        - :class:`~pyhs3.analyses.Analysis` — all context (domain, parameter
-          set, observables) is derived from the analysis; gains access to
-          :attr:`~pyhs3.Model.log_prob`, :attr:`~pyhs3.Model.data`,
+        - an analysis, ``ws.model("A")`` or ``ws.model(analysis="A")`` — all
+          context (domains, parameter point, observables) is derived from the
+          analysis, and ``parameter_set`` may replace its ``init``; gains
+          access to :attr:`~pyhs3.Model.log_prob`, :attr:`~pyhs3.Model.data`,
           and :attr:`~pyhs3.Model.free_params`. Only the likelihood's
           distributions and their transitive dependencies are built.
-        - :class:`~pyhs3.likelihoods.Likelihood` — observable bounds are derived
-          from the likelihood's data; ``domain`` falls back to ``default_domain``
-          then index 0, and ``parameter_set`` falls back to workspace defaults
-          unless overridden. Only the likelihood's distributions and their
-          transitive dependencies are built.
-        - ``str`` — searches analyses then likelihoods by name; delegates to the
-          appropriate registered path.  Falls back to legacy domain indexing if
-          the name is not found in either.
-        - ``int`` — legacy path: ``target`` indexes into workspace domains and
-          the complete workspace graph is built.
+        - ``likelihood=`` — observable bounds are derived from the
+          likelihood's data; ``domain`` falls back to ``default_domain`` then
+          the first domain, and ``parameter_set`` to the first parameter
+          point. Only the likelihood's distributions and their transitive
+          dependencies are built.
+        - ``domain=`` alone — the complete workspace graph is built with that
+          domain; ``parameter_set`` falls back to the first parameter point.
 
         In the likelihood of the analysis and likelihood paths, a
         ``combined_dist`` paired with combined data enters as its components,
@@ -1401,124 +1460,47 @@ class Workspace(BaseModel):
         :class:`~pyhs3.distributions.ArrayDist`).
 
         Args:
-            target: Dispatch key.  Pass an
-                :class:`~pyhs3.analyses.Analysis` or
-                :class:`~pyhs3.likelihoods.Likelihood` for the modern paths,
-                a name string to search analyses/likelihoods, or an ``int``
-                domain index for the legacy path.
-            domain: Override domain (legacy and Likelihood paths only).
-            parameter_set: Override parameter set (legacy and Likelihood paths only).
+            name: The name of an analysis, the same as ``analysis=``.
+            analysis: The name of an analysis.
+            likelihood: The name of a likelihood.
+            domain: The name of a domain (likelihood and domain targets only).
+            parameter_set: The name of a parameter point.
             progress: Whether to show a progress bar during graph construction.
             mode: PyTensor compilation mode (default ``"CVM"``; see
                 :class:`~pyhs3.Model`).
 
         Returns:
             :class:`~pyhs3.model.Model`: The constructed model.
+
+        Raises:
+            ValueError: If no target or more than one is given, or a name is
+                not in the workspace; see :meth:`parameter_context`, which
+                resolves the context the same way.
         """
-        # Legacy int path: target indexes into workspace domains.
-        context = self.parameter_context(
-            target, parameter_set=parameter_set, domain=domain
+        target = self._select_target(
+            name, analysis=analysis, likelihood=likelihood, domain=domain
         )
+        context = self._target_context(
+            target, domain=domain, parameter_set=parameter_set
+        )
+        if target is None:
+            likelihood_obj = None
+            observables = self._compute_observables()
+        else:
+            # _resolve_foreign_keys guarantees an analysis's likelihood is a
+            # resolved object.
+            likelihood_obj = self._factor_likelihood(
+                cast(Likelihood, target.likelihood)
+                if isinstance(target, Analysis)
+                else target
+            )
+            observables = self._extract_observables(likelihood_obj)
         return Model(
             context=context,
             distributions=self.distributions or Distributions(),
             functions=self.functions or Functions(),
             progress=progress,
             mode=mode,
-            observables=self._compute_observables(),
-            likelihood=None,
-        )
-
-    @model.register
-    def _(
-        self,
-        target: Analysis,
-        *,
-        parameter_set: int | str | ParameterSet | None = None,
-        progress: bool = True,
-        mode: str = "CVM",
-    ) -> Model:
-        # _resolve_foreign_keys guarantees the likelihood is a resolved object.
-        likelihood_obj = self._factor_likelihood(cast(Likelihood, target.likelihood))
-        context = self.parameter_context(target, parameter_set=parameter_set)
-
-        return Model(
-            context=context,
-            distributions=self.distributions or Distributions(),
-            functions=self.functions or Functions(),
-            progress=progress,
-            mode=mode,
-            observables=self._extract_observables(likelihood_obj),
+            observables=observables,
             likelihood=likelihood_obj,
-        )
-
-    @model.register
-    def _(
-        self,
-        target: Likelihood,
-        *,
-        domain: int | str | Domain | None = None,
-        parameter_set: int | str | ParameterSet | None = None,
-        progress: bool = True,
-        mode: str = "CVM",
-    ) -> Model:
-        context = self.parameter_context(
-            target, parameter_set=parameter_set, domain=domain
-        )
-        likelihood = self._factor_likelihood(target)
-        return Model(
-            context=context,
-            distributions=self.distributions or Distributions(),
-            functions=self.functions or Functions(),
-            progress=progress,
-            mode=mode,
-            observables=self._extract_observables(likelihood),
-            likelihood=likelihood,
-        )
-
-    @model.register
-    def _(
-        self,
-        target: str,
-        *,
-        domain: int | str | Domain | None = None,
-        parameter_set: int | str | ParameterSet | None = None,
-        progress: bool = True,
-        mode: str = "CVM",
-    ) -> Model:
-        # Search analyses first, then likelihoods; fall back to legacy domain indexing.
-        if self.analyses:
-            analysis = self.analyses.get(target)
-            if analysis is not None:
-                if domain is not None:
-                    msg = "domain override not supported when target resolves to an analysis"
-                    raise ValueError(msg)
-                return self.model(
-                    analysis,
-                    parameter_set=parameter_set,
-                    progress=progress,
-                    mode=mode,
-                )
-        if self.likelihoods:
-            likelihood = self.likelihoods.get(target)
-            if likelihood is not None:
-                return self.model(
-                    likelihood,
-                    domain=domain,
-                    parameter_set=parameter_set,
-                    progress=progress,
-                    mode=mode,
-                )
-        # Legacy fallback: treat target as a domain name.
-        context = self.parameter_context(
-            target, parameter_set=parameter_set, domain=domain
-        )
-        return Model(
-            context=context,
-            distributions=self.distributions or Distributions(),
-            functions=self.functions or Functions(),
-            progress=progress,
-            mode=mode,
-            observables=self._compute_observables(),
-            likelihood=None,
         )

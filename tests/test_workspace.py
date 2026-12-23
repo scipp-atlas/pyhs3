@@ -7,6 +7,7 @@ covering branches in core.py model_post_init.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from pyhs3 import Model, Workspace
@@ -882,3 +883,183 @@ class TestDataDomainRange:
             "Workspace has unresolved references:\n"
             "  - Likelihood 'L_inline' references unknown data 'missing'"
         )
+
+
+class TestWorkspaceOwnsResolvedObjectsIssue512:
+    """A workspace resolves its own copies, never the objects the caller passed in.
+
+    https://github.com/scipp-atlas/pyhs3/issues/512
+    """
+
+    @staticmethod
+    def _doc(entry: float) -> dict:
+        """A Gaussian in ``x`` with one data entry, listed plain and through a combined pair."""
+        return {
+            "metadata": {"hs3_version": "0.3"},
+            "distributions": [
+                {
+                    "name": "g",
+                    "type": "gaussian_dist",
+                    "x": "x",
+                    "mean": "mu",
+                    "sigma": 1.0,
+                },
+                {
+                    "name": "model",
+                    "type": "combined_dist",
+                    "columns": ["channel"],
+                    "components": [{"key": ["SR"], "dist": "g"}],
+                },
+            ],
+            "data": [
+                {
+                    "name": "obs",
+                    "type": "unbinned",
+                    "axes": [{"name": "x", "min": -5.0, "max": 5.0}],
+                    "entries": [[entry]],
+                },
+                {
+                    "name": "obs_combined",
+                    "type": "combined",
+                    "columns": ["channel"],
+                    "components": [{"key": ["SR"], "dataset": "obs"}],
+                },
+            ],
+            "domains": [
+                {
+                    "name": "labels",
+                    "type": "product_domain",
+                    "axes": [{"name": "channel", "categories": ["SR"]}],
+                },
+                {
+                    "name": "dom",
+                    "type": "product_domain",
+                    "axes": [{"name": "mu", "min": -5.0, "max": 5.0}],
+                },
+            ],
+            "parameter_points": [
+                {"name": "default_values", "parameters": [{"name": "mu", "value": 0.0}]}
+            ],
+            "likelihoods": [
+                {"name": "L", "distributions": ["g"], "data": ["obs"]},
+                {
+                    "name": "L_combined",
+                    "distributions": ["model"],
+                    "data": ["obs_combined"],
+                },
+            ],
+            "analyses": [
+                {
+                    "name": "A",
+                    "likelihood": "L",
+                    "domains": ["dom"],
+                    "init": "default_values",
+                }
+            ],
+        }
+
+    @staticmethod
+    def _nll(ws: Workspace, target: str) -> float:
+        compiled = ws.model(target, progress=False).compile_nll(gradient=False)
+        return float(compiled.value(np.array([0.0])))
+
+    @pytest.mark.parametrize("target", ["L", "A"])
+    def test_reused_likelihood_reads_this_workspace_data(self, target):
+        ws1 = Workspace(**self._doc(0.5))
+        ws2 = Workspace(
+            **{
+                **self._doc(2.0),
+                "likelihoods": ws1.likelihoods,
+                "analyses": ws1.analyses,
+            }
+        )
+        expected = self._nll(Workspace(**self._doc(2.0)), target)
+        assert self._nll(ws2, target) == pytest.approx(expected)
+        assert self._nll(ws1, target) != pytest.approx(expected)
+
+    def test_reused_analysis_uses_this_workspace_likelihood(self):
+        ws1 = Workspace(**self._doc(0.5))
+        ws2 = Workspace(
+            **{
+                **self._doc(2.0),
+                "likelihoods": ws1.likelihoods,
+                "analyses": ws1.analyses,
+            }
+        )
+        assert ws2.analyses["A"].likelihood is ws2.likelihoods["L"]
+        assert ws1.analyses["A"].likelihood is ws1.likelihoods["L"]
+
+    def test_reused_combined_data_keeps_first_workspace_data(self):
+        ws1 = Workspace(**self._doc(0.5))
+        before = self._nll(ws1, "L_combined")
+        spec = self._doc(2.0)
+        spec["data"][1] = ws1.data["obs_combined"]
+        Workspace(**spec)
+        assert self._nll(ws1, "L_combined") == pytest.approx(before)
+
+    def test_reused_combined_dist_keeps_first_workspace_target(self):
+        ws1 = Workspace(**self._doc(0.5))
+        spec = self._doc(2.0)
+        spec["distributions"][1] = ws1.distributions["model"]
+        ws2 = Workspace(**spec)
+        assert ws1.distributions["model"].components[0].target is ws1.distributions["g"]
+        assert ws2.distributions["model"].components[0].target is ws2.distributions["g"]
+
+    def test_caller_likelihood_unchanged(self):
+        likelihood = Likelihood(name="L", distributions=["g"], data=["obs"])
+        ws = Workspace(
+            **{**self._doc(0.5), "likelihoods": [likelihood], "analyses": []}
+        )
+        assert likelihood.distributions == ["g"]
+        assert likelihood.data == ["obs"]
+        assert ws.likelihoods["L"].distributions == [ws.distributions["g"]]
+
+    def test_failed_load_leaves_caller_likelihood_unchanged(self):
+        likelihood = Likelihood(name="L", distributions=["g"], data=["missing"])
+        with pytest.raises(
+            WorkspaceValidationError,
+            match="Likelihood 'L' references unknown data 'missing'",
+        ):
+            Workspace(**{**self._doc(0.5), "likelihoods": [likelihood], "analyses": []})
+        assert likelihood.distributions == ["g"]
+        assert likelihood.data == ["missing"]
+
+    def test_unlisted_object_reference_reported(self):
+        """A listed likelihood refers to the workspace's objects, by name."""
+        other = GaussianDist(name="g_other", x="x", mean="mu", sigma=1.0)
+        likelihood = Likelihood(name="L", distributions=[other], data=["obs"])
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace(**{**self._doc(0.5), "likelihoods": [likelihood], "analyses": []})
+        assert str(excinfo.value) == (
+            "Workspace has unresolved references:\n"
+            "  - Likelihood 'L' references unknown distribution 'g_other'"
+        )
+
+    def test_caller_inline_likelihood_unchanged(self):
+        """An analysis's inline likelihood and its own combined objects are copied too."""
+        model = CombinedDist(
+            name="model_inline",
+            columns=["channel"],
+            components=[{"key": ["SR"], "dist": "g"}],
+        )
+        obs = CombinedData(
+            name="obs_inline",
+            columns=["channel"],
+            components=[{"key": ["SR"], "dataset": "obs"}],
+        )
+        inline = Likelihood(name="L_inline", distributions=[model], data=[obs])
+        analysis = Analysis(
+            name="A", likelihood=inline, domains=["dom"], init="default_values"
+        )
+        ws = Workspace(**{**self._doc(0.5), "analyses": [analysis]})
+        assert analysis.likelihood is inline
+        assert list(analysis.domains) == ["dom"]
+        assert inline.distributions == [model]
+        assert inline.data == [obs]
+        with pytest.raises(RuntimeError, match="is not resolved"):
+            _ = model.components[0].target
+        with pytest.raises(RuntimeError, match="is not resolved"):
+            _ = obs.components[0].target
+        owned = ws.analyses["A"].likelihood
+        assert owned is not inline
+        assert owned.data[0].components[0].target is ws.data["obs"]

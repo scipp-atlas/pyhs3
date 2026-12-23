@@ -145,8 +145,11 @@ jobs:
     name: HS3TestSuite conformance (Python 3.12)
     runs-on: ubuntu-latest
     needs: [pre-commit]
+    permissions:
+      contents: read # checkout the repositories
     env:
       HS3TESTSUITE_ROOT: ${{ github.workspace }}/.hs3testsuite
+      HS3TESTSUITE_RUNNER_ROOT: ${{ github.workspace }}/.hs3testsuite-runner
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -154,12 +157,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check out pinned HS3TestSuite
+      # Keep both refs in sync with tests/hs3testsuite/pin.json.
+      - name: Check out pinned HS3TestSuite fixtures (hs3-0.3-r1)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: hep-statistics-serialization-standard/HS3TestSuite
-          ref: 9d04e321ae6fddd283a35507f14ecf852eb7df61
+          ref: 529b69bb26d6f38d6670359e56d89154ef00b66e
           path: .hs3testsuite
+          persist-credentials: false
+
+      - name: Check out pinned HS3TestSuite runner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hep-statistics-serialization-standard/HS3TestSuiteCode
+          ref: 5ce0f48a9460199bbb3079ba793cb34606fcaecf
+          path: .hs3testsuite-runner
           persist-credentials: false
 
       - name: Configure temporary test directories
@@ -168,7 +180,7 @@ jobs:
           echo "HS3TESTSUITE_REPORT_DIR=$RUNNER_TEMP/hs3suite-reports" >> "$GITHUB_ENV"
           echo "PYTENSOR_FLAGS=base_compiledir=$RUNNER_TEMP/hs3suite-pytensor" >> "$GITHUB_ENV"
 
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           pixi-version: v0.70.2
           cache: true

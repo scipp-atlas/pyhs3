@@ -1,6 +1,13 @@
 {
-  "schema_version": 1,
-  "repository": "hep-statistics-serialization-standard/HS3TestSuite",
-  "commit": "9d04e321ae6fddd283a35507f14ecf852eb7df61",
-  "manifest_sha256": "7b6aae06492b232f78308bf01aae785f2107c51e171e5a4840f25c5004eb1fa6"
+  "schema_version": 2,
+  "fixtures": {
+    "repository": "hep-statistics-serialization-standard/HS3TestSuite",
+    "tag": "hs3-0.3-r1",
+    "commit": "529b69bb26d6f38d6670359e56d89154ef00b66e",
+    "manifest_sha256": "9b3037eed1ed43b6a482f6a273a2727da6cee575766a5d971e397db637fb3bc0"
+  },
+  "runner": {
+    "repository": "hep-statistics-serialization-standard/HS3TestSuiteCode",
+    "commit": "5ce0f48a9460199bbb3079ba793cb34606fcaecf"
+  }
 }

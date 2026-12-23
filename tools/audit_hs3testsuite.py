@@ -30,7 +30,13 @@ def _parser() -> argparse.ArgumentParser:
         "--suite-root",
         type=Path,
         required=True,
-        help="Path to an explicit HS3TestSuite checkout",
+        help="Path to an explicit HS3TestSuite (fixtures) checkout",
+    )
+    parser.add_argument(
+        "--runner-root",
+        type=Path,
+        required=True,
+        help="Path to an explicit HS3TestSuiteCode (runner) checkout",
     )
     parser.add_argument(
         "--output-dir",
@@ -65,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
     suite_root = args.suite_root.resolve()
     if not (suite_root / "manifest.json").is_file():
         _parser().error(f"suite root does not contain manifest.json: {suite_root}")
+    runner_root = args.runner_root.resolve()
+    if not (runner_root / "hs3suite" / "runner.py").is_file():
+        _parser().error(
+            f"runner root does not contain hs3suite/runner.py: {runner_root}"
+        )
 
     output_dir = (
         args.output_dir.resolve()
@@ -77,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
 
     env = os.environ.copy()
     env["HS3TESTSUITE_ROOT"] = str(suite_root)
+    env["HS3TESTSUITE_RUNNER_ROOT"] = str(runner_root)
     env["HS3TESTSUITE_REPORT_DIR"] = str(output_dir)
     env["PYHS3_HS3TESTSUITE_AUDIT_CANDIDATE"] = "1"
     env.setdefault("PYTENSOR_FLAGS", f"base_compiledir={output_dir / 'pytensor'}")

@@ -23,6 +23,8 @@ def _load_json(path: Path) -> dict[str, Any]:
 
 
 PIN = _load_json(CONFIG_DIR / "pin.json")
+FIXTURES_PIN: dict[str, str] = PIN["fixtures"]
+RUNNER_PIN: dict[str, str] = PIN["runner"]
 KNOWN_FAILURE_CONFIG = _load_json(CONFIG_DIR / "known_failures.json")
 KNOWN_FAILURES: dict[str, dict[str, str]] = KNOWN_FAILURE_CONFIG["failures"]
 AUDIT_CANDIDATE = os.environ.get("PYHS3_HS3TESTSUITE_AUDIT_CANDIDATE") == "1"
@@ -33,10 +35,14 @@ EXPECTED_STAGES_BY_CATEGORY = {
     "unsupported_function": "workspace_import",
 }
 
+# The fixtures (HS3TestSuite) and the runner (HS3TestSuiteCode) live in two
+# repositories, so the suite needs a checkout of each.
 suite_root_value = os.environ.get("HS3TESTSUITE_ROOT")
-if suite_root_value is None:
+runner_root_value = os.environ.get("HS3TESTSUITE_RUNNER_ROOT")
+if suite_root_value is None or runner_root_value is None:
     pytest.skip(
-        "set HS3TESTSUITE_ROOT to run the external HS3 conformance suite",
+        "set HS3TESTSUITE_ROOT and HS3TESTSUITE_RUNNER_ROOT to run the external "
+        "HS3 conformance suite",
         allow_module_level=True,
     )
 
@@ -44,64 +50,75 @@ SUITE_ROOT = Path(suite_root_value).resolve()
 if not (SUITE_ROOT / "manifest.json").is_file():
     msg = f"HS3TESTSUITE_ROOT does not contain manifest.json: {SUITE_ROOT}"
     raise RuntimeError(msg)
+RUNNER_ROOT = Path(runner_root_value).resolve()
+if not (RUNNER_ROOT / "hs3suite" / "runner.py").is_file():
+    msg = f"HS3TESTSUITE_RUNNER_ROOT does not contain hs3suite/runner.py: {RUNNER_ROOT}"
+    raise RuntimeError(msg)
+
+
+def _git(root: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return completed.stdout.strip()
+
+
+def _checkout_identity(root: Path, pin: Mapping[str, str]) -> dict[str, Any]:
+    return {
+        "repository": pin["repository"],
+        "commit": _git(root, "rev-parse", "HEAD^{commit}"),
+        "checkout_clean": not _git(
+            root, "status", "--porcelain", "--untracked-files=all"
+        ),
+    }
 
 
 def _suite_identity() -> dict[str, Any]:
-    completed = subprocess.run(
-        ["git", "-C", str(SUITE_ROOT), "rev-parse", "HEAD^{commit}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    status = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(SUITE_ROOT),
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    identity = _checkout_identity(SUITE_ROOT, FIXTURES_PIN)
     manifest_bytes = (SUITE_ROOT / "manifest.json").read_bytes()
-    return {
-        "repository": PIN["repository"],
-        "commit": completed.stdout.strip(),
-        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
-        "checkout_clean": not bool(status.stdout.strip()),
-    }
+    identity["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
+    return identity
 
 
 def _suite_matches_pin(actual: Mapping[str, Any]) -> bool:
     return (
-        actual["commit"] == PIN["commit"]
-        and actual["manifest_sha256"] == PIN["manifest_sha256"]
+        actual["commit"] == FIXTURES_PIN["commit"]
+        and actual["manifest_sha256"] == FIXTURES_PIN["manifest_sha256"]
     )
 
 
+def _runner_matches_pin(actual: Mapping[str, Any]) -> bool:
+    return actual["commit"] == RUNNER_PIN["commit"]
+
+
 ACTUAL_SUITE = _suite_identity()
+ACTUAL_RUNNER = _checkout_identity(RUNNER_ROOT, RUNNER_PIN)
 if not AUDIT_CANDIDATE:
     setup_errors = []
     if not _suite_matches_pin(ACTUAL_SUITE):
         setup_errors.append(
-            "checkout identity does not match tests/hs3testsuite/pin.json"
+            "fixtures checkout identity does not match tests/hs3testsuite/pin.json"
         )
     if not ACTUAL_SUITE["checkout_clean"]:
-        setup_errors.append("checkout has modified or untracked files")
+        setup_errors.append("fixtures checkout has modified or untracked files")
+    if not _runner_matches_pin(ACTUAL_RUNNER):
+        setup_errors.append(
+            "runner checkout commit does not match tests/hs3testsuite/pin.json"
+        )
+    if not ACTUAL_RUNNER["checkout_clean"]:
+        setup_errors.append("runner checkout has modified or untracked files")
     if setup_errors:
         msg = "Invalid pinned HS3TestSuite checkout: " + "; ".join(setup_errors)
         raise RuntimeError(msg)
 
-sys.path.insert(0, str(SUITE_ROOT))
+sys.path.insert(0, str(RUNNER_ROOT))
 sys.path.insert(0, str(TESTS_DIR))
 
-from hs3suite.backends import _BACKENDS
 from hs3suite.runner import CheckResult, run_suite
-
-_BACKENDS["pyhs3"] = ("hs3testsuite_pyhs3_backend", "PyHS3Backend")
+from hs3testsuite_pyhs3_backend import PyHS3Backend
 
 MANIFEST = _load_json(SUITE_ROOT / "manifest.json")
 CASES = [
@@ -150,6 +167,8 @@ def _failure_stage(result: CheckResult) -> str | None:
         "point "
     ):
         return "numerical_comparison"
+    if result.check_id == "structure_import" and result.message.startswith("missing "):
+        return "structure_check"
     return "unclassified"
 
 
@@ -172,7 +191,10 @@ def _result_diagnostics(results: list[CheckResult]) -> dict[str, Any]:
     return {
         "pin_enforced": not AUDIT_CANDIDATE,
         "suite_matches_pin": _suite_matches_pin(ACTUAL_SUITE),
-        "ledger_matches_pin": KNOWN_FAILURE_CONFIG["suite_commit"] == PIN["commit"],
+        "runner_matches_pin": _runner_matches_pin(ACTUAL_RUNNER),
+        "ledger_matches_pin": (
+            KNOWN_FAILURE_CONFIG["suite_commit"] == FIXTURES_PIN["commit"]
+        ),
         "unknown_ledger_entries": sorted(set(KNOWN_FAILURES).difference(CASE_KEYS)),
         "duplicate_results": sorted(
             key for key, count in Counter(keys).items() if count > 1
@@ -230,6 +252,7 @@ def _write_reports(results: list[CheckResult], error: str | None = None) -> None
     payload = {
         "schema_version": 1,
         "suite": ACTUAL_SUITE,
+        "runner": ACTUAL_RUNNER,
         "expected_suite": PIN,
         "pyhs3_version": _pyhs3_version(),
         "error": error,
@@ -245,7 +268,12 @@ def _write_reports(results: list[CheckResult], error: str | None = None) -> None
         "# HS3TestSuite compatibility report",
         "",
         f"- Suite commit: `{ACTUAL_SUITE['commit']}`",
-        f"- Expected pinned commit: `{PIN['commit']}`",
+        (
+            f"- Expected pinned commit: `{FIXTURES_PIN['commit']}` "
+            f"(`{FIXTURES_PIN['tag']}`)"
+        ),
+        f"- Runner commit: `{ACTUAL_RUNNER['commit']}`",
+        f"- Expected pinned runner commit: `{RUNNER_PIN['commit']}`",
         f"- Exact pin enforced: `{'no (candidate audit)' if AUDIT_CANDIDATE else 'yes'}`",
         f"- pyhs3 version: `{payload['pyhs3_version']}`",
         "- Reference: frozen RooFit values and tolerances from the selected suite revision",
@@ -297,7 +325,7 @@ def _write_reports(results: list[CheckResult], error: str | None = None) -> None
 @pytest.fixture(scope="session")
 def hs3_results() -> list[CheckResult]:
     try:
-        results = run_suite(SUITE_ROOT, "pyhs3")
+        results = run_suite(SUITE_ROOT, backend=PyHS3Backend())
     except Exception as exc:
         _write_reports([], error=f"{type(exc).__name__}: {exc}")
         raise
@@ -315,13 +343,16 @@ def hs3_result_map(hs3_results: list[CheckResult]) -> Mapping[str, CheckResult]:
 
 def test_suite_checkout_matches_pin() -> None:
     assert ACTUAL_SUITE["commit"]
+    assert ACTUAL_RUNNER["commit"]
     if not AUDIT_CANDIDATE:
         assert _suite_matches_pin(ACTUAL_SUITE)
         assert ACTUAL_SUITE["checkout_clean"]
+        assert _runner_matches_pin(ACTUAL_RUNNER)
+        assert ACTUAL_RUNNER["checkout_clean"]
 
 
 def test_known_failure_ledger_matches_pin_and_manifest() -> None:
-    assert KNOWN_FAILURE_CONFIG["suite_commit"] == PIN["commit"]
+    assert KNOWN_FAILURE_CONFIG["suite_commit"] == FIXTURES_PIN["commit"]
     unknown = sorted(set(KNOWN_FAILURES).difference(CASE_KEYS))
     assert not unknown, f"known-failure entries are absent from the manifest: {unknown}"
     unknown_categories = sorted(

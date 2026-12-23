@@ -81,7 +81,11 @@ def _build_model(
     command line the same fix is ``--parameter-set``, so that is appended.
     """
     try:
-        return ws.model(target, parameter_set=parameter_set, progress=False)
+        if isinstance(target, Analysis):
+            return ws.model(target.name, parameter_set=parameter_set, progress=False)
+        return ws.model(
+            likelihood=target.name, parameter_set=parameter_set, progress=False
+        )
     except UnlistedParameterError as exc:
         msg = str(exc)
         if exc.const_parameter_sets:

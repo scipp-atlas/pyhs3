@@ -328,7 +328,7 @@ class TestPlanDistributionFamilies:
             ]
         )
         functions = Functions([])
-        graph, _, _ = build_dependency_graph(
+        graph, _ = build_dependency_graph(
             ParameterSet(name="p", parameters=[]), functions, distributions
         )
         families = plan_families(graph, [*functions, *distributions], ["mix"])
@@ -345,7 +345,7 @@ class TestPlanDistributionFamilies:
             ]
         )
         functions = Functions([])
-        graph, _, _ = build_dependency_graph(
+        graph, _ = build_dependency_graph(
             ParameterSet(name="p", parameters=[]), functions, distributions
         )
         outside = BatchableGaussian(name="elsewhere", x="x", mean="mu2", sigma=1.0)

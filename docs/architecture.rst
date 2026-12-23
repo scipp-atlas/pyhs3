@@ -7,24 +7,30 @@ modules and concepts. For the individual classes, parameters and supported
 types, see :doc:`/reference/api`, which is generated from the docstrings and so
 stays current.
 
+.. diataxis: explanation
+.. status: implemented
+
+How the Codebase Fits Together
+------------------------------
+
 Project Goals
--------------
+~~~~~~~~~~~~~
 
 pyhs3 is a pure-Python implementation of the HS3 (HEP Statistics
 Serialization Standard) specification that:
 
 - Deserializes HS3 JSON to Python objects
 - Builds computational graphs using PyTensor for automatic differentiation
-- Evaluates statistical models efficiently with tensor operations
+- Evaluates statistical models with vectorized tensor operations
 - Supports complex statistical models from particle physics (e.g., HistFactory)
 
 Core Concepts
--------------
+~~~~~~~~~~~~~
 
 The architecture follows the HS3 specification structure.
 
 Workspace
-~~~~~~~~~
+^^^^^^^^^
 
 The ``Workspace`` (``src/pyhs3/workspace.py``) is the top-level container that
 holds all components of a statistical analysis: metadata, distributions,
@@ -34,16 +40,20 @@ component kind has its own module or package under ``src/pyhs3/`` (for example
 ``analyses.py``).
 
 Model
-~~~~~
+^^^^^
 
 The ``Model`` (``src/pyhs3/model.py``) is built from a ``Workspace`` for a
-given analysis or likelihood and holds the PyTensor graph of the model. It
-evaluates individual distributions, builds the joint log-probability of a
-likelihood, and compiles the negative log-likelihood for minimizers
-(``src/pyhs3/compiled.py``).
+given analysis or likelihood and holds the symbolic PyTensor graph of the
+model. It evaluates individual distributions, holds the symbolic joint
+log-probability of a likelihood as ``Model.log_prob``, and compiles the
+negative log-likelihood for minimizers with ``compile_nll()``, which returns a
+``CompiledNLL`` (``src/pyhs3/compiled.py``) whose ``value``, ``grad`` and
+``value_and_grad`` methods take the vector of parameter values. A model's parameter point, domain bounds and
+parameters of interest come from ``src/pyhs3/parameter_context.py``.
+:doc:`/reference/api` documents each of these.
 
 Distributions
-~~~~~~~~~~~~~
+^^^^^^^^^^^^^
 
 Distributions represent probability densities. The abstract base classes live
 in ``src/pyhs3/distributions/core.py``; concrete types are grouped by theme in
@@ -52,14 +62,23 @@ subpackage. :doc:`defining_components` describes the methods a distribution
 implements and how they combine into the main and extended likelihood terms.
 
 Functions
-~~~~~~~~~
+^^^^^^^^^
 
 Functions provide parameterized transformations and calculations. The base
 classes live in ``src/pyhs3/functions/core.py`` and the concrete types in the
 other modules of ``src/pyhs3/functions/``.
 
+Normalization and JAX
+^^^^^^^^^^^^^^^^^^^^^
+
+``src/pyhs3/normalization.py`` computes the normalization integral of a
+distribution over a bounded observable by Gauss-Legendre quadrature, the
+numerical fallback when the distribution provides no analytic
+``normalization_expression()`` (see :doc:`normalization`). ``src/pyhs3/transpile.py`` converts a PyTensor
+expression into a JAX function, for the optional ``jax`` extra.
+
 Project Structure
------------------
+~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
@@ -79,7 +98,7 @@ The dependencies are declared in ``pyproject.toml``; :doc:`development`
 describes the development environments.
 
 Data Flow
----------
+~~~~~~~~~
 
 The typical flow through pyhs3:
 
@@ -103,7 +122,7 @@ The typical flow through pyhs3:
    .. code-block:: python
 
       # Build the computational graph for an analysis
-      model = ws.model(ws.analyses["my_analysis"])
+      model = ws.model("my_analysis")
 
    - Components are linked through a dependency graph
    - Distributions and functions are converted to PyTensor ops in dependency
@@ -120,13 +139,10 @@ The typical flow through pyhs3:
       nll = model.compile_nll()
 
    - PyTensor compiles optimized computation
-   - Automatic differentiation available
-   - Batch evaluation supported via broadcasting
+   - The graph is symbolic, so PyTensor can differentiate it
+   - Batch evaluation supported via broadcasting (see :doc:`broadcasting`)
 
 :doc:`/explanation/building_a_model` explains these steps from the user's side.
-
-Computational Graph
--------------------
 
 Graph Construction
 ~~~~~~~~~~~~~~~~~~
@@ -141,12 +157,14 @@ Graph Construction
 4. Topologically sort to determine evaluation order, keeping only the nodes the
    likelihood needs when the model has one
 5. Convert each node to PyTensor ops in that order
-6. Compile for efficient evaluation
 
 The docstrings of these functions describe the invariants each step relies on.
+Building the graph compiles nothing: PyTensor compiles a function the first
+time ``Model.logpdf`` evaluates a distribution, or when you call
+``Model.compile_nll()``.
 
 Expression Parsing
-------------------
+~~~~~~~~~~~~~~~~~~
 
 ``src/pyhs3/generic_parse.py`` turns the expression strings of generic
 functions and distributions into PyTensor ops. This allows users to specify
@@ -158,15 +176,16 @@ The comparison and logical operators become unevaluated SymPy functions named
 after their PyTensor ops, and ``sympy.lambdify`` maps every function to its op.
 
 HistFactory Support
--------------------
+~~~~~~~~~~~~~~~~~~~
 
 HistFactory is a major use case, with dedicated support in
 ``src/pyhs3/distributions/histfactory/``: the channel distribution, its
 samples, the modifiers and their interpolation codes.
 
-**Modifier Naming in Dependency Graph:**
+Modifier Naming in the Dependency Graph
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3 v0.3 makes the ``name`` of a sample and of a modifier optional. When incorporated into the dependency graph by ``histfactory_dist``, each modifier is given a unique identifier from its position. Document names cannot contain ``/``, so these identifiers never clash with them. This design distinguishes individual modifier instances while allowing parameters to indicate correlation:
+Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3 v0.3 makes the ``name`` of a sample and of a modifier optional. When incorporated into the dependency graph by ``histfactory_dist`` (or the ``histfactory`` function, which shares the code in ``HistFactoryPrediction.get_internal_nodes``), each modifier is given a unique identifier from its position. HS3 v0.3 requires the names of parameters, variables, functions and distributions to be identifiers. pyhs3 checks the names of distributions and functions, and of continuous and fixed domain axes, with ``src/pyhs3/identifiers.py``, so none of them contains ``/`` or clashes with these node names. This design distinguishes individual modifier instances while allowing parameters to indicate correlation:
 
 - **Modifier names** in JSON/specification: Simple names like ``"lumi"``, optional
 - **Internal graph node names**: Positions like ``"{dist_name}/{sample_index}/{modifier_index}/{modifier_type}"``
@@ -174,7 +193,7 @@ Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3 v0.3 mak
 
 .. code-block:: python
 
-    # Example: Two modifiers with the same name "lumi" in different samples
+    # Example: Two modifiers with the same name "lumi" in different channels
     {
         "name": "lumi",  # Simple modifier name
         "parameters": ["lumi"],  # Shared parameter = correlated
@@ -186,7 +205,7 @@ Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3 v0.3 mak
     # internally becomes node "SR/0/0/normsys" in the dependency graph
 
     {
-        "name": "lumi",  # Same modifier name (different sample)
+        "name": "lumi",  # Same modifier name (different channel)
         "parameters": ["lumi"],  # Same parameter = correlated
         "type": "normsys",
         # ...
@@ -202,27 +221,78 @@ This design allows:
 - Clear separation between modifier identity and parameter correlation structure
 
 Error Handling
---------------
+~~~~~~~~~~~~~~
 
-pyhs3's exceptions live in ``src/pyhs3/exceptions.py`` and all derive from
-``HS3Exception``, so callers can catch every pyhs3 error with one ``except``.
+pyhs3's own exception classes live in ``src/pyhs3/exceptions.py`` and derive
+from ``HS3Exception``. pyhs3 also raises built-in exceptions, for example a
+``ValueError`` when ``Workspace.model`` is given no target or a name the
+workspace doesn't list, so catching ``HS3Exception`` alone doesn't catch every
+error.
+
+Performance Considerations
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Compile time grows with the size of the PyTensor graph, so the first
+  evaluation of a large model is dominated by compilation
+- Evaluate many points at once through broadcasting rather than in a Python
+  loop (see :doc:`broadcasting`)
+- :doc:`explanation/batched_families` and
+  :doc:`explanation/duplicate_subexpressions` explain how pyhs3 keeps large
+  graphs small
+
+Further Reading
+~~~~~~~~~~~~~~~
+
+- `HS3 Specification <https://hep-statistics-serialization-standard.github.io/>`_
+- `PyTensor Documentation <https://pytensor.readthedocs.io/>`_
+- `Pydantic Documentation <https://docs.pydantic.dev/latest/>`_
+- `Scientific Python Developer Guide <https://learn.scientific-python.org/development/>`_
+- :doc:`CONTRIBUTING` - Contributor guide
+- :doc:`testing` - Testing guide
+- :doc:`development` - Development workflow
+- :doc:`/reference/api` - API reference
+- :doc:`/explanation/building_a_model` - How pyhs3 builds a model
+
+.. diataxis: how-to
+.. status: implemented
 
 Extension Points
 ----------------
 
-To extend pyhs3:
+:doc:`defining_components` describes the methods each kind of component
+implements and how to register it; these are the steps for adding one to
+pyhs3 itself. Follow the conventions in :doc:`CONTRIBUTING` and the testing
+requirements in :doc:`testing`.
 
 Adding New Distributions
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-1. Create class inheriting from ``Distribution`` in appropriate file
-2. Implement the ``likelihood()`` method (required)
-3. Optionally override ``log_prob_terms()`` for terms that enter once per channel
-4. Add to distribution registry dictionary
-5. Write unit tests
-6. Update documentation
+1. Create class inheriting from ``Distribution`` in the themed module of
+   ``src/pyhs3/distributions/`` it belongs to (``basic.py``, ``physics.py``
+   and so on), or in a new module
+2. Implement the ``likelihood()`` method (required). If the class keeps
+   per-object state while it builds its expression, set
+   ``share_identical_expressions = False``
+3. Optionally override ``log_likelihood()`` with an analytic log-density, and
+   ``log_prob_terms()`` for terms that enter once per channel
+4. Decide how the distribution is normalized over a bounded observable: by
+   default pyhs3 integrates it numerically; provide
+   ``normalization_expression()`` for an exact integral, or set
+   ``_normalizable = False`` for a distribution that is normalized by
+   construction (see :doc:`normalization`)
+5. Add the class to its module's ``distributions`` registry. Workspaces look
+   each entry's ``type`` up in ``registered_distributions`` in
+   ``src/pyhs3/distributions/__init__.py``, which merges the registries of the
+   modules it lists, so for a new module also merge its ``distributions``
+   there
+6. Export the class from ``src/pyhs3/distributions/__init__.py`` (add it to
+   ``__all__``) and list it in the ``Distributions`` autosummary of
+   ``docs/reference/api.rst``
+7. Write unit tests in ``tests/test_distributions.py`` (see :doc:`testing`)
 
-Example skeleton:
+Example skeleton. It declares no observable, so normalization never applies
+to it; the ``DecayDist`` example in :doc:`defining_components` shows a
+complete distribution, written as a ``BatchableDistribution``:
 
 .. doctest::
 
@@ -260,99 +330,6 @@ Adding New Functions
    ``src/pyhs3/functions/__init__.py``, which merges only the modules it
    imports, so for a new module also import it there and merge its
    ``functions`` into ``registered_functions``
-4. Write unit tests
-5. Update documentation
-
-Broadcasting
-~~~~~~~~~~~~
-
-See :doc:`broadcasting` for details on batch dimension handling.
-
-Testing Strategy
-----------------
-
-See :doc:`testing` for comprehensive testing guide.
-
-Test Categories
-~~~~~~~~~~~~~~~
-
-- **Unit tests**: Individual component testing
-- **Integration tests**: Component interaction testing
-- **End-to-end tests**: Real-world workspace loading and evaluation
-- **Doctests**: Documentation examples validation
-
-Performance Considerations
---------------------------
-
-- Compile time grows with the size of the PyTensor graph, so the first
-  evaluation of a large model is dominated by compilation
-- Evaluate many points at once through broadcasting rather than in a Python
-  loop (see :doc:`broadcasting`)
-- :doc:`explanation/batched_families` and
-  :doc:`explanation/duplicate_subexpressions` explain how pyhs3 keeps large
-  graphs small
-
-Best Practices for Contributors
---------------------------------
-
-Code Organization
-~~~~~~~~~~~~~~~~~
-
-- Keep related functionality together
-- Use clear, descriptive names
-- Minimize inter-module dependencies
-- Follow existing patterns
-
-Type Hints
-~~~~~~~~~~
-
-- Use ``from __future__ import annotations``
-- Provide complete type hints
-- Use ``typing`` module types appropriately
-- Document complex types in docstrings
-
-Documentation
-~~~~~~~~~~~~~
-
-- Write numpy-style docstrings
-- Include examples in docstrings
-- Update relevant documentation files
-- Add doctests for public APIs
-
-Testing
-~~~~~~~
-
-- Write tests before implementation (TDD)
-- Test edge cases and error conditions
-- Use parametrized tests for multiple cases
-- Keep tests focused and readable
-
-Resources
----------
-
-External Documentation
-~~~~~~~~~~~~~~~~~~~~~~
-
-- `HS3 Specification <https://hep-statistics-serialization-standard.github.io/>`_
-- `PyTensor Documentation <https://pytensor.readthedocs.io/>`_
-- `Pydantic Documentation <https://docs.pydantic.dev/latest/>`_
-- `Scientific Python Developer Guide <https://learn.scientific-python.org/development/>`_
-
-Internal Documentation
-~~~~~~~~~~~~~~~~~~~~~~
-
-- :doc:`CONTRIBUTING` - Contributor guide
-- :doc:`testing` - Testing guide
-- :doc:`development` - Development workflow
-- :doc:`/reference/api` - API reference
-- :doc:`/explanation/building_a_model` - How pyhs3 builds a model
-
-Getting Help
-------------
-
-If you need architectural guidance:
-
-- Open a discussion on GitHub
-- Review existing code for patterns
-- Check HS3 specification for requirements
-- Ask specific questions with context
+4. Export the class from ``src/pyhs3/functions/__init__.py`` and list it in
+   the ``Functions`` autosummary of ``docs/reference/api.rst``
+5. Write unit tests in ``tests/test_functions.py`` (see :doc:`testing`)

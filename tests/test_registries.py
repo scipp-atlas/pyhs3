@@ -108,7 +108,7 @@ class TestRegisteredTypes:
 
     def test_model_evaluates_registered_types(self):
         ws = pyhs3.Workspace(**_workspace_dict())
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="d", progress=False)
 
         density = model.pdf_unsafe("g", x=1.0, mu=0.5)
         flat = model.pdf_unsafe("flat", x=1.0, mu=0.5)

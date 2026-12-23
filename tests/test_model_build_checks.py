@@ -106,7 +106,7 @@ class TestParametersOfInterest:
             parameters_of_interest=["mu_SIG"],
         )
         with pytest.raises(UnknownParameterOfInterestError, match="mu_SIG") as excinfo:
-            ws.model(ws.analyses["A"], progress=False)
+            ws.model("A", progress=False)
         assert excinfo.value.parameters == ["mu_SIG"]
 
     def test_const_poi_is_accepted(self):
@@ -116,5 +116,5 @@ class TestParametersOfInterest:
             for p in _points(gamma_1_const=True)
         ]
         ws = _histfactory_workspace(SHAPEFACTOR, errors=[0.0, 0.0], points=points)
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         assert model.context.parameters_of_interest == ("mu",)

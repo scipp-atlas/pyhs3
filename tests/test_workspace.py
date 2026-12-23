@@ -12,9 +12,10 @@ import pytest
 
 from pyhs3 import Model, Workspace
 from pyhs3.analyses import Analyses, Analysis
-from pyhs3.data import BinnedData, CombinedData, Data, UnbinnedData
-from pyhs3.distributions import CombinedDist, Distributions, GaussianDist
+from pyhs3.data import BinnedData, Data
+from pyhs3.distributions import Distributions, GaussianDist
 from pyhs3.distributions.mathematical import GenericDist
+from pyhs3.domains import Domains, ProductDomain
 from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata
@@ -179,7 +180,11 @@ class TestWorkspaceFKResolutionWithNoneCollections:
     def test_analysis_references_likelihood_when_none(self):
         """Test error when analysis references likelihood but likelihoods=None."""
         with pytest.raises(
-            WorkspaceValidationError, match="references unknown likelihood"
+            WorkspaceValidationError,
+            match=(
+                "Analysis 'ana1' references unknown likelihood 'lk1'; "
+                "the workspace lists no likelihoods"
+            ),
         ):
             Workspace(
                 metadata=Metadata(hs3_version="0.3"),
@@ -261,6 +266,7 @@ class TestPerLikelihoodObservables:
                     for name in likelihood_bounds
                 ]
             ),
+            domains=Domains([ProductDomain(name="dom")]),
         )
 
     @staticmethod
@@ -273,33 +279,35 @@ class TestPerLikelihoodObservables:
         """Same axis name with different bounds across likelihoods is legitimate:
         the workspace loads and each likelihood's model gets its own bounds."""
         ws = self._make_workspace({"lk_a": (0.0, 10.0), "lk_b": (0.0, 20.0)})
-        model_a = ws.model(ws.likelihoods["lk_a"], progress=False)
-        model_b = ws.model(ws.likelihoods["lk_b"], progress=False)
+        model_a = ws.model(likelihood="lk_a", progress=False)
+        model_b = ws.model(likelihood="lk_b", progress=False)
         assert self._bounds(model_a, "x") == pytest.approx((0.0, 10.0))
         assert self._bounds(model_b, "x") == pytest.approx((0.0, 20.0))
 
-    def test_legacy_model_single_likelihood_uses_its_observables(self):
-        """Legacy ws.model(0) on a single-likelihood workspace resolves that
-        likelihood's observables."""
+    def test_domain_model_single_likelihood_uses_its_observables(self):
+        """The full graph, ws.model(domain=...), on a single-likelihood workspace
+        resolves that likelihood's observables."""
         ws = self._make_workspace({"lk_a": (0.0, 10.0)})
         assert ws._compute_observables() == {"x": (0.0, 10.0)}
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="dom", progress=False)
         assert self._bounds(model, "x") == pytest.approx((0.0, 10.0))
 
-    def test_legacy_model_agreeing_likelihoods_share_observables(self):
-        """Legacy ws.model(0) still works when every likelihood implies the same
-        observables (e.g. asimov and observed data over identical axes)."""
+    def test_domain_model_agreeing_likelihoods_share_observables(self):
+        """The full graph, ws.model(domain=...), works when every likelihood
+        implies the same observables (e.g. asimov and observed data over
+        identical axes)."""
         ws = self._make_workspace({"lk_a": (0.0, 10.0), "lk_b": (0.0, 10.0)})
         assert ws._compute_observables() == {"x": (0.0, 10.0)}
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="dom", progress=False)
         assert self._bounds(model, "x") == pytest.approx((0.0, 10.0))
 
-    def test_legacy_model_disagreeing_likelihoods_raises(self):
-        """Legacy ws.model(0) has no principled observable choice when the
-        likelihoods disagree — the user must select a likelihood explicitly."""
+    def test_domain_model_disagreeing_likelihoods_raises(self):
+        """The full graph, ws.model(domain=...), has no principled observable
+        choice when the likelihoods disagree — the user must select a likelihood
+        explicitly."""
         ws = self._make_workspace({"lk_a": (0.0, 10.0), "lk_b": (0.0, 20.0)})
         with pytest.raises(ValueError, match="Cannot determine observables"):
-            ws.model(0, progress=False)
+            ws.model(domain="dom", progress=False)
 
 
 class TestWorkspaceRepr:
@@ -356,7 +364,7 @@ def test_categorical_data_axis_not_implemented_in_model(datum):
         likelihoods=[{"name": "L", "distributions": ["g"], "data": ["obs"]}],
     )
     with pytest.raises(NotImplementedError, match="categorical axis 'channel'"):
-        ws.model(ws.likelihoods["L"], progress=False)
+        ws.model(likelihood="L", progress=False)
 
 
 def test_observables_skip_unresolved_data_references():
@@ -613,185 +621,38 @@ class TestDataDomainRange:
         ):
             Workspace(**spec)
 
-    @pytest.mark.parametrize("name", ["L", "L_inline"], ids=["shadows", "unlisted"])
-    def test_inline_likelihood_checked(self, name):
-        """An analysis's inline likelihood is checked, not a listed one of its name."""
+    @pytest.mark.parametrize(
+        "likelihood",
+        [
+            "L_missing",
+            Likelihood(name="L_missing", distributions=["g"], data=["d"]),
+        ],
+        ids=["name", "object"],
+    )
+    def test_unlisted_likelihood_rejected(self, likelihood):
+        """An analysis names a likelihood the workspace lists (HS3 v0.3, section 2.7)."""
         axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
         spec = self._spec(axis, axis)
-        inline = Likelihood(
-            name=name,
-            distributions=[GaussianDist(name="g", x="x_obs", mean="mean", sigma=1.0)],
-            data=[
-                UnbinnedData(
-                    name="d_inline",
-                    axes=[{"name": "x_obs", "min": 0.0, "max": 10.0}],
-                    entries=[[1.0], [2.0]],
-                )
-            ],
-        )
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(
-            WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd_inline' gives axis 'x_obs' the range "
-            r"\(0\.0, 10\.0\), but domain 'dom0' gives it \(-10\.0, 10\.0\)",
-        ):
-            Workspace(**spec)
-
-    def test_inline_likelihood_that_does_not_factor_reported(self):
-        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
-        spec = self._spec(axis, axis)
-        inline = Likelihood(
-            name="L_inline",
-            distributions=["g"],
-            data=["d"],
-            aux_distributions=[
-                CombinedDist(
-                    name="model",
-                    columns=["channel"],
-                    components=[{"key": ["SR"], "dist": "g"}],
-                )
-            ],
-        )
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(
-            WorkspaceValidationError,
-            match=r"combined_dist 'model' is listed in aux_distributions",
-        ):
-            Workspace(**spec)
-
-    def test_inline_data_sharing_a_name_each_checked(self):
-        """Two inline data sets of one name are two data sets, each checked."""
-        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
-        spec = self._spec(axis, axis)
-        spec["domains"][0]["axes"].append({"name": "y_obs", "min": -10.0, "max": 10.0})
-        inline = Likelihood(
-            name="L_inline",
-            distributions=[
-                GaussianDist(name="g_x", x="x_obs", mean="mean", sigma=1.0),
-                GaussianDist(name="g_y", x="y_obs", mean="mean", sigma=1.0),
-            ],
-            data=[
-                UnbinnedData(name="d_inline", axes=[axis], entries=[[1.0]]),
-                UnbinnedData(
-                    name="d_inline",
-                    axes=[{"name": "y_obs", "min": 0.0, "max": 10.0}],
-                    entries=[[2.0]],
-                ),
-            ],
-        )
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(
-            WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd_inline' gives axis 'y_obs' the range "
-            r"\(0\.0, 10\.0\), but domain 'dom0' gives it \(-10\.0, 10\.0\)",
-        ):
-            Workspace(**spec)
-
-    def test_inline_likelihood_checked_as_a_listed_one(self):
-        """An inline likelihood gets the checks of a listed one after factoring."""
-        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
-        spec = self._spec(axis, axis)
-        gauss = GaussianDist(name="g", x="x_obs", mean="mean", sigma=1.0)
-        inline = Likelihood(
-            name="L_inline",
-            distributions=[gauss, gauss],
-            data=[
-                UnbinnedData(name="d_one", axes=[axis], entries=[[1.0]]),
-                UnbinnedData(name="d_two", axes=[axis], entries=[[2.0]]),
-            ],
-        )
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(
-            WorkspaceValidationError,
-            match=r"Likelihood 'L_inline' has duplicate observable axis names",
-        ):
-            Workspace(**spec)
-
-    def test_inline_likelihood_not_factored_after_component_errors(self):
-        """An inline likelihood is not factored when combined components fail to resolve."""
-        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
-        spec = self._spec(axis, axis)
-        model = CombinedDist(
-            name="model",
-            columns=["channel"],
-            components=[{"key": ["SR"], "dist": "g"}],
-        )
-        obs = CombinedData(
-            name="obs",
-            columns=["channel"],
-            components=[{"key": ["SR"], "dataset": "missing"}],
-        )
-        spec["distributions"].append(model)
-        spec["data"].append(obs)
-        spec["domains"].append(
-            {
-                "name": "labels",
-                "type": "product_domain",
-                "axes": [{"name": "channel", "categories": ["SR"]}],
-            }
-        )
-        inline = Likelihood(name="L_inline", distributions=[model], data=[obs])
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
+        spec["analyses"] = [
+            Analysis(name="A0", likelihood=likelihood, domains=["dom0"])
+        ]
         with pytest.raises(WorkspaceValidationError) as excinfo:
             Workspace(**spec)
         assert str(excinfo.value) == (
             "Workspace has unresolved references:\n"
-            "  - combined data 'obs' references unknown data 'missing'"
+            "  - Analysis 'A0' references unknown likelihood 'L_missing'; "
+            "the workspace lists the likelihoods 'L'"
         )
 
-    @staticmethod
-    def _inline_combined(spec: dict, dataset: str) -> Likelihood:
-        """An inline likelihood of a combined distribution and data set the workspace does not list."""
-        spec["domains"].append(
-            {
-                "name": "labels",
-                "type": "product_domain",
-                "axes": [{"name": "channel", "categories": ["SR"]}],
-            }
-        )
-        return Likelihood(
-            name="L_inline",
-            distributions=[
-                CombinedDist(
-                    name="model",
-                    columns=["channel"],
-                    components=[{"key": ["SR"], "dist": "g"}],
-                )
-            ],
-            data=[
-                CombinedData(
-                    name="obs",
-                    columns=["channel"],
-                    components=[{"key": ["SR"], "dataset": dataset}],
-                )
-            ],
-        )
-
-    def test_inline_combined_objects_resolved(self):
-        """The components of an inline likelihood's own combined objects are resolved."""
-        spec = self._spec(
-            {"name": "x_obs", "min": -10.0, "max": 10.0},
-            {"name": "x_obs", "min": 0.0, "max": 10.0},
-        )
-        inline = self._inline_combined(spec, "d")
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(
-            WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range",
-        ):
-            Workspace(**spec)
-
-    def test_inline_combined_unknown_component_reported(self):
+    def test_listed_likelihood_object_resolves_by_name(self):
+        """A likelihood object given to an analysis is the listed likelihood of its name."""
         axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
         spec = self._spec(axis, axis)
-        inline = self._inline_combined(spec, "missing")
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(WorkspaceValidationError) as excinfo:
-            Workspace(**spec)
-        assert str(excinfo.value) == (
-            "Workspace has unresolved references:\n"
-            "  - combined data 'obs' references unknown data 'missing'"
-        )
+        other = Likelihood(name="L", distributions=["g"], data=["missing"])
+        spec["analyses"] = [Analysis(name="A0", likelihood=other, domains=["dom0"])]
+        ws = Workspace(**spec)
+        assert ws.analyses["A0"].likelihood is ws.likelihoods["L"]
+        assert other.data == ["missing"]
 
     def test_sub_data_of_identical_factors_each_checked(self):
         """A sub-data set whose identical factor is dropped is still checked.
@@ -856,32 +717,6 @@ class TestDataDomainRange:
             "Workspace has unresolved references:\n"
             "  - Analysis 'A0': data set 'd_CR' gives axis 'y' the range "
             "(0.0, 5.0), but domain 'dom0' gives it (-10.0, 10.0)"
-        )
-
-    def test_inline_likelihood_references_resolved(self):
-        """An inline likelihood naming its terms is checked as a listed one is."""
-        spec = self._spec(
-            {"name": "x_obs", "min": -10.0, "max": 10.0},
-            {"name": "x_obs", "min": 0.0, "max": 10.0},
-        )
-        inline = Likelihood(name="L_inline", distributions=["g"], data=["d"])
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(
-            WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range",
-        ):
-            Workspace(**spec)
-
-    def test_inline_likelihood_unknown_reference_reported(self):
-        axis = {"name": "x_obs", "min": -10.0, "max": 10.0}
-        spec = self._spec(axis, axis)
-        inline = Likelihood(name="L_inline", distributions=["g"], data=["missing"])
-        spec["analyses"] = [Analysis(name="A0", likelihood=inline, domains=["dom0"])]
-        with pytest.raises(WorkspaceValidationError) as excinfo:
-            Workspace(**spec)
-        assert str(excinfo.value) == (
-            "Workspace has unresolved references:\n"
-            "  - Likelihood 'L_inline' references unknown data 'missing'"
         )
 
 
@@ -959,11 +794,13 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
         }
 
     @staticmethod
-    def _nll(ws: Workspace, target: str) -> float:
-        compiled = ws.model(target, progress=False).compile_nll(gradient=False)
+    def _nll(ws: Workspace, **target: str) -> float:
+        compiled = ws.model(**target, progress=False).compile_nll(gradient=False)
         return float(compiled.value(np.array([0.0])))
 
-    @pytest.mark.parametrize("target", ["L", "A"])
+    @pytest.mark.parametrize(
+        "target", [{"likelihood": "L"}, {"analysis": "A"}], ids=["L", "A"]
+    )
     def test_reused_likelihood_reads_this_workspace_data(self, target):
         ws1 = Workspace(**self._doc(0.5))
         ws2 = Workspace(
@@ -973,9 +810,9 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
                 "analyses": ws1.analyses,
             }
         )
-        expected = self._nll(Workspace(**self._doc(2.0)), target)
-        assert self._nll(ws2, target) == pytest.approx(expected)
-        assert self._nll(ws1, target) != pytest.approx(expected)
+        expected = self._nll(Workspace(**self._doc(2.0)), **target)
+        assert self._nll(ws2, **target) == pytest.approx(expected)
+        assert self._nll(ws1, **target) != pytest.approx(expected)
 
     def test_reused_analysis_uses_this_workspace_likelihood(self):
         ws1 = Workspace(**self._doc(0.5))
@@ -991,11 +828,11 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
 
     def test_reused_combined_data_keeps_first_workspace_data(self):
         ws1 = Workspace(**self._doc(0.5))
-        before = self._nll(ws1, "L_combined")
+        before = self._nll(ws1, likelihood="L_combined")
         spec = self._doc(2.0)
         spec["data"][1] = ws1.data["obs_combined"]
         Workspace(**spec)
-        assert self._nll(ws1, "L_combined") == pytest.approx(before)
+        assert self._nll(ws1, likelihood="L_combined") == pytest.approx(before)
 
     def test_reused_combined_dist_keeps_first_workspace_target(self):
         ws1 = Workspace(**self._doc(0.5))
@@ -1035,34 +872,19 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
             "  - Likelihood 'L' references unknown distribution 'g_other'"
         )
 
-    def test_caller_inline_likelihood_unchanged(self):
-        """An analysis's inline likelihood and its own combined objects are copied too."""
-        model = CombinedDist(
-            name="model_inline",
-            columns=["channel"],
-            components=[{"key": ["SR"], "dist": "g"}],
-        )
-        obs = CombinedData(
-            name="obs_inline",
-            columns=["channel"],
-            components=[{"key": ["SR"], "dataset": "obs"}],
-        )
-        inline = Likelihood(name="L_inline", distributions=[model], data=[obs])
+    def test_caller_analysis_unchanged(self):
+        """An analysis given its listed likelihood as an object is copied too."""
+        likelihood = Likelihood(name="L", distributions=["g"], data=["obs"])
         analysis = Analysis(
-            name="A", likelihood=inline, domains=["dom"], init="default_values"
+            name="A", likelihood=likelihood, domains=["dom"], init="default_values"
         )
-        ws = Workspace(**{**self._doc(0.5), "analyses": [analysis]})
-        assert analysis.likelihood is inline
+        ws = Workspace(
+            **{**self._doc(0.5), "likelihoods": [likelihood], "analyses": [analysis]}
+        )
+        assert analysis.likelihood is likelihood
         assert list(analysis.domains) == ["dom"]
-        assert inline.distributions == [model]
-        assert inline.data == [obs]
-        with pytest.raises(RuntimeError, match="is not resolved"):
-            _ = model.components[0].target
-        with pytest.raises(RuntimeError, match="is not resolved"):
-            _ = obs.components[0].target
-        owned = ws.analyses["A"].likelihood
-        assert owned is not inline
-        assert owned.data[0].components[0].target is ws.data["obs"]
+        assert likelihood.data == ["obs"]
+        assert ws.analyses["A"].likelihood is ws.likelihoods["L"]
 
 
 class TestUnknownKeysIssue483:

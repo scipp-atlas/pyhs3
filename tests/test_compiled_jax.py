@@ -49,7 +49,7 @@ def isolated_xla_cache():
 @pytest.fixture
 def model():
     ws = _workspace()
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 class TestJaxBackend:
@@ -82,7 +82,7 @@ class TestJaxBackend:
         ws = _workspace()
         for name in ("mu", "sigma"):
             ws.parameter_points["init"][name].const = True
-        nll = ws.model(ws.analyses["A"], progress=False).compile_nll(backend="jax")
+        nll = ws.model("A", progress=False).compile_nll(backend="jax")
 
         value, grad = nll.value_and_grad(np.array([]))
 
@@ -98,10 +98,8 @@ class TestJaxBackend:
 
     def test_cache_round_trip(self, tmp_path):
         ws = _workspace()
-        first = ws.model(ws.analyses["A"], progress=False).compile_nll(
-            backend="jax", cache=tmp_path
-        )
-        second = ws.model(ws.analyses["A"], progress=False).compile_nll(
+        first = ws.model("A", progress=False).compile_nll(backend="jax", cache=tmp_path)
+        second = ws.model("A", progress=False).compile_nll(
             backend="jax", cache=tmp_path
         )
         x = first.to_vector({"mu": 0.7, "sigma": 1.4})
@@ -112,10 +110,8 @@ class TestJaxBackend:
 
     def test_cache_entries_differ_by_backend(self, tmp_path):
         ws = _workspace()
-        ws.model(ws.analyses["A"], progress=False).compile_nll(cache=tmp_path)
-        ws.model(ws.analyses["A"], progress=False).compile_nll(
-            backend="jax", cache=tmp_path
-        )
+        ws.model("A", progress=False).compile_nll(cache=tmp_path)
+        ws.model("A", progress=False).compile_nll(backend="jax", cache=tmp_path)
         assert len([p for p in tmp_path.iterdir() if p.is_file()]) == 2
 
     def test_scipy_fit_recovers_the_maximum_likelihood_estimate(self, model):
@@ -169,7 +165,7 @@ compiler_log.propagate = False
 compiler_log.addHandler(logging.StreamHandler())
 
 ws = _workspace()
-nll = ws.model(ws.analyses["A"], progress=False).compile_nll(
+nll = ws.model("A", progress=False).compile_nll(
     backend="jax", cache=sys.argv[1]
 )
 print(nll.from_cache, repr(nll.value(nll.to_vector({"mu": 0.7, "sigma": 1.4}))))
@@ -266,9 +262,7 @@ class TestJaxBatched:
         ws = _workspace()
         for name in ("mu", "sigma"):
             ws.parameter_points["init"][name].const = True
-        nll = ws.model(ws.analyses["A"], progress=False).compile_nll(
-            backend="jax", batched=True
-        )
+        nll = ws.model("A", progress=False).compile_nll(backend="jax", batched=True)
 
         values, grads = nll.value_and_grad(np.empty((3, 0)))
 
@@ -287,10 +281,10 @@ class TestJaxBatched:
     def test_cache_round_trip(self, tmp_path, batch):
         X, _ = batch
         ws = _workspace()
-        first = ws.model(ws.analyses["A"], progress=False).compile_nll(
+        first = ws.model("A", progress=False).compile_nll(
             backend="jax", batched=True, cache=tmp_path
         )
-        second = ws.model(ws.analyses["A"], progress=False).compile_nll(
+        second = ws.model("A", progress=False).compile_nll(
             backend="jax", batched=True, cache=tmp_path
         )
 
@@ -299,10 +293,8 @@ class TestJaxBatched:
 
     def test_batched_and_one_point_cache_entries_differ(self, tmp_path):
         ws = _workspace()
-        ws.model(ws.analyses["A"], progress=False).compile_nll(
-            backend="jax", cache=tmp_path
-        )
-        ws.model(ws.analyses["A"], progress=False).compile_nll(
+        ws.model("A", progress=False).compile_nll(backend="jax", cache=tmp_path)
+        ws.model("A", progress=False).compile_nll(
             backend="jax", batched=True, cache=tmp_path
         )
         assert len([p for p in tmp_path.iterdir() if p.is_file()]) == 2
@@ -313,7 +305,7 @@ class TestJaxParametersOfInterest:
     def test_names_and_indices_from_the_analysis(self, batched):
         ws = _workspace()
         ws.analyses["A"].parameters_of_interest = ["mu"]
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
 
         nll = model.compile_nll(backend="jax", batched=batched)
 
@@ -471,7 +463,7 @@ class TestJaxHessian:
         ws = _workspace()
         for name in ("mu", "sigma"):
             ws.parameter_points["init"][name].const = True
-        nll = ws.model(ws.analyses["A"], progress=False).compile_nll(backend="jax")
+        nll = ws.model("A", progress=False).compile_nll(backend="jax")
 
         assert nll.hessian(np.array([])).shape == (0, 0)
 
@@ -504,13 +496,13 @@ class TestJaxHessian:
         X, _ = batch
         points = X if batched else X[0]
         ws = _workspace()
-        first = ws.model(ws.analyses["A"], progress=False).compile_nll(
+        first = ws.model("A", progress=False).compile_nll(
             backend="jax", batched=batched, cache=tmp_path
         )
         expected = first.hessian(points)
         assert len(list(tmp_path.glob("hessian-*.jaxexport"))) == 1
 
-        second = ws.model(ws.analyses["A"], progress=False).compile_nll(
+        second = ws.model("A", progress=False).compile_nll(
             backend="jax", batched=batched, cache=tmp_path
         )
 

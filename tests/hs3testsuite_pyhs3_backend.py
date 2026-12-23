@@ -41,7 +41,7 @@ class PyHS3Backend:
             likelihood = target["likelihood"]
         else:
             workspace, likelihood = _with_pair_likelihood(target, hs3_path)
-        model = workspace.model(likelihood, progress=False, mode=MODE)
+        model = workspace.model(likelihood=likelihood, progress=False, mode=MODE)
         nll = model.compile_nll(gradient=False, mode=MODE)
 
         # A const parameter is built into the graph, so a reference point that

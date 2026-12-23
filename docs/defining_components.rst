@@ -268,7 +268,7 @@ Once defined, your custom components work like built-in ones:
 
     # In Python
     workspace = Workspace.load("my_workspace.json")
-    model = workspace.model(0)
+    model = workspace.model(domain="default_domain")
 
     # Your components are automatically instantiated and available
 

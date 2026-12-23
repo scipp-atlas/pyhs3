@@ -89,7 +89,7 @@ the file defines named domains and parameter sets, select them by name:
 .. code-block:: python
 
     ws = pyhs3.Workspace.load("my_analysis.json")
-    model = ws.model("signal_region", parameter_set="best_fit")
+    model = ws.model(domain="signal_region", parameter_set="best_fit")
 
 See :meth:`~pyhs3.Workspace.model` for how it selects a domain and
 parameter set for each kind of target you can pass it.

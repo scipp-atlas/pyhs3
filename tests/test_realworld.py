@@ -73,7 +73,7 @@ class TestDiHiggsIssue41Workspace:
 
         # Should be able to create model without errors
         model = ws_workspace.model(
-            0, parameter_set=param_collection, domain=domain_collection
+            parameter_set=param_collection.name, domain=domain_collection.name
         )
         assert model is not None
 
@@ -206,7 +206,7 @@ def root_histfactory():
         (ROOT_HISTFACTORY / "root_histfactory_hs3.json").read_text(encoding="utf-8")
     )
     model = hs3.Workspace(**spec).model(
-        "ModelConfig_obsData_likelihood",
+        likelihood="ModelConfig_obsData_likelihood",
         domain="default_domain",
         parameter_set="default_values",
         progress=False,

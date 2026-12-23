@@ -1201,4 +1201,4 @@ class TestUnboundedObservable:
         with pytest.raises(
             NotImplementedError, match=r"'x': its domain is unbounded above"
         ):
-            ws.model(ws.likelihoods["L"], progress=False).log_prob  # noqa: B018
+            ws.model(likelihood="L", progress=False).log_prob  # noqa: B018

@@ -357,13 +357,13 @@ def build_entity_mappings(
 
 def build_dependency_graph(
     parameterset: Any, functions: Any, distributions: Any
-) -> tuple[NamedDiGraph, dict[str, TensorVar], dict[str, Any]]:
+) -> tuple[NamedDiGraph, dict[str, TensorVar]]:
     """
     Build a complete dependency graph for model entities.
 
     Creates a directed graph representing dependencies between parameters,
-    functions, and distributions. Also returns constants mapping and modifiers
-    mapping for efficient lookup during graph evaluation.
+    functions, and distributions. Also returns the constants mapping for
+    lookup during graph evaluation.
     Unknown parameter references are automatically created as parameter nodes.
 
     Args:
@@ -372,7 +372,7 @@ def build_dependency_graph(
         distributions: Collection of distribution definitions
 
     Returns:
-        Tuple of (dependency graph, constants mapping, modifiers mapping)
+        Tuple of (dependency graph, constants mapping)
 
     Raises:
         ValueError: If circular dependencies exist during topological sort
@@ -391,15 +391,6 @@ def build_dependency_graph(
     for entity_name, entity_type in entity_types.items():
         graph.add_named_node(entity_name, {"type": entity_type, "name": entity_name})
 
-    # Build modifiers map for efficient lookup. HasDependencies doesn't
-    # declare `.name` itself (only concrete modifier classes do), so cast
-    # back to Any after the isinstance narrowing to access it.
-    modifiers_map: dict[str, Any] = {
-        cast(Any, entity).name: entity
-        for entity in all_entities
-        if isinstance(entity, HasDependencies)
-    }
-
     # Add edges for dependencies
     for entity in all_entities:
         # Get dependencies (either 'dependencies' property or 'parameters' property)
@@ -414,7 +405,7 @@ def build_dependency_graph(
             # Add edge: dependency -> entity (param/func/dist feeds into entity)
             graph.add_named_edge(param_name, entity.name, None)
 
-    return graph, constants_map, modifiers_map
+    return graph, constants_map
 
 
 @dataclass(frozen=True)

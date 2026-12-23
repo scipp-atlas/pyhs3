@@ -58,7 +58,7 @@ def pyhs3_logpdf(spec):
     """pyhs3's log-likelihood as a function of every parameter, keyed by name."""
     ws = from_hifa(spec)
     (analysis,) = ws.analyses
-    nll = ws.model(analysis, progress=False).compile_nll(gradient=False)
+    nll = ws.model(analysis.name, progress=False).compile_nll(gradient=False)
 
     def logpdf(point):
         free = {name: point[name] for name in nll.parameter_names}

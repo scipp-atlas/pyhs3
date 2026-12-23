@@ -128,7 +128,7 @@ class TestSharedTensorRenaming:
     ) -> None:
         """Single-element sum/product must not rename the shared 'mu' tensor."""
         ws = self._build_workspace(func_def, bounded=bounded)
-        model = ws.model("d", parameter_set="p", progress=False)
+        model = ws.model(domain="d", parameter_set="p", progress=False)
 
         # The shared parameter tensor must keep its own name.
         assert model.parameters["mu"].name == "mu"
@@ -148,7 +148,7 @@ class TestModelModes:
     @pytest.mark.parametrize("mode", ["FAST_RUN", "FAST_COMPILE"])
     def test_model_compilation_modes(self, simple_workspace, mode):
         """Test that models work correctly with different compilation modes."""
-        model = simple_workspace.model(0, mode=mode)
+        model = simple_workspace.model(domain="default_domain", mode=mode)
 
         # Verify the mode is set correctly
         assert model.mode == mode
@@ -164,8 +164,12 @@ class TestModelModes:
 
     def test_mode_compilation_differences(self, simple_workspace):
         """Test that both modes produce equivalent results."""
-        model_fast_run = simple_workspace.model(0, mode="FAST_RUN")
-        model_fast_compile = simple_workspace.model(0, mode="FAST_COMPILE")
+        model_fast_run = simple_workspace.model(
+            domain="default_domain", mode="FAST_RUN"
+        )
+        model_fast_compile = simple_workspace.model(
+            domain="default_domain", mode="FAST_COMPILE"
+        )
 
         # Both should produce the same result for the same inputs
         result_fast_run = model_fast_run.pdf(
@@ -189,12 +193,12 @@ class TestDefaultCompileMode:
     """
 
     def test_model_default_mode(self, simple_workspace):
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         assert model.mode == "CVM"
         assert not isinstance(get_mode(model.mode).linker, NumbaLinker)
 
     def test_model_default_mode_evaluates(self, simple_workspace):
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         value = model.pdf(
             "gauss", x=np.array(0.0), mu=np.array(0.0), sigma=np.array(1.0)
         )
@@ -211,7 +215,7 @@ class TestInputShapeValidation:
 
     @pytest.mark.parametrize("method", ["pdf", "logpdf"])
     def test_vector_for_a_scalar_parameter_raises(self, simple_workspace, method):
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         with pytest.raises(ValueError, match=r"'x'.*0-dimensional.*\(3,\)"):
             getattr(model, method)(
                 "gauss",
@@ -223,7 +227,7 @@ class TestInputShapeValidation:
     @pytest.mark.parametrize("method", ["pdf_unsafe", "logpdf_unsafe"])
     def test_unsafe_variants_skip_the_check(self, simple_workspace, method):
         """The _unsafe variants skip the check; the C backend reads the first element."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         safe = getattr(model, method.removesuffix("_unsafe"))
         expected = safe("gauss", x=np.array(0.0), mu=np.array(0.0), sigma=np.array(1.0))
 
@@ -243,7 +247,7 @@ class TestInputShapeValidation:
         """
         simple_workspace.parameter_points[0]["x"].kind = pt.vector
         with pytest.warns(UserWarning, match="kind override vector"):
-            model = simple_workspace.model(0)
+            model = simple_workspace.model(domain="default_domain")
         unsafe = getattr(model, method)
 
         value = unsafe("gauss", x=1.5, mu=0.0, sigma=1.0)
@@ -255,7 +259,7 @@ class TestInputShapeValidation:
     def test_scalar_for_a_vector_parameter_raises(self, simple_workspace):
         simple_workspace.parameter_points[0]["x"].kind = pt.vector
         with pytest.warns(UserWarning, match="kind override vector"):
-            model = simple_workspace.model(0)
+            model = simple_workspace.model(domain="default_domain")
         with pytest.raises(ValueError, match=r"'x'.*1-dimensional.*\(\)"):
             model.pdf("gauss", x=np.array(0.0), mu=np.array(0.0), sigma=np.array(1.0))
 
@@ -270,12 +274,12 @@ class TestInputShapeValidation:
     )
     @pytest.mark.parametrize("method", ["pdf", "logpdf"])
     def test_non_float64_array_raises_type_error(self, simple_workspace, method, x):
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         with pytest.raises(TypeError, match=r"Parameter 'x' of 'gauss'.*float64"):
             getattr(model, method)("gauss", x=x, mu=np.array(0.0), sigma=np.array(1.0))
 
     def test_matching_shapes_evaluate(self, simple_workspace):
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         value = model.pdf(
             "gauss", x=np.array(0.0), mu=np.array(0.0), sigma=np.array(1.0)
         )
@@ -287,7 +291,7 @@ class TestModelRepr:
 
     def test_repr_basic_structure(self, simple_workspace):
         """Test that __repr__ returns expected format."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         repr_str = repr(model)
 
         # Should start with "Model(" and end with ")"
@@ -304,7 +308,7 @@ class TestModelRepr:
 
     def test_repr_shows_correct_counts(self, simple_workspace):
         """Test that __repr__ shows correct entity counts."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         repr_str = repr(model)
 
         # Should show 3 parameters (x, mu, sigma)
@@ -318,7 +322,7 @@ class TestModelRepr:
 
     def test_repr_shows_entity_names(self, simple_workspace):
         """Test that __repr__ includes entity names."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         repr_str = repr(model)
 
         # Should contain parameter names
@@ -331,7 +335,7 @@ class TestModelRepr:
 
     def test_repr_with_custom_mode(self, simple_workspace):
         """Test __repr__ with different compilation mode."""
-        model = simple_workspace.model(0, mode="FAST_COMPILE")
+        model = simple_workspace.model(domain="default_domain", mode="FAST_COMPILE")
         repr_str = repr(model)
 
         assert "mode: FAST_COMPILE" in repr_str
@@ -342,7 +346,7 @@ class TestModelGraphSummary:
 
     def test_graph_summary_basic_structure(self, simple_workspace):
         """Test that graph_summary returns expected format."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         summary = model.graph_summary("gauss")
 
         # Should start with distribution name
@@ -363,7 +367,7 @@ class TestModelGraphSummary:
 
     def test_graph_summary_input_variables(self, simple_workspace):
         """Test that graph_summary shows input variable count."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         summary = model.graph_summary("gauss")
 
         # Should show some input variables (exact number depends on implementation)
@@ -376,8 +380,12 @@ class TestModelGraphSummary:
 
     def test_graph_summary_compilation_info(self, simple_workspace):
         """Test that graph_summary shows compilation information."""
-        model_fast_run = simple_workspace.model(0, mode="FAST_RUN")
-        model_fast_compile = simple_workspace.model(0, mode="FAST_COMPILE")
+        model_fast_run = simple_workspace.model(
+            domain="default_domain", mode="FAST_RUN"
+        )
+        model_fast_compile = simple_workspace.model(
+            domain="default_domain", mode="FAST_COMPILE"
+        )
 
         # FAST_RUN should not show as compiled initially (until function is called)
         summary_fast_run = model_fast_run.graph_summary("gauss")
@@ -390,7 +398,7 @@ class TestModelGraphSummary:
 
     def test_graph_summary_after_compilation(self, simple_workspace):
         """Test graph_summary shows compilation status after function is called."""
-        model = simple_workspace.model(0, mode="FAST_RUN")
+        model = simple_workspace.model(domain="default_domain", mode="FAST_RUN")
 
         # Before calling pdf, should not be compiled
         summary_before = model.graph_summary("gauss")
@@ -405,14 +413,14 @@ class TestModelGraphSummary:
 
     def test_graph_summary_nonexistent_distribution(self, simple_workspace):
         """Test that graph_summary raises error for nonexistent distribution."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         with pytest.raises(ValueError, match="Distribution 'nonexistent' not found"):
             model.graph_summary("nonexistent")
 
     def test_graph_summary_operation_types(self, simple_workspace):
         """Test that graph_summary includes operation type information."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         summary = model.graph_summary("gauss")
 
         # Should contain operation types in a dict-like format
@@ -427,7 +435,7 @@ class TestModelGraphVisualization:
     @pytest.mark.pydot
     def test_visualize_graph_basic_functionality(self, simple_workspace, tmp_path):
         """Test that visualize_graph creates output file."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Test with default parameters (svg format) in tmp_path
         output_file = model.visualize_graph("gauss", path=tmp_path)
@@ -445,7 +453,7 @@ class TestModelGraphVisualization:
     @pytest.mark.parametrize("fmt", ["svg", "png", "pdf"])
     def test_visualize_graph_different_formats(self, simple_workspace, tmp_path, fmt):
         """Test visualize_graph with different output formats."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         output_file = model.visualize_graph("gauss", fmt=fmt, path=tmp_path)
 
@@ -460,7 +468,7 @@ class TestModelGraphVisualization:
     @pytest.mark.pydot
     def test_visualize_graph_custom_output_file(self, simple_workspace, tmp_path):
         """Test visualize_graph with custom output filename."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         custom_file = tmp_path / "my_custom_graph.svg"
         output_file = model.visualize_graph("gauss", outfile=str(custom_file))
@@ -474,7 +482,7 @@ class TestModelGraphVisualization:
     @pytest.mark.pydot
     def test_visualize_graph_nonexistent_distribution(self, simple_workspace):
         """Test that visualize_graph raises error for nonexistent distribution."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         with pytest.raises(ValueError, match="Distribution 'nonexistent' not found"):
             model.visualize_graph("nonexistent")
@@ -482,7 +490,7 @@ class TestModelGraphVisualization:
     @pytest.mark.pydot
     def test_visualize_graph_no_path_parameter(self, simple_workspace):
         """Test visualize_graph without path parameter (uses current directory)."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Call without path parameter - should use current working directory
         output_file = model.visualize_graph("gauss")
@@ -497,7 +505,7 @@ class TestModelGraphVisualization:
 
     def test_visualize_graph_import_error_handling(self, simple_workspace, monkeypatch):
         """Test that visualize_graph handles ImportError appropriately."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Mock the import to raise ImportError
         def mock_import(*_args, **_kwargs):
@@ -635,7 +643,7 @@ class TestModelWithoutParameterPoints:
     def test_model_creation_without_parameter_points(self, workspace_no_params):
         """Test that a model can be created successfully without parameter_points."""
         # This should not raise an error
-        model = workspace_no_params.model(0)
+        model = workspace_no_params.model(domain="default_domain")
 
         # Verify model was created successfully
         assert model is not None
@@ -652,7 +660,7 @@ class TestModelWithoutParameterPoints:
 
     def test_parameters_use_domain_bounds(self, workspace_no_params):
         """Test that discovered parameters use domain bounds when available."""
-        model = workspace_no_params.model(0)
+        model = workspace_no_params.model(domain="default_domain")
 
         # We can't directly inspect bounds, but we can verify the parameters exist
         # and that the model can evaluate successfully
@@ -665,7 +673,7 @@ class TestModelWithoutParameterPoints:
 
     def test_parameters_default_to_scalar_kind(self, workspace_no_params):
         """Test that discovered parameters default to scalar kind when no parameterset provided."""
-        model = workspace_no_params.model(0)
+        model = workspace_no_params.model(domain="default_domain")
 
         # All discovered parameters should be scalars (pt.scalar)
         # We can verify this by checking they accept scalar values in pdf evaluation
@@ -689,6 +697,9 @@ class TestModelWithoutParameterPoints:
                     "mean": 0.0,
                     "sigma": 1.0,
                 }
+            ],
+            "domains": [
+                {"name": "default_domain", "type": "product_domain", "axes": []}
             ],
             "parameter_points": [
                 {
@@ -715,7 +726,7 @@ class TestModelWithoutParameterPoints:
             ],
         }
         workspace = hs3.Workspace(**workspace_data)
-        model = workspace.model(0)
+        model = workspace.model(domain="default_domain")
 
         # obs_x is an observable: stored as the 1-D leaf, ndim == 1
         assert model.parameters["obs_x"].type.ndim == 1
@@ -732,6 +743,9 @@ class TestModelWithoutParameterPoints:
                     "mean": 0.0,
                     "sigma": 1.0,
                 }
+            ],
+            "domains": [
+                {"name": "default_domain", "type": "product_domain", "axes": []}
             ],
             "parameter_points": [
                 {
@@ -768,7 +782,7 @@ class TestModelWithoutParameterPoints:
             ),
             pytest.warns(UserWarning, match=r"Parameter 'obs_x' has kind override"),
         ):
-            model = workspace.model(0)
+            model = workspace.model(domain="default_domain")
 
         # obs_x should be scalar (override respected)
         assert model.parameters["obs_x"].type.ndim == 0
@@ -785,6 +799,9 @@ class TestModelWithoutParameterPoints:
                     "mean": 0.0,
                     "sigma": 1.0,
                 }
+            ],
+            "domains": [
+                {"name": "default_domain", "type": "product_domain", "axes": []}
             ],
             "parameter_points": [
                 {
@@ -812,7 +829,7 @@ class TestModelWithoutParameterPoints:
 
         # Override the kind programmatically
         workspace.parameter_points[0]["obs_x"].kind = pt.vector
-        model = workspace.model(0)
+        model = workspace.model(domain="default_domain")
         # Observable override to vector: stored as the 1-D leaf, ndim == 1
         assert model.parameters["obs_x"].type.ndim == 1
 
@@ -829,6 +846,9 @@ class TestModelWithoutParameterPoints:
                     "sigma": 1.0,
                 }
             ],
+            "domains": [
+                {"name": "default_domain", "type": "product_domain", "axes": []}
+            ],
             "parameter_points": [
                 {
                     "name": "default",
@@ -840,14 +860,14 @@ class TestModelWithoutParameterPoints:
             ],
         }
         workspace = hs3.Workspace(**workspace_data)
-        model = workspace.model(0)
+        model = workspace.model(domain="default_domain")
 
         # mu should be scalar (not an observable)
         assert model.parameters["mu"].type.ndim == 0
 
     def test_repr_shows_discovered_parameters(self, workspace_no_params):
         """Test that __repr__ correctly shows discovered parameters."""
-        model = workspace_no_params.model(0)
+        model = workspace_no_params.model(domain="default_domain")
         repr_str = repr(model)
 
         # Should show 3 discovered parameters
@@ -896,7 +916,7 @@ class TestModelWithoutParameterPoints:
         workspace = hs3.Workspace(**workspace_data)
 
         # Should successfully create model with mixed parameter sources
-        model = workspace.model(0)
+        model = workspace.model(domain="default_domain")
 
         # All parameters should be available
         assert "x" in model.parameters
@@ -1058,7 +1078,7 @@ class TestWorkspaceWithLikelihoodsAndAnalyses:
         workspace = workspace_with_likelihoods_analyses
 
         # Should successfully create model
-        model = workspace.model(0)
+        model = workspace.model(domain="poi_domain")
 
         # Should have distributions
         assert "signal_dist" in model.distributions
@@ -1105,7 +1125,7 @@ class TestWorkspaceWithLikelihoodsAndAnalyses:
         assert "combined_analysis" in loaded_workspace.analyses
 
         # Verify model creation still works
-        model = loaded_workspace.model(0)
+        model = loaded_workspace.model(domain="poi_domain")
         assert "signal_dist" in model.distributions
         assert "background_dist" in model.distributions
 
@@ -1115,7 +1135,7 @@ class TestModelParameterOrdering:
 
     def test_pars_returns_parameter_list(self, simple_workspace):
         """Test that pars() returns a list of parameter names."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         param_list = model.pars("gauss")
 
         # Should return a list
@@ -1129,7 +1149,7 @@ class TestModelParameterOrdering:
 
     def test_pars_includes_all_distribution_parameters(self, simple_workspace):
         """Test that pars() includes all parameters used by the distribution."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         param_list = model.pars("gauss")
 
         # Should include the Gaussian parameters
@@ -1139,7 +1159,7 @@ class TestModelParameterOrdering:
 
     def test_pars_returns_consistent_order(self, simple_workspace):
         """Test that pars() returns the same order on multiple calls."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Call pars() multiple times
         param_list_1 = model.pars("gauss")
@@ -1152,7 +1172,7 @@ class TestModelParameterOrdering:
 
     def test_pars_triggers_compilation(self, simple_workspace):
         """Test that pars() triggers compilation if not already compiled."""
-        model = simple_workspace.model(0, mode="FAST_RUN")
+        model = simple_workspace.model(domain="default_domain", mode="FAST_RUN")
 
         # Before calling pars, distribution should not be compiled
         assert "gauss" not in model._compiled_functions
@@ -1174,7 +1194,7 @@ class TestModelParameterOrdering:
         since the probability- and log-space expressions share identical free
         inputs by construction (pdf() evaluates pt.exp() of exactly what
         logpdf() evaluates)."""
-        model = simple_workspace.model(0, mode="FAST_RUN")
+        model = simple_workspace.model(domain="default_domain", mode="FAST_RUN")
 
         # Before calling logpdf, neither compiled-function cache is populated.
         assert "gauss" not in model._compiled_functions
@@ -1200,11 +1220,15 @@ class TestModelParameterOrdering:
         space or the log-space compiled function is built first (issue #276
         acceptance criterion: a single shared ordering is valid for both
         pdf() and logpdf())."""
-        model_pdf_first = simple_workspace.model(0, mode="FAST_RUN")
+        model_pdf_first = simple_workspace.model(
+            domain="default_domain", mode="FAST_RUN"
+        )
         model_pdf_first.pdf_unsafe("gauss", x=0.0, mu=0.0, sigma=1.0)
         pars_from_pdf = model_pdf_first.pars("gauss")
 
-        model_logpdf_first = simple_workspace.model(0, mode="FAST_RUN")
+        model_logpdf_first = simple_workspace.model(
+            domain="default_domain", mode="FAST_RUN"
+        )
         model_logpdf_first.logpdf_unsafe("gauss", x=0.0, mu=0.0, sigma=1.0)
         pars_from_logpdf = model_logpdf_first.pars("gauss")
 
@@ -1212,7 +1236,7 @@ class TestModelParameterOrdering:
 
     def test_pars_order_matches_pdf_inputs(self, simple_workspace):
         """Test that pars() order matches what pdf() expects."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         param_list = model.pars("gauss")
 
         # Create parameter dictionary in the order returned by pars()
@@ -1225,7 +1249,7 @@ class TestModelParameterOrdering:
 
     def test_parsort_returns_index_list(self, simple_workspace):
         """Test that parsort() returns a list of indices."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         param_names = ["mu", "x", "sigma"]
 
         indices = model.parsort("gauss", param_names)
@@ -1241,7 +1265,7 @@ class TestModelParameterOrdering:
 
     def test_parsort_returns_valid_indices(self, simple_workspace):
         """Test that parsort() returns valid indices into the input list."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         param_names = ["sigma", "mu", "x"]
 
         indices = model.parsort("gauss", param_names)
@@ -1254,7 +1278,7 @@ class TestModelParameterOrdering:
 
     def test_parsort_reorders_to_match_pars(self, simple_workspace):
         """Test that parsort() indices reorder params to match pars()."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Get the expected order from pars()
         expected_order = model.pars("gauss")
@@ -1286,7 +1310,7 @@ class TestModelParameterOrdering:
 
     def test_parsort_example_from_docstring(self, simple_workspace):
         """Test the example from the parsort() docstring."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Get expected parameter order
         pars_order = model.pars("gauss")
@@ -1306,7 +1330,7 @@ class TestModelParameterOrdering:
 
     def test_pars_and_parsort_work_together(self, simple_workspace):
         """Test that pars() and parsort() work together correctly."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Get the canonical parameter order
         expected_order = model.pars("gauss")
@@ -1334,7 +1358,7 @@ class TestModelParameterOrdering:
 
     def test_pars_nonexistent_distribution_raises_error(self, simple_workspace):
         """Test that pars() raises error for nonexistent distribution."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Should raise an error when distribution doesn't exist
         with pytest.raises(KeyError):
@@ -1342,7 +1366,7 @@ class TestModelParameterOrdering:
 
     def test_parsort_nonexistent_distribution_raises_error(self, simple_workspace):
         """Test that parsort() raises error for nonexistent distribution."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
 
         # Should raise an error when distribution doesn't exist
         with pytest.raises(KeyError):
@@ -1356,7 +1380,7 @@ class TestModelParameterOrdering:
         inputs than the first -- this would violate the invariant that the
         probability- and log-space expressions share identical free inputs by
         construction (one is pt.exp() of the other)."""
-        model = simple_workspace.model(0, mode="FAST_RUN")
+        model = simple_workspace.model(domain="default_domain", mode="FAST_RUN")
 
         # Compile the log-space function first to populate the shared cache.
         model._get_compiled_log_function("gauss")
@@ -1412,24 +1436,24 @@ class TestConstParameters:
 
     def test_const_parameter_is_tensor_constant(self, workspace_with_const):
         """const=True parameters must be baked as TensorConstant."""
-        model = workspace_with_const.model(0)
+        model = workspace_with_const.model(domain="d")
         assert isinstance(model.parameters["sigma"], TensorConstant), (
             "sigma has const=True but was not baked as a TensorConstant"
         )
 
     def test_const_parameter_value_matches(self, workspace_with_const):
         """TensorConstant value must match the ParameterPoint value."""
-        model = workspace_with_const.model(0)
+        model = workspace_with_const.model(domain="d")
         npt.assert_allclose(model.parameters["sigma"].data, 1.0)
 
     def test_free_parameter_is_not_constant(self, workspace_with_const):
         """mu has const=False (default) and must remain a free symbolic variable."""
-        model = workspace_with_const.model(0)
+        model = workspace_with_const.model(domain="d")
         assert not isinstance(model.parameters["mu"], TensorConstant)
 
     def test_const_parameter_absent_from_graph_inputs(self, workspace_with_const):
         """explicit_graph_inputs must not include const parameters."""
-        model = workspace_with_const.model(0)
+        model = workspace_with_const.model(domain="d")
         dist_expr = model.distributions["gauss"]
         free_names = {v.name for v in explicit_graph_inputs([dist_expr])}
         assert "sigma" not in free_names, (
@@ -1439,7 +1463,7 @@ class TestConstParameters:
 
     def test_pdf_with_const_sigma_matches_explicit_sigma(self, workspace_with_const):
         """Forward-pass result must match whether sigma is baked or passed explicitly."""
-        model_const = workspace_with_const.model(0)
+        model_const = workspace_with_const.model(domain="d")
 
         workspace_free = hs3.Workspace(
             metadata={"hs3_version": "0.3"},
@@ -1469,7 +1493,7 @@ class TestConstParameters:
                 }
             ],
         )
-        model_free = workspace_free.model(0)
+        model_free = workspace_free.model(domain="d")
 
         x_val, mu_val = np.array(1.5), np.array(0.5)
 
@@ -1513,7 +1537,7 @@ class TestConstParameters:
             ],
         )
         with pytest.warns(UserWarning, match="outside domain"):
-            model = ws.model(0)
+            model = ws.model(domain="d")
 
         # Value must NOT be clipped — use exactly what const said.
         npt.assert_allclose(model.parameters["sigma"].data, 5.0)
@@ -1523,7 +1547,7 @@ class TestConstParameters:
         # workspace_with_const has sigma=1.0; the domain only declares x, not sigma
         with warnings.catch_warnings():
             warnings.simplefilter("error", UserWarning)
-            workspace_with_const.model(0)  # must not raise
+            workspace_with_const.model(domain="d")  # must not raise
 
 
 class TestWorkspaceModelDispatch:
@@ -1600,8 +1624,8 @@ class TestWorkspaceModelDispatch:
     # Analysis target — parameter_set branches                            #
     # ------------------------------------------------------------------ #
 
-    def test_analysis_parameterset_instance_override(self, ws):
-        """parameter_set=ParameterSet(...) is used directly, ignoring analysis.init."""
+    def test_analysis_parameterset_instance_rejected(self, ws):
+        """parameter_set=ParameterSet(...) is rejected: it takes a name only."""
         custom = ParameterSet(
             name="custom",
             parameters=[
@@ -1610,30 +1634,23 @@ class TestWorkspaceModelDispatch:
                 ParameterPoint(name="x", value=0.0),
             ],
         )
-        analysis = ws.analyses["sig_analysis"]
-        model = ws.model(analysis, parameter_set=custom, progress=False)
-        assert model.context.name == "custom"
-        assert model.context.values["mu"] == pytest.approx(99.0)
+        with pytest.raises(ValueError, match="no parameter point named"):
+            ws.model("sig_analysis", parameter_set=custom, progress=False)
 
     def test_analysis_parameterset_string_lookup(self, ws):
         """parameter_set='alt' looks up the named set in workspace.parameter_points."""
-        analysis = ws.analyses["sig_analysis"]
-        model = ws.model(analysis, parameter_set="alt", progress=False)
+        model = ws.model("sig_analysis", parameter_set="alt", progress=False)
         assert model.context.name == "alt"
         assert model.context.values["mu"] == pytest.approx(1.0)
 
-    def test_analysis_parameterset_int_lookup(self, ws):
-        """parameter_set=1 looks up by index in workspace.parameter_points."""
-        analysis = ws.analyses["sig_analysis"]
-        model = ws.model(analysis, parameter_set=1, progress=False)
-        # index 1 → 'alt' → mu=1.0
-        assert model.context.name == "alt"
-        assert model.context.values["mu"] == pytest.approx(1.0)
+    def test_analysis_parameterset_int_rejected(self, ws):
+        """parameter_set=1 is rejected: it takes a name, not an index."""
+        with pytest.raises(ValueError, match="no parameter point named 1"):
+            ws.model("sig_analysis", parameter_set=1, progress=False)
 
     def test_analysis_parameterset_from_init(self, ws):
         """No parameter_set override → analysis.init ('nominal') is used."""
-        analysis = ws.analyses["sig_analysis"]
-        model = ws.model(analysis, progress=False)
+        model = ws.model("sig_analysis", progress=False)
         assert model.context.name == "nominal"
         assert model.context.values["mu"] == pytest.approx(0.0)
 
@@ -1715,43 +1732,40 @@ class TestWorkspaceModelDispatch:
                 }
             ],
         )
-        analysis = ws_no_params.analyses["a"]
-        with pytest.raises(ValueError, match="parameter_set="):
-            ws_no_params.model(analysis, parameter_set="nominal", progress=False)
+        with pytest.raises(ValueError, match="no parameter point named 'nominal'"):
+            ws_no_params.model("a", parameter_set="nominal", progress=False)
 
     # ------------------------------------------------------------------ #
-    # String target dispatch                                              #
+    # Target names                                                        #
     # ------------------------------------------------------------------ #
 
-    def test_str_dispatches_to_analysis(self, ws):
-        """workspace.model('sig_analysis') resolves to the Analysis overload."""
+    def test_str_is_an_analysis(self, ws):
+        """workspace.model('sig_analysis') builds the analysis."""
         model = ws.model("sig_analysis", progress=False)
-        # Analysis overload uses analysis.init → 'nominal'
+        # The analysis path uses analysis.init → 'nominal'
         assert model is not None
         assert model.context.name == "nominal"
 
-    def test_str_dispatches_to_likelihood(self, ws):
-        """workspace.model('sig_likelihood') resolves to the Likelihood overload."""
-        model = ws.model("sig_likelihood", progress=False)
+    def test_likelihood_keyword(self, ws):
+        """workspace.model(likelihood='sig_likelihood') builds the likelihood."""
+        model = ws.model(likelihood="sig_likelihood", progress=False)
         assert model is not None
         assert "sig" in model.distributions
 
-    def test_str_analysis_domain_override_raises(self, ws):
-        """domain override is not allowed when a string resolves to an Analysis."""
-        with pytest.raises(ValueError, match="domain override not supported"):
-            ws.model(
-                "sig_analysis",
-                domain=ProductDomain(name="other"),
-                progress=False,
-            )
+    def test_analysis_domain_override_raises(self, ws):
+        """domain= is not allowed with an analysis."""
+        with pytest.raises(
+            ValueError, match="domain= cannot be given with an analysis"
+        ):
+            ws.model("sig_analysis", domain="second_domain", progress=False)
 
-    def test_str_legacy_fallback_uses_domain_name(self, ws):
-        """String that matches no analysis or likelihood falls back to domain-by-name lookup."""
-        model = ws.model("first_domain", progress=False)
+    def test_domain_keyword_builds_full_graph(self, ws):
+        """domain= alone builds the full workspace graph with that domain."""
+        model = ws.model(domain="first_domain", progress=False)
         assert model is not None
 
-    def test_str_legacy_parameterset_instance_override(self, ws):
-        """parameter_set=ParameterSet(...) is used directly on the str-legacy path."""
+    def test_domain_parameterset_instance_rejected(self, ws):
+        """parameter_set=ParameterSet(...) is rejected on the domain path."""
         custom = ParameterSet(
             name="custom",
             parameters=[
@@ -1759,13 +1773,12 @@ class TestWorkspaceModelDispatch:
                 ParameterPoint(name="sigma", value=5.0),
             ],
         )
-        model = ws.model("first_domain", parameter_set=custom, progress=False)
-        assert model.context.name == "custom"
-        assert model.context.values["mu"] == pytest.approx(77.0)
+        with pytest.raises(ValueError, match="no parameter point named"):
+            ws.model(domain="first_domain", parameter_set=custom, progress=False)
 
-    def test_str_legacy_parameterset_string_lookup(self, ws):
-        """parameter_set='alt' looks up the named set in workspace.parameter_points on str-legacy path."""
-        model = ws.model("first_domain", parameter_set="alt", progress=False)
+    def test_domain_parameterset_string_lookup(self, ws):
+        """parameter_set='alt' looks up the named set in workspace.parameter_points on the domain path."""
+        model = ws.model(domain="first_domain", parameter_set="alt", progress=False)
         assert model.context.name == "alt"
         assert model.context.values["mu"] == pytest.approx(1.0)
 
@@ -1773,8 +1786,8 @@ class TestWorkspaceModelDispatch:
     # Likelihood target — parameter_set branches                          #
     # ------------------------------------------------------------------ #
 
-    def test_likelihood_parameterset_instance_override(self, ws):
-        """parameter_set=ParameterSet(...) is used directly on the Likelihood path."""
+    def test_likelihood_parameterset_instance_rejected(self, ws):
+        """parameter_set=ParameterSet(...) is rejected on the likelihood path."""
         custom = ParameterSet(
             name="custom",
             parameters=[
@@ -1782,25 +1795,24 @@ class TestWorkspaceModelDispatch:
                 ParameterPoint(name="sigma", value=3.0),
             ],
         )
-        lh = ws.likelihoods["sig_likelihood"]
-        model = ws.model(lh, parameter_set=custom, progress=False)
-        assert model.context.name == "custom"
-        assert model.context.values["mu"] == pytest.approx(42.0)
+        with pytest.raises(ValueError, match="no parameter point named"):
+            ws.model(likelihood="sig_likelihood", parameter_set=custom, progress=False)
 
     def test_likelihood_parameterset_string_lookup(self, ws):
         """parameter_set='alt' looks up the named set in workspace.parameter_points on Likelihood path."""
-        lh = ws.likelihoods["sig_likelihood"]
-        model = ws.model(lh, parameter_set="alt", progress=False)
+        model = ws.model(
+            likelihood="sig_likelihood", parameter_set="alt", progress=False
+        )
         assert model.context.name == "alt"
         assert model.context.values["mu"] == pytest.approx(1.0)
 
     # ------------------------------------------------------------------ #
     # parameterset fallback — ValueError when not resolvable             #
-    # (int/Likelihood/str-legacy paths)                                  #
+    # (domain and likelihood paths)                                      #
     # ------------------------------------------------------------------ #
 
-    def test_int_target_parameterset_unresolvable_raises(self):
-        """int path: parameter_set given but no parameter_points → ValueError."""
+    def test_domain_target_parameterset_unresolvable_raises(self):
+        """domain path: parameter_set given but no parameter_points → ValueError."""
         ws_no_params = hs3.Workspace(
             metadata={"hs3_version": "0.3"},
             distributions=[
@@ -1820,8 +1832,8 @@ class TestWorkspaceModelDispatch:
                 }
             ],
         )
-        with pytest.raises(ValueError, match="parameter_set="):
-            ws_no_params.model(0, parameter_set="nominal", progress=False)
+        with pytest.raises(ValueError, match=r"\(parameter points: none\)"):
+            ws_no_params.model(domain="d", parameter_set="nominal", progress=False)
 
     def test_likelihood_target_parameterset_unresolvable_raises(self):
         """Likelihood path: parameter_set given but no parameter_points → ValueError."""
@@ -1846,50 +1858,17 @@ class TestWorkspaceModelDispatch:
             data=[{"name": "obs", "type": "point", "value": 0.0}],
             likelihoods=[{"name": "lh", "distributions": ["sig"], "data": ["obs"]}],
         )
-        lh = ws_no_params.likelihoods["lh"]
-        with pytest.raises(ValueError, match="parameter_set="):
-            ws_no_params.model(lh, parameter_set="nominal", progress=False)
-
-    def test_str_legacy_parameterset_unresolvable_raises(self):
-        """str-legacy path: parameter_set given but no parameter_points → ValueError."""
-        ws_no_params = hs3.Workspace(
-            metadata={"hs3_version": "0.3"},
-            distributions=[
-                {
-                    "name": "g",
-                    "type": "gaussian_dist",
-                    "x": "x",
-                    "mean": "mu",
-                    "sigma": "sigma",
-                }
-            ],
-            domains=[
-                {
-                    "name": "d",
-                    "type": "product_domain",
-                    "axes": [{"name": "x", "min": -5.0, "max": 5.0}],
-                }
-            ],
-        )
-        with pytest.raises(ValueError, match="parameter_set="):
-            ws_no_params.model("d", parameter_set="nominal", progress=False)
+        with pytest.raises(ValueError, match=r"\(parameter points: none\)"):
+            ws_no_params.model(likelihood="lh", parameter_set="nominal", progress=False)
 
     # ------------------------------------------------------------------ #
-    # domain=0 falsy-zero fix                                            #
+    # domain= takes a name                                               #
     # ------------------------------------------------------------------ #
 
-    def test_int_target_domain_zero_is_honored(self, ws):
-        """domain=0 on the int path must select domains[0], not fall back to target."""
-
-        # domain=0 should select 'first_domain' (index 0, x in [-5,5])
-        model = ws.model(0, domain=0, progress=False)
-        assert model is not None
-
-    def test_str_legacy_domain_zero_is_honored(self, ws):
-        """domain=0 on the str-legacy path must select domains[0]."""
-        # 'unknown_name' falls through to legacy; domain=0 should pick first_domain
-        model = ws.model("first_domain", domain=0, progress=False)
-        assert model is not None
+    def test_domain_index_rejected(self, ws):
+        """domain=0 is rejected: domain= takes a name, not an index."""
+        with pytest.raises(ValueError, match="no domain named 0"):
+            ws.model(domain=0, progress=False)
 
 
 class TestObservableBoundsPrecision:
@@ -1958,7 +1937,7 @@ class TestObservedSuffixHeuristic:
                 }
             ],
         )
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="default_domain", progress=False)
 
         # n_observed_total should be a scalar, not a vector
         tensor = model.parameters["n_observed_total"]
@@ -1978,7 +1957,7 @@ class TestObservedSuffixHeuristic:
         assert float(result) > 0
 
     def test_explicit_domain_without_domain_collection_raises(self):
-        """An explicit domain index on a workspace with no domains raises ValueError.
+        """An explicit domain name on a workspace with no domains raises ValueError.
 
         _select_domain must raise when an explicit domain is requested but the
         workspace has no domain collection, matching the analogous behaviour of
@@ -2006,8 +1985,8 @@ class TestObservedSuffixHeuristic:
                 }
             ],
         )
-        with pytest.raises(ValueError, match="no domains are available"):
-            ws_no_domains.model(0, domain=0, progress=False)
+        with pytest.raises(ValueError, match=r"no domain named 'd'.*domains: none"):
+            ws_no_domains.model(domain="d", progress=False)
 
 
 class TestGraphSummaryCompilationStatus:
@@ -2015,7 +1994,7 @@ class TestGraphSummaryCompilationStatus:
 
     def test_graph_summary_compiled_yes_after_fast_compile(self, simple_workspace):
         """After calling pdf with FAST_COMPILE, graph_summary should report Compiled: Yes."""
-        model = simple_workspace.model(0, mode="FAST_COMPILE")
+        model = simple_workspace.model(domain="default_domain", mode="FAST_COMPILE")
 
         # Trigger compilation by calling pdf
         model.pdf("gauss", x=np.array(0.0), mu=np.array(0.0), sigma=np.array(1.0))
@@ -2027,7 +2006,7 @@ class TestGraphSummaryCompilationStatus:
     def test_graph_summary_compiled_no_before_any_call(self, simple_workspace):
         """Before any call, graph_summary should report Compiled: No regardless of mode."""
         for mode in ("FAST_RUN", "FAST_COMPILE"):
-            model = simple_workspace.model(0, mode=mode)
+            model = simple_workspace.model(domain="default_domain", mode=mode)
             summary = model.graph_summary("gauss")
             assert "Compiled: No" in summary, f"Expected 'Compiled: No' for mode={mode}"
 
@@ -2166,8 +2145,7 @@ class TestModelParameterContext:
         ws = self._workspace([{"name": "mu", "min": 0.0}])
         # Built from the likelihood: HS3 section 2.7 requires an analysis to
         # list every parameter in its domains, but a likelihood does not.
-        likelihood = ws.likelihoods["L"]
-        nll = ws.model(likelihood, progress=False).compile_nll()
+        nll = ws.model(likelihood="L", progress=False).compile_nll()
         bounds = dict(zip(nll.parameter_names, nll.bounds, strict=True))
         assert bounds == {"mu": (0.0, np.inf), "sigma": (-np.inf, np.inf)}
         assert all(isinstance(bound, float) for pair in nll.bounds for bound in pair)
@@ -2216,7 +2194,7 @@ class TestNormsysHessianAtNominal:
             "version": "1.0.0",
         }
         ws = hs3.from_hifa(spec)
-        return ws.model(ws.analyses["meas"], progress=False)
+        return ws.model("meas", progress=False)
 
     @pytest.mark.parametrize("mode", ["FAST_RUN", "JAX"])
     def test_hessian_is_finite_at_nominal(self, model, mode):
@@ -2296,7 +2274,7 @@ class TestGraphCreationTracebacks:
             "version": "1.0.0",
         }
         ws = hs3.from_hifa(spec)
-        return ws.model(ws.analyses["meas"], progress=False)
+        return ws.model("meas", progress=False)
 
     def test_log_prob_graph_has_no_tracebacks(self, model):
         traced = [
@@ -2343,7 +2321,7 @@ class TestGraphCreationTracebacks:
             "version": "1.0.0",
         }
         ws = hs3.from_hifa(spec)
-        lumi_model = ws.model(ws.analyses["meas"], progress=False)
+        lumi_model = ws.model("meas", progress=False)
         traced = [
             var
             for var in ancestors([lumi_model.log_prob])
@@ -2400,7 +2378,7 @@ def test_compile_many_constraints_without_rewrite_failures(caplog):
         "version": "1.0.0",
     }
     ws = hs3.from_hifa(spec)
-    model = ws.model(ws.analyses["meas"], progress=False)
+    model = ws.model("meas", progress=False)
     with caplog.at_level(logging.ERROR, logger="pytensor.graph.rewriting.basic"):
         model.compile_nll(gradient=False)
     assert "Rewrite failure" not in caplog.text

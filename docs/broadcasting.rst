@@ -35,9 +35,20 @@ By default, most parameters are scalar tensors. However, parameters identified a
     ...             ],
     ...         }
     ...     ],
+    ...     "domains": [
+    ...         {
+    ...             "name": "default_domain",
+    ...             "type": "product_domain",
+    ...             "axes": [
+    ...                 {"name": "x", "min": -5.0, "max": 5.0},
+    ...                 {"name": "mu", "min": -2.0, "max": 2.0},
+    ...                 {"name": "sigma", "min": 0.1, "max": 3.0},
+    ...             ],
+    ...         }
+    ...     ],
     ... }
     >>> ws = pyhs3.Workspace(**workspace_data)
-    >>> model = ws.model(0)
+    >>> model = ws.model(domain="default_domain", parameter_set="default_values")
     <BLANKLINE>
     >>> # Scalar evaluation
     >>> parameters = {"x": 0.0, "mu": 0.0, "sigma": 1.0}
@@ -48,21 +59,32 @@ By default, most parameters are scalar tensors. However, parameters identified a
 Converting Parameters to Vectors
 --------------------------------
 
-To enable broadcasting, you need to modify the parameter's ``kind`` before creating the model:
+To enable broadcasting, set the parameter's ``kind`` in a parameter point of the workspace before creating the model:
 
 .. doctest::
 
     :options: +ELLIPSIS
 
     >>> import warnings
-    >>> # Get the parameter set
-    >>> parameterset = ws.parameter_points[0]
-    >>> # Convert 'x' parameter to vector
-    >>> parameterset["x"].kind = pt.vector
+    >>> # Add a parameter point whose 'x' is a vector
+    >>> vector_point = {
+    ...     "name": "vector_x",
+    ...     "parameters": [
+    ...         {"name": "x", "value": 0.0, "kind": pt.vector},
+    ...         {"name": "mu", "value": 0.0},
+    ...         {"name": "sigma", "value": 1.0},
+    ...     ],
+    ... }
+    >>> ws = pyhs3.Workspace(
+    ...     **dict(
+    ...         workspace_data,
+    ...         parameter_points=[*workspace_data["parameter_points"], vector_point],
+    ...     )
+    ... )
     >>> with warnings.catch_warnings(record=True) as w:
     ...     warnings.simplefilter("always")
     ...     # Create new model with vector parameter
-    ...     new_model = ws.model(0, parameter_set=parameterset)
+    ...     new_model = ws.model(domain="default_domain", parameter_set="vector_x")
     ...     print(w[0].message)  # shows the warning in the docs
     ...
     <BLANKLINE>
@@ -171,22 +193,39 @@ Here's a complete working example:
     ...                 {"name": "mu", "value": 0.0},
     ...                 {"name": "sigma", "value": 1.0},
     ...             ],
+    ...         },
+    ...         {
+    ...             "name": "vector_x",
+    ...             "parameters": [
+    ...                 {"name": "x", "value": 0.0, "kind": pt.vector},
+    ...                 {"name": "mu", "value": 0.0},
+    ...                 {"name": "sigma", "value": 1.0},
+    ...             ],
+    ...         },
+    ...     ],
+    ...     "domains": [
+    ...         {
+    ...             "name": "default_domain",
+    ...             "type": "product_domain",
+    ...             "axes": [
+    ...                 {"name": "x", "min": -5.0, "max": 5.0},
+    ...                 {"name": "mu", "min": -2.0, "max": 2.0},
+    ...                 {"name": "sigma", "min": 0.1, "max": 3.0},
+    ...             ],
     ...         }
     ...     ],
     ... }
     >>> ws = pyhs3.Workspace(**workspace_data)
     >>> # Method 1: Scalar evaluation
-    >>> scalar_model = ws.model(0)
+    >>> scalar_model = ws.model(domain="default_domain", parameter_set="default_values")
     <BLANKLINE>
     >>> scalar_result = scalar_model.logpdf_unsafe("gaussian", x=0.0, mu=0.0, sigma=1.0)
     >>> print(f"Scalar: {scalar_result}")
     Scalar: -0.9189385332046727
     >>> # Method 2: Vector evaluation
-    >>> parameterset = ws.parameter_points[0]
-    >>> parameterset["x"].kind = pt.vector
     >>> with warnings.catch_warnings(record=True) as w:
     ...     warnings.simplefilter("always")
-    ...     vector_model = ws.model(0, parameter_set=parameterset)
+    ...     vector_model = ws.model(domain="default_domain", parameter_set="vector_x")
     ...     print(w[0].message)  # shows the warning in the docs
     ...
     <BLANKLINE>

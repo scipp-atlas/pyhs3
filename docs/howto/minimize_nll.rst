@@ -67,7 +67,7 @@ width ``sigma``:
     ...         }
     ...     ],
     ... )
-    >>> model = ws.model(ws.analyses["A"], progress=False)
+    >>> model = ws.model("A", progress=False)
 
 Compile the likelihood
 ----------------------
@@ -285,7 +285,7 @@ unless you also pass ``auxdata_inputs=True`` (see `Fit toy datasets`_).
     ...         "version": "1.0.0",
     ...     }
     ... )
-    >>> model = ws.model(ws.analyses["meas"], progress=False)
+    >>> model = ws.model("meas", progress=False)
     >>> model.observed_data  # shape (2,): one count per bin of SR
     {'model_SR': array([52., 75.])}
     >>> nll = model.compile_nll(data_inputs=True)
@@ -377,7 +377,7 @@ constraint has one global observable:
     ...         "version": "1.0.0",
     ...     }
     ... )
-    >>> model = ws.model(ws.analyses["meas"], progress=False)
+    >>> model = ws.model("meas", progress=False)
     >>> model.auxdata  # Gauss(0 | bkg_norm, 1): one scalar global observable
     {'bkg_norm_constraint': array(0.)}
     >>> nll = model.compile_nll(data_inputs=True, auxdata_inputs=True)

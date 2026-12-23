@@ -456,5 +456,7 @@ class TestWorkspaceFKResolution:
         analysis = workspace.analyses[0]
         assert isinstance(analysis.likelihood, Likelihood)
         assert isinstance(analysis.domains[0], Domain)
-        assert analysis.likelihood is likelihood1
+        # The workspace holds its own copy of the likelihood it resolves
+        assert analysis.likelihood is workspace.likelihoods["test_likelihood"]
+        assert analysis.likelihood is not likelihood1
         assert analysis.domains[0] is domain1

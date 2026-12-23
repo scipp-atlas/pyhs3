@@ -118,7 +118,7 @@ class TestTryBakeHFDCObserved:
             channels=[_make_channel("SR", [10.0, 20.0], [])],
             params=[],
         )
-        model = ws.model(next(iter(ws.likelihoods)), progress=False)
+        model = ws.model(likelihood="L", progress=False)
 
         sr_channel = next(iter(ws.distributions))
         binned = BinnedData(
@@ -149,7 +149,7 @@ class TestTryBakeHFDCObserved:
             channels=[_make_channel("SR", [10.0, 20.0], [])],
             params=[],
         )
-        model = ws.model(next(iter(ws.likelihoods)), progress=False)
+        model = ws.model(likelihood="L", progress=False)
 
         sr_channel = next(iter(ws.distributions))
         binned = BinnedData(
@@ -177,7 +177,7 @@ class TestHFDCLogProb:
     def _eval_log_prob(self, ws: Workspace) -> float:
         """Build a model from the first likelihood and evaluate log_prob at nominal params."""
         likelihood = next(iter(ws.likelihoods))
-        model = ws.model(likelihood, progress=False)
+        model = ws.model(likelihood=likelihood.name, progress=False)
         lp = model.log_prob
         inputs = {
             v.name: v
@@ -194,7 +194,7 @@ class TestHFDCLogProb:
             params=[],
         )
         likelihood = next(iter(ws.likelihoods))
-        model = ws.model(likelihood, progress=False)
+        model = ws.model(likelihood=likelihood.name, progress=False)
         lp = model.log_prob
         inputs = {
             v.name: v
@@ -218,7 +218,7 @@ class TestHFDCLogProb:
             params=[],
         )
         likelihood = next(iter(ws.likelihoods))
-        model = ws.model(likelihood, progress=False)
+        model = ws.model(likelihood=likelihood.name, progress=False)
         lp = model.log_prob
         inputs = {
             v.name: v
@@ -296,7 +296,7 @@ class TestHFDCSubgraphBuildCounts:
 
         ws = _single_channel_normsys_workspace()
         likelihood = next(iter(ws.likelihoods))
-        ws.model(likelihood, progress=False)
+        ws.model(likelihood=likelihood.name, progress=False)
 
         assert calls == ["SR"], (
             f"expected exactly one _compute_expected_rates call per channel, got {calls}"
@@ -308,7 +308,7 @@ class TestHFDCSubgraphBuildCounts:
         (pt.exp() of the log-space one) is numerically consistent."""
         ws = _single_channel_normsys_workspace()
         likelihood = next(iter(ws.likelihoods))
-        model = ws.model(likelihood, progress=False)
+        model = ws.model(likelihood=likelihood.name, progress=False)
 
         pdf_val = float(
             np.asarray(model.pdf_unsafe("SR", lumi=0.1, SR_observed=np.array([10.0])))
@@ -354,7 +354,7 @@ class TestHFDCContextGuardedCache:
 
         expected = 10.0 * math.log(10.0) - 10.0 - math.lgamma(11.0)
 
-        model1 = ws.model(likelihood, progress=False)
+        model1 = ws.model(likelihood=likelihood.name, progress=False)
         val1 = float(
             np.asarray(
                 model1.logpdf_unsafe("SR", lumi=0.0, SR_observed=np.array([10.0]))
@@ -362,7 +362,7 @@ class TestHFDCContextGuardedCache:
         )
         assert val1 == pytest.approx(expected, rel=1e-10)
 
-        model2 = ws.model(likelihood, progress=False)
+        model2 = ws.model(likelihood=likelihood.name, progress=False)
         val2 = float(
             np.asarray(
                 model2.logpdf_unsafe("SR", lumi=0.0, SR_observed=np.array([10.0]))
@@ -397,8 +397,8 @@ class TestHFDCContextGuardedCache:
         # Two builds share the same HistFactoryDistChannel instance (Workspace.model
         # does not copy distributions), leaving its per-instance cache primed by
         # whichever build ran last.
-        ws.model(likelihood, progress=False)
-        ws.model(likelihood, progress=False)
+        ws.model(likelihood=likelihood.name, progress=False)
+        ws.model(likelihood=likelihood.name, progress=False)
 
         dist = next(iter(ws.distributions))
 
@@ -512,7 +512,7 @@ class TestHFDCModelGraphRelease:
     def test_discarded_model_graph_is_released(self):
         ws = _single_channel_normsys_workspace()
         likelihood = next(iter(ws.likelihoods))
-        model = ws.model(likelihood, progress=False)
+        model = ws.model(likelihood=likelihood.name, progress=False)
         channel = next(
             dist
             for dist in ws.distributions

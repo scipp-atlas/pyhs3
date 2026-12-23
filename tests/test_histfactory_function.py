@@ -99,7 +99,7 @@ def test_function_needs_an_interpolation():
 
 def test_function_value_is_the_distributions_expected_data():
     """The function's value is the distribution's mean of each bin, shape (2,)."""
-    model = _workspace().model(0, parameter_set="pp", progress=False)
+    model = _workspace().model(domain="dom", parameter_set="pp", progress=False)
     expected = model.expected_data(**{k: np.array(v) for k, v in VALUES.items()})
     yields = model.functions["SR_yields"].eval(
         {model.parameters[k]: np.array(v) for k, v in VALUES.items()}
@@ -110,6 +110,6 @@ def test_function_value_is_the_distributions_expected_data():
 
 def test_function_modifiers_are_graph_nodes():
     """The function's modifiers enter the dependency graph, as the distribution's do."""
-    model = _workspace().model(0, parameter_set="pp", progress=False)
+    model = _workspace().model(domain="dom", parameter_set="pp", progress=False)
     assert "SR_yields/1/0/normsys" in model.modifiers
     assert "SR/1/0/normsys" in model.modifiers

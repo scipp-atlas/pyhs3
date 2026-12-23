@@ -223,7 +223,7 @@ class TestStructure:
 
     def test_model_builds(self):
         ws = from_hifa(make_spec([NORMSYS, HISTOSYS]))
-        model = ws.model(ws.analyses["meas"], progress=False)
+        model = ws.model("meas", progress=False)
         assert set(model.free_params) == {"mu", "bkg_norm", "bkg_shape"}
 
     def test_modifiers_are_unnamed(self):
@@ -730,7 +730,7 @@ class TestStatError:
         spec = make_spec([STATERROR, extra, SHAPESYS, SHAPEFACTOR])
         add_signal_modifiers(spec, {**STATERROR, "data": [1.0, 1.5]})
         ws = from_hifa(spec)
-        model = ws.model(ws.analyses["meas"], progress=False)
+        model = ws.model("meas", progress=False)
         assert set(model.free_params) == {
             "mu",
             "staterror_SR_bin_0",
@@ -1267,7 +1267,7 @@ class TestLumi:
 
     def test_model_builds(self):
         ws = from_hifa(make_spec([LUMI], parameters=[LUMI_CONFIG]))
-        model = ws.model(ws.analyses["meas"], progress=False)
+        model = ws.model("meas", progress=False)
         assert set(model.free_params) == {"mu", "lumi"}
 
 

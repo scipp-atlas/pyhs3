@@ -963,11 +963,13 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
         }
 
     @staticmethod
-    def _nll(ws: Workspace, target: str) -> float:
-        compiled = ws.model(target, progress=False).compile_nll(gradient=False)
+    def _nll(ws: Workspace, **target: str) -> float:
+        compiled = ws.model(**target, progress=False).compile_nll(gradient=False)
         return float(compiled.value(np.array([0.0])))
 
-    @pytest.mark.parametrize("target", ["L", "A"])
+    @pytest.mark.parametrize(
+        "target", [{"likelihood": "L"}, {"analysis": "A"}], ids=["L", "A"]
+    )
     def test_reused_likelihood_reads_this_workspace_data(self, target):
         ws1 = Workspace(**self._doc(0.5))
         ws2 = Workspace(
@@ -977,9 +979,9 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
                 "analyses": ws1.analyses,
             }
         )
-        expected = self._nll(Workspace(**self._doc(2.0)), target)
-        assert self._nll(ws2, target) == pytest.approx(expected)
-        assert self._nll(ws1, target) != pytest.approx(expected)
+        expected = self._nll(Workspace(**self._doc(2.0)), **target)
+        assert self._nll(ws2, **target) == pytest.approx(expected)
+        assert self._nll(ws1, **target) != pytest.approx(expected)
 
     def test_reused_analysis_uses_this_workspace_likelihood(self):
         ws1 = Workspace(**self._doc(0.5))
@@ -995,11 +997,11 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
 
     def test_reused_combined_data_keeps_first_workspace_data(self):
         ws1 = Workspace(**self._doc(0.5))
-        before = self._nll(ws1, "L_combined")
+        before = self._nll(ws1, likelihood="L_combined")
         spec = self._doc(2.0)
         spec["data"][1] = ws1.data["obs_combined"]
         Workspace(**spec)
-        assert self._nll(ws1, "L_combined") == pytest.approx(before)
+        assert self._nll(ws1, likelihood="L_combined") == pytest.approx(before)
 
     def test_reused_combined_dist_keeps_first_workspace_target(self):
         ws1 = Workspace(**self._doc(0.5))

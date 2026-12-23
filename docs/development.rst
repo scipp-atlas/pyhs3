@@ -1,473 +1,262 @@
 Development Workflow
 ====================
 
-This guide covers the day-to-day development workflow for pyhs3, including tools, commands, and best practices.
+This guide covers the day-to-day development workflow for pyhs3: the pixi
+environments and tasks, the git hooks, the linters and type checker, and the
+documentation build. :doc:`testing` covers running and writing tests, and
+:doc:`CONTRIBUTING` covers the steps from a fork to a merged pull request.
 
-Development Tools
------------------
+.. diataxis: how-to
+.. status: implemented
 
-We use several tools for development:
+Day-to-Day Workflow
+-------------------
 
-- **pixi**: Package management, environment management, and task running
-- **pre-commit**: Git hooks for code quality
-- **pytest**: Testing framework
-- **ruff**: Fast Python linter and formatter
-- **mypy**: Static type checking
-- **sphinx**: Documentation generation
+Install pixi by following the instructions at https://pixi.prefix.dev/latest/.
 
+Setting Up the Environments
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Working with pixi
------------------
-
-pixi provides reproducible development environments and task automation. Tasks automatically use the correct environment, so you don't need to specify environments when running tasks.
-
-Installing pixi
-~~~~~~~~~~~~~~~
-
-Follow installation instructions at https://pixi.prefix.dev/latest/
-
-Quick Start
-~~~~~~~~~~~
-
-After cloning the repository:
+After cloning the repository, install the environments:
 
 .. code-block:: bash
 
-   pixi install  # Install all dependencies and pyhs3 in editable mode
+   pixi install --all
 
-This sets up all environments (test, docs, dev) and installs pyhs3 automatically.
+Each environment installs pyhs3 from your checkout in editable mode, so your
+changes to ``src/pyhs3`` take effect without reinstalling. ``pixi install``
+without ``--all`` installs only the default environment. pixi also installs an
+environment the first time a task runs in it.
 
-Available Tasks
-~~~~~~~~~~~~~~~
+Running Tasks
+~~~~~~~~~~~~~
 
-View all available tasks:
+List the tasks:
 
 .. code-block:: bash
 
    pixi task list
 
-**Testing tasks:**
-
-- ``test``: Run quick tests (skip slow and pydot)
-- ``test-cov``: Run quick tests with coverage
-- ``test-slow``: Run tests including slow tests
-- ``test-pydot``: Run tests including pydot tests
-- ``test-all``: Run all tests with coverage (slow + pydot)
-- ``test-docstrings``: Run doctests in source modules
-- ``test-docs``: Run doctests in README and docs/
-- ``check-docstrings``: Check docstring style
-
-**Documentation tasks:**
-
-- ``docs-build``: Build documentation (static)
-- ``docs-linkcheck``: Check documentation for broken links
-- ``docs-serve``: Build and serve documentation
-- ``docs-watch``: Build and serve documentation with live reload (recommended for development)
-- ``docs-clean``: Clean documentation build artifacts
-- ``docs-api``: Regenerate API documentation
-
-**Linting tasks:**
-
-- ``pre-commit``: Run pre-commit hooks on all files
-- ``pylint``: Run PyLint on pyhs3 package
-- ``lint``: Run all linting (pre-commit + pylint)
-
-**Development tasks:**
-
-- ``pre-commit-install``: Install pre-commit git hooks
-- ``pre-commit-update``: Update pre-commit hook versions
-- ``build-clean``: Clean build artifacts
-- ``build``: Build SDist and wheel distributions
-- ``build-check``: Build and validate package with twine
-
-**Composite tasks:**
-
-- ``check``: Quick check (lint + basic tests)
-- ``check-all``: Comprehensive check (lint + all tests)
-
-Running Tasks
-~~~~~~~~~~~~~
-
-Run tasks using ``pixi run``:
+Run a task with ``pixi run``. A task defined in one environment runs there
+automatically; for a task that several environments define, such as the test
+tasks, name the environment with ``-e``:
 
 .. code-block:: bash
 
-   # Testing
-   pixi run test
-   pixi run test-cov
-   pixi run test-all
-
-   # Linting
    pixi run lint
-   pixi run pre-commit
-   pixi run pylint
-
-   # Documentation
-   pixi run docs-watch
    pixi run docs-build
+   pixi run -e py312 test
 
-   # Quick checks
-   pixi run check
-   pixi run check-all
-
-Pass additional arguments directly:
+Pass additional arguments after the task name:
 
 .. code-block:: bash
 
-   pixi run test tests/test_distributions.py -v
+   pixi run -e py312 test tests/test_distributions.py -v
    pixi run pylint --output-format=json
 
-Environments
-~~~~~~~~~~~~
+`Tasks`_ lists every task, its environments and what it runs.
 
-pixi manages three environments automatically:
+Setting Up the Git Hooks
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-- ``test``: Testing environment (includes ROOT, cms-combine, jax, pytest)
-- ``docs``: Documentation environment (includes Sphinx and extensions)
-- ``dev``: Development environment (combines test + docs + dev tools)
-
-You don't need to manually activate or switch environments - tasks automatically use the correct environment.
-
-Pre-commit Hooks
-----------------
-
-Setting Up Pre-commit
-~~~~~~~~~~~~~~~~~~~~~
-
-After running ``pixi install``, configure pre-commit hooks:
+Install the git hooks, which run before each commit:
 
 .. code-block:: bash
 
    pixi run pre-commit-install
 
-This installs git hooks that automatically run before each commit. All tools (ruff, mypy, etc.) are managed by pixi, so you don't need to install them separately.
+The hooks run through prek, which reads ``.pre-commit-config.yaml``. pixi
+installs prek, and prek installs the tool each hook calls the first time the
+hook runs, so you don't need to install them separately.
 
-Running Pre-commit
-~~~~~~~~~~~~~~~~~~
+Running the Hooks
+~~~~~~~~~~~~~~~~~
 
-Run hooks on changed files:
+Run every hook on every file:
 
 .. code-block:: bash
 
    pixi run pre-commit
 
-Run hooks on all files:
+Run the hooks on the files you changed:
 
 .. code-block:: bash
 
-   pixi run pre-commit --all-files
+   pixi run -e dev prek run --files path/to/file.py
 
-Pre-commit Workflow
-~~~~~~~~~~~~~~~~~~~
+Run every linter, prek hooks and pylint together:
 
-**Let pre-commit handle imports and formatting automatically:**
+.. code-block:: bash
+
+   pixi run lint
+
+CI also runs the hooks of the ``manual`` stage (``pixi run pre-commit
+--hook-stage manual``) and pylint; run both before pushing to match it.
+
+Working with the Hooks
+~~~~~~~~~~~~~~~~~~~~~~
+
+Let the hooks handle imports and formatting:
 
 1. Make your code changes
 2. Add new imports if needed (don't remove unused imports manually)
 3. Commit your changes
-4. Pre-commit will automatically:
+4. The hooks:
+
    - Remove unused imports
    - Sort imports
    - Format code
    - Fix other issues
-5. If pre-commit makes changes, re-add files and commit again
 
-If unstaged changes conflict with hook fixes:
+5. If a hook changed files, re-add them and commit again:
 
-.. code-block:: bash
+   .. code-block:: bash
 
-   git add file1 file2
-   git commit -m "your message"
+      git add file1 file2
+      git commit -m "your message"
 
-Code Linting
-------------
+Linting and Formatting with ruff
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Using ruff
-~~~~~~~~~~
-
-ruff is our primary linter and formatter. It's extremely fast and handles most code quality issues. We enable many ruff rules (see ``pyproject.toml``).
-
-The easiest way to run ruff is through pre-commit:
-
-.. code-block:: bash
-
-   pixi run pre-commit
-
-For manual use, ruff is available in the pixi environment. You can run it directly after ``pixi install``:
+ruff is the linter and formatter. The rules it enables are in
+``pyproject.toml``. It runs with the hooks; to run it by hand in the ``dev``
+environment:
 
 .. code-block:: bash
 
    # Check code
-   ruff check src/pyhs3 tests
+   pixi run -e dev ruff check src/pyhs3 tests
 
    # Auto-fix issues
-   ruff check --fix src/pyhs3 tests
+   pixi run -e dev ruff check --fix src/pyhs3 tests
 
    # Format code
-   ruff format src/pyhs3 tests
+   pixi run -e dev ruff format src/pyhs3 tests
 
-Type Checking
--------------
+Type Checking with mypy
+~~~~~~~~~~~~~~~~~~~~~~~
 
-Using mypy
-~~~~~~~~~~
-
-We enforce strict type checking with mypy. Our mypy configuration is in ``pyproject.toml``. It runs automatically with pre-commit, or you can run it manually after ``pixi install``:
-
-.. code-block:: bash
-
-   mypy src/pyhs3
-
-
-Testing with Specific Python Versions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-To run tests with a specific Python version, use the environment name:
+mypy runs as a hook on the files under ``src``, in strict mode, and requires
+every function in ``pyhs3`` to be fully annotated; its configuration is in
+``pyproject.toml``. To run the hook by hand on every file:
 
 .. code-block:: bash
 
-   # Python 3.12
-   pixi run -e py312 test
-
-   # Python 3.13
-   pixi run -e py313 test
-
-   # Python 3.14
-   pixi run -e py314 test
-
-The default ``test`` task runs quick tests (skips slow and pydot tests). For comprehensive testing:
-
-.. code-block:: bash
-
-   # Run all tests (including slow and pydot)
-   pixi run -e py312 test-all
-
-   # Run with coverage
-   pixi run -e py312 test-cov
+   pixi run -e dev prek run mypy --all-files
 
 Building Documentation
-----------------------
+~~~~~~~~~~~~~~~~~~~~~~
 
-Local Documentation Build
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Build documentation:
+Build the HTML documentation into ``docs/_build/html``:
 
 .. code-block:: bash
 
    pixi run docs-build
 
-Build and serve with live reload:
+``docs-build`` first downloads the ROOT Doxygen tag file that the
+documentation links against, so it needs network access. CI builds with
+warnings as errors; do the same before pushing:
+
+.. code-block:: bash
+
+   pixi run docs-build -W
+
+Build and serve with live reload while you edit:
 
 .. code-block:: bash
 
    pixi run docs-watch
 
-This will:
+This builds the documentation, starts a local web server, opens your browser
+and rebuilds when a file in ``docs/`` changes. To serve a static build
+instead, run ``pixi run docs-serve``. Remove build artifacts with
+``pixi run docs-clean``.
 
-- Build the documentation
-- Start a local web server
-- Open your browser automatically
-- Reload when you make changes
+Documentation sources are in ``docs/``. :doc:`testing` covers running their
+doctests.
 
-Regenerate API Documentation
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Regenerate API docs from source code:
-
-.. code-block:: bash
-
-   pixi run docs-api
-
-Clean Documentation Build
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Clean documentation build artifacts:
-
-.. code-block:: bash
-
-   pixi run docs-clean
-
-Documentation Structure
-~~~~~~~~~~~~~~~~~~~~~~~
-
-Documentation sources are in ``docs/``.
-
-Testing Workflow
-----------------
-
-Quick Testing
-~~~~~~~~~~~~~
-
-During development, run tests frequently using pixi tasks:
-
-.. code-block:: bash
-
-   # Quick tests (skip slow and pydot)
-   pixi run test
-
-   # All tests with coverage
-   pixi run test-all
-
-   # Tests with coverage report
-   pixi run test-cov
-
-For specific tests, pass additional arguments directly:
-
-.. code-block:: bash
-
-   # Run specific test file
-   pixi run test tests/test_distributions.py -v
-
-   # Run specific test
-   pixi run test tests/test_distributions.py::TestGaussianDistribution::test_pdf_evaluation
-
-Advanced: Direct pytest Usage
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-After ``pixi install``, pytest is available in the environment for direct use:
-
-.. code-block:: bash
-
-   pytest -v
-   pytest tests/test_distributions.py
-   pytest -m "not slow"
-
-With Coverage
-~~~~~~~~~~~~~
-
-Use pixi tasks for coverage:
-
-.. code-block:: bash
-
-   # Quick tests with coverage
-   pixi run test-cov
-
-   # All tests with coverage
-   pixi run test-all
-
-Or run pytest directly with coverage options:
-
-.. code-block:: bash
-
-   pytest --cov=pyhs3 --cov-report=html
-   open htmlcov/index.html
-
-See :doc:`testing` for comprehensive testing guide.
-
-Common Development Tasks
-------------------------
-
-Adding a New Distribution
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-1. Create distribution class in ``src/pyhs3/distributions/``
-2. Add type hints and docstrings
-3. Write unit tests in ``tests/test_distributions.py``
-4. Add integration test if needed
-5. Update documentation if it's a public API
-6. Run tests and linting:
-
-   .. code-block:: bash
-
-      pixi run check
-
-7. Commit with semantic message: ``feat: add XYZ distribution``
-
-Adding a New Function
-~~~~~~~~~~~~~~~~~~~~~
-
-1. Create function class in ``src/pyhs3/functions/``
-2. Add type hints and docstrings
-3. Write unit tests in ``tests/test_functions.py``
-4. Update documentation
-5. Run tests and linting
-6. Commit: ``feat: add XYZ function``
-
-Fixing a Bug
-~~~~~~~~~~~~
-
-1. Write a failing test that reproduces the bug
-2. Run test to confirm failure
-3. Fix the bug with minimal changes
-4. Run test to confirm fix
-5. Check for regression with full test suite
-6. Commit: ``fix: correct XYZ behavior``
-
-Updating Documentation
+Setting Up Your Editor
 ~~~~~~~~~~~~~~~~~~~~~~
 
-1. Edit relevant ``.rst`` files in ``docs/``
-2. Build docs locally to preview: ``pixi run docs-serve``
-3. Check for broken links and formatting
-4. Commit: ``docs: update XYZ documentation``
+In VS Code, install the Python, Pylance, Ruff and Mypy Type Checker
+extensions, and set Ruff as the Python formatter in your settings:
 
-Troubleshooting
----------------
+.. code-block:: json
 
-Pre-commit Hook Failures
-~~~~~~~~~~~~~~~~~~~~~~~~~
+   {
+     "[python]": {
+       "editor.defaultFormatter": "charliermarsh.ruff",
+       "editor.formatOnSave": true
+     }
+   }
 
-If pre-commit hooks fail:
+In PyCharm:
 
-1. **Read the error message** - it usually explains what's wrong
-2. **Let hooks fix issues** - many hooks auto-fix problems
-3. **Re-add and re-commit** - after auto-fixes, stage changes again
-4. **Check for conflicts** - ensure you don't have uncommitted changes
+1. Enable ruff as external tool
+2. Configure mypy as external tool
+3. Enable pytest as test runner
+4. Set up prek as file watcher
+
+Point either editor at the interpreter of a pixi environment, for example
+``.pixi/envs/dev/bin/python``.
+
+When the Hooks Fail
+~~~~~~~~~~~~~~~~~~~
+
+If the hooks fail:
+
+1. **Read the error message**: it names the hook and the problem
+2. **Let hooks fix issues**: many hooks fix the files themselves
+3. **Re-add and re-commit**: after a hook fixes files, stage them again
+4. **Check for conflicts**: unstaged changes can conflict with a hook's fixes
 
 Common issues:
 
-- **Import sorting**: Let ruff/isort handle it
+- **Import sorting**: Let ruff handle it
 - **Formatting**: Let ruff format handle it
 - **Type errors**: Fix mypy errors before committing
 - **Trailing whitespace**: Auto-fixed by hooks
 
-mypy Errors
-~~~~~~~~~~~
+When mypy Reports Errors
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 If mypy reports type errors:
 
 1. Add missing type hints
-2. Use ``from __future__ import annotations`` at the top of files
+2. Keep ``from __future__ import annotations`` at the top of every file; ruff
+   adds it if it is missing
 3. Import types from ``typing`` module
 4. Use ``Any`` sparingly for truly dynamic types
 5. Check mypy documentation: https://mypy.readthedocs.io/
 
-Test Failures
-~~~~~~~~~~~~~
+When CI Fails but Local Checks Pass
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-If tests fail:
-
-1. **Read the error message and traceback**
-2. **Run the specific test** to isolate the issue
-3. **Use pytest verbosity**: ``pytest -vv`` for more detail
-4. **Check for environment issues** - ensure clean venv
-5. **Verify test data** - ensure test files are present
-
-CI Failures
-~~~~~~~~~~~
-
-If CI fails but tests pass locally:
+If CI fails but your local checks pass:
 
 1. **Check the CI logs** on GitHub
 2. **Look for platform-specific issues** (Windows vs Linux vs macOS)
 3. **Verify all dependencies** are in ``pyproject.toml`` and ``pixi.toml``
-4. **Run pre-commit**: ``pixi run pre-commit``
-5. **Test with pixi** to match CI environment: ``pixi run check-all``
+4. **Run the hooks**: ``pixi run pre-commit``
+5. **Run the same checks as CI**: ``pixi run -e py312 test-all`` and the
+   commands listed under "Continuous Integration" in :doc:`testing`
 
-Documentation Build Failures
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+For failing tests, see :doc:`testing`.
+
+When the Documentation Fails to Build
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 If documentation fails to build:
 
-1. **Check Sphinx warnings** - treat warnings as errors
-2. **Verify reStructuredText syntax** - check for formatting errors
-3. **Test locally**: ``pixi run docs-build``
-4. **Check for broken links** in documentation
-5. **Validate cross-references** to ensure they resolve
+1. **Check Sphinx warnings**: CI treats warnings as errors
+2. **Verify reStructuredText syntax**: ``rstcheck`` runs with the hooks
+3. **Test locally**: ``pixi run docs-build -W``
+4. **Check for broken links**: ``pixi run docs-linkcheck``
+5. **Validate cross-references**: ``docs-build`` runs Sphinx in nitpicky mode
+   (``-n``), so it warns on every reference that doesn't resolve
 
-Environment Issues
-~~~~~~~~~~~~~~~~~~
+When an Environment Is Broken
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 If you have dependency or environment issues:
 
@@ -476,7 +265,7 @@ If you have dependency or environment issues:
    .. code-block:: bash
 
       pixi clean
-      pixi install
+      pixi install --all
 
 2. **Update pixi**:
 
@@ -492,105 +281,124 @@ If you have dependency or environment issues:
       rm -rf docs/_build
       pixi clean cache
 
-Performance Tips
-----------------
+.. diataxis: reference
+.. status: implemented
 
-Faster Testing
-~~~~~~~~~~~~~~
+Environments and Tasks
+----------------------
 
-- Use ``pixi run test`` for quick tests (skips slow and pydot tests)
-- Run specific tests: ``pixi run test tests/test_specific.py``
-- After ``pixi install``, pytest is available for direct use when you need fine-grained control
-- Use pytest-xdist for parallel testing: ``pytest -n auto``
-- Use ``--lf`` to run last failed tests first: ``pytest --lf``
-
-Faster Linting
-~~~~~~~~~~~~~~
-
-- After ``pixi install``, ruff is available directly for very fast iteration
-- Use ``ruff check --fix`` for quick auto-fixes during development
-- Run full ``pixi run pre-commit`` before pushing to ensure all checks pass
-
-Editor Integration
-------------------
-
-VS Code
-~~~~~~~
-
-Recommended extensions:
-
-- Python (Microsoft)
-- Pylance
-- Ruff
-- mypy
-
-Recommended settings:
-
-.. code-block:: json
-
-   {
-     "python.linting.enabled": true,
-     "python.linting.ruffEnabled": true,
-     "python.formatting.provider": "ruff",
-     "python.linting.mypyEnabled": true,
-     "editor.formatOnSave": true
-   }
-
-PyCharm
-~~~~~~~
-
-Configure:
-
-1. Enable ruff as external tool
-2. Configure mypy as external tool
-3. Enable pytest as test runner
-4. Set up pre-commit as file watcher
-
-Best Practices
---------------
-
-Daily Workflow
-~~~~~~~~~~~~~~
-
-1. **Pull latest changes**: ``git pull origin main``
-2. **Create/switch to feature branch**: ``git checkout -b feat/my-feature``
-3. **Make small, focused changes**
-4. **Write tests as you go**
-5. **Run tests frequently**: ``pixi run test``
-6. **Commit often** with semantic messages
-7. **Run checks before pushing**: ``pixi run check``
-8. **Push and create PR** when ready
-
-Code Quality
+Environments
 ~~~~~~~~~~~~
 
-- Write simple, readable code over clever code
-- Add type hints to all functions
-- Write docstrings for public APIs
-- Test edge cases and error conditions
-- Keep functions small and focused
-- Avoid code duplication through refactoring
+``pixi.toml`` defines these environments:
 
-Git Hygiene
-~~~~~~~~~~~
+.. list-table::
+   :header-rows: 1
 
-- Commit frequently with logical changes
-- Write descriptive commit messages
-- Don't commit large files or secrets
-- Use ``.gitignore`` to exclude generated files
-- Keep branches up to date with main
+   * - Environment
+     - Contents
+   * - ``default``
+     - pyhs3 and its runtime dependencies
+   * - ``py312``, ``py313``, ``py314``
+     - Python 3.12, 3.13 or 3.14 with the test dependencies (pytest,
+       pytest-xdist, pyhf, scikit-hep-testdata, pydot and Graphviz; ROOT on
+       Linux only)
+   * - ``py312-jax``, ``py313-jax``, ``py314-jax``
+     - The matching test environment plus JAX (not available on Windows)
+   * - ``docs``
+     - Sphinx and its extensions, with JAX and plotting
+   * - ``dev``
+     - prek, pylint, mypy, ruff and the build tools, with JAX and plotting
 
-Getting Help
-------------
+Tasks
+~~~~~
 
-If you're stuck:
+``pixi task list`` prints the current list.
 
-- Check this guide and :doc:`CONTRIBUTING` guide
-- Review :doc:`testing` for testing questions
-- Read :doc:`architecture` to understand the codebase
-- Open a discussion on GitHub
-- Check tool documentation:
-  - pytest: https://docs.pytest.org/en/stable/
-  - mypy: https://mypy.readthedocs.io/en/stable/
-  - ruff: https://docs.astral.sh/ruff/
-  - sphinx: https://www.sphinx-doc.org/
+.. list-table::
+   :header-rows: 1
+
+   * - Task
+     - Environments
+     - Runs
+   * - ``test``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest -n auto -m 'not slow and not pydot'``
+   * - ``test-serial``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest -m 'not slow and not pydot'``
+   * - ``test-cov``
+     - ``py3xx``, ``py3xx-jax``
+     - ``test`` with ``--cov=pyhs3``, terminal and HTML reports
+   * - ``test-slow``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest --runslow``
+   * - ``test-pydot``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest --runpydot``
+   * - ``test-all``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest -n auto --runslow --runpydot --cov=pyhs3``
+   * - ``test-docstrings``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest --doctest-modules src/pyhs3``
+   * - ``test-docs``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest README.rst docs``
+   * - ``test-hs3suite``
+     - ``py3xx``, ``py3xx-jax``
+     - ``pytest tests/test_hs3testsuite.py -ra``
+   * - ``docs-build``
+     - ``docs``
+     - ``docs-fetch-root-tag``, then ``sphinx-build -n -T -b html docs docs/_build/html``
+   * - ``docs-fetch-root-tag``
+     - ``docs``
+     - Downloads the ROOT Doxygen tag file
+   * - ``docs-watch``
+     - ``docs``
+     - ``sphinx-autobuild`` with live reload, opening a browser
+   * - ``docs-serve``
+     - ``docs``
+     - ``docs-build``, then ``python -m http.server`` on the build
+   * - ``docs-linkcheck``
+     - ``docs``
+     - ``lychee docs/``
+   * - ``docs-clean``
+     - ``docs``
+     - Removes ``docs/_build``
+   * - ``docs-api``
+     - ``docs``
+     - ``sphinx-apidoc`` into ``docs/api/``
+   * - ``check-docstrings``
+     - ``docs``
+     - ``pydocstyle src/pyhs3/``
+   * - ``pre-commit``
+     - ``dev``
+     - ``prek run --all-files``
+   * - ``pre-commit-install``
+     - ``dev``
+     - ``prek install``
+   * - ``pre-commit-update``
+     - ``dev``
+     - ``prek update``
+   * - ``pylint``
+     - ``dev``
+     - ``pylint pyhs3``
+   * - ``build``
+     - ``dev``
+     - ``build-clean``, then ``python -m build``
+   * - ``build-check``
+     - ``dev``
+     - ``build``, then ``twine check --strict ./dist/*``
+   * - ``build-clean``
+     - ``dev``
+     - Removes ``build`` and ``dist``
+   * - ``lint``
+     - (composite)
+     - ``pre-commit`` and ``pylint``
+   * - ``check``
+     - (composite)
+     - ``lint`` and ``test``
+   * - ``check-all``
+     - (composite)
+     - ``lint`` and ``test-all``

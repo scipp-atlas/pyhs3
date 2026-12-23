@@ -1,12 +1,16 @@
 Testing Guide
 =============
 
-This guide covers how to write and run tests for pyhs3.
+This guide explains why pyhs3's tests look the way they do, how you run and
+write them, and the markers, coverage reports and CI checks that apply.
+
+.. diataxis: explanation
+.. status: implemented
 
 Testing Philosophy
 ------------------
 
-We follow Test-Driven Development (TDD) principles:
+pyhs3 is developed test first:
 
 1. **Write a failing test** that validates the desired functionality
 2. **Run the test** to confirm it fails as expected
@@ -17,31 +21,87 @@ We follow Test-Driven Development (TDD) principles:
 Test Requirements
 ~~~~~~~~~~~~~~~~~
 
-**NO EXCEPTIONS**: All projects MUST have:
+Every change that adds or changes behavior comes with three kinds of test:
 
 - Unit tests for individual components
 - Integration tests for component interactions
 - End-to-end tests with real data
 
-The only exception is if explicitly authorized to skip tests for a specific change.
+A change ships without tests only when a maintainer explicitly agrees to it
+for that change.
+
+Numerical results are checked against independent implementations where one
+exists: the HistFactory, modifier and interpolation tests compare with pyhf
+(for example ``tests/test_hifa_pyhf.py`` and
+``tests/test_histfactory_interpolations.py``), and the HS3TestSuite checks
+pyhs3 against reference values computed by RooFit (see
+`HS3TestSuite Conformance`_).
+
+Test Output Standards
+~~~~~~~~~~~~~~~~~~~~~
+
+Test output must be pristine to pass:
+
+- No unexpected warnings: ``pyproject.toml`` sets ``filterwarnings =
+  ["error"]``, so an unexpected warning fails the test that raises it
+- No error messages in logs, unless the test checks for them
+- All expected log messages are captured and tested
+
+Mocking Policy
+~~~~~~~~~~~~~~
+
+End-to-end tests never use mocks: they load real workspaces and call the real
+API. Unit tests may mock an external dependency, for example to simulate an
+optional package that isn't installed.
+
+.. diataxis: how-to
+.. status: implemented
 
 Running Tests
 -------------
 
+The test tasks live in the ``py312``, ``py313`` and ``py314`` pixi environments
+and their ``-jax`` variants (see "Environments" in :doc:`development`). Name
+the environment with ``-e``.
+
 Basic Test Execution
 ~~~~~~~~~~~~~~~~~~~~
 
-Run all tests using pytest:
+Run the quick tests, which skip the ``slow`` and ``pydot`` tests:
 
 .. code-block:: bash
 
-   pytest
+   pixi run -e py312 test
 
-Run tests with coverage reporting:
+Run the quick tests with a coverage report in the terminal and in
+``htmlcov/``:
 
 .. code-block:: bash
 
-   pytest --cov=pyhs3
+   pixi run -e py312 test-cov
+
+Run every test, including ``slow`` and ``pydot`` tests, with coverage:
+
+.. code-block:: bash
+
+   pixi run -e py312 test-all
+
+Pass extra arguments to pytest after the task name, for example to run one
+file or one test:
+
+.. code-block:: bash
+
+   pixi run -e py312 test tests/test_distributions.py -v
+   pixi run -e py312 test tests/test_distributions.py::TestProductDist
+   pixi run -e py312 test --lf  # rerun only the tests that failed last time
+
+Run the tests on another Python version by naming its environment, for example
+``-e py313`` or ``-e py314``. Run the tests that need JAX in a ``-jax``
+environment; the plain environments skip them:
+
+.. code-block:: bash
+
+   JAX_PLATFORMS=cpu pixi run -e py312-jax test
 
 Parallel Test Execution
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -51,49 +111,45 @@ The ``pixi`` test tasks (``test``, ``test-cov``, ``test-all``) run with
 
 .. code-block:: bash
 
-   pixi run test
+   pixi run -e py312 test
 
 Run the quick tests in a single process, or override the worker count:
 
 .. code-block:: bash
 
-   pixi run test-serial
-   pixi run test -n 4
-   pixi run test -n 0
+   pixi run -e py312 test-serial
+   pixi run -e py312 test -n 4
+   pixi run -e py312 test -n 0
 
-Workers share PyTensor's compile cache, so the first run after a clean cache
+Workers share PyTensor's compile cache (its ``compiledir``), so the first run after a clean cache
 compiles functions under a file lock and gains less from parallelism than later
 runs do.
+
+Running Doctests
+~~~~~~~~~~~~~~~~
+
+Run the doctests in the docstrings of ``src/pyhs3``, and the doctests in
+``README.rst`` and ``docs/``:
+
+.. code-block:: bash
+
+   pixi run -e py312 test-docstrings
+   JAX_PLATFORMS=cpu pixi run -e py312-jax test-docs
+
+Some documentation examples use JAX, so run ``test-docs`` in a ``-jax``
+environment.
 
 Using hatch
 ~~~~~~~~~~~
 
-Run tests using hatch:
+If you use hatch instead of pixi, its default environment installs the
+``test`` extra and defines two scripts. Run the tests, then the doctests in
+``src/pyhs3``:
 
 .. code-block:: bash
 
    hatch run test
-
-Run doctests:
-
-.. code-block:: bash
-
    hatch run doctest
-
-Using nox
-~~~~~~~~~
-
-Run tests across multiple Python versions:
-
-.. code-block:: bash
-
-   nox -s tests
-
-Run specific tests:
-
-.. code-block:: bash
-
-   nox -s tests -- tests/test_distributions.py
 
 HS3TestSuite Conformance
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -131,25 +187,53 @@ the tests, and update ``known_failures.json`` from the result. Do this in its
 own pull request, and review every check that changed between passing and
 failing.
 
-Test Organization
------------------
+Troubleshooting Test Runs
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Tests pass locally but fail in CI**
+   - Run ``pixi run pre-commit`` and fix what it reports
+   - Check the failing job's operating system and Python version in the CI
+     log, and rerun in the matching environment (for example ``-e py314``)
+   - Check that every new dependency is in ``pyproject.toml`` and
+     ``pixi.toml``
+
+**A test fails only under xdist**
+   - Rerun it with ``pixi run -e py312 test-serial`` to rule out an
+     interaction between workers
+
+**Coverage report shows a gap**
+   - Add tests for the lines listed as missing by ``test-cov``
+
+**Flaky tests**
+   - Seed every random number generator explicitly
+   - Avoid tests that depend on external services or timing
+
+.. diataxis: how-to
+.. status: implemented
+
+Writing Tests
+-------------
 
 Test File Structure
 ~~~~~~~~~~~~~~~~~~~
 
-Tests are organized in the ``tests/`` directory:
+Tests live in ``tests/``, one file per area of the code, with test workspaces
+in data directories next to them. For example:
 
 .. code-block:: text
 
    tests/
+   ├── conftest.py                # --runslow, --runpydot and the datadir fixture
    ├── test_distributions.py      # Unit tests for distributions
    ├── test_functions.py          # Unit tests for functions
-   ├── test_workspace.py          # Integration tests for workspaces
-   ├── test_histfactory.py        # Integration tests for HistFactory
-   ├── test_realworld.py          # End-to-end tests with real data
+   ├── test_workspace.py          # Workspace loading and validation
+   ├── test_histfactory.py        # HistFactory distributions
+   ├── test_realworld.py          # End-to-end tests with real workspaces
    └── test_histfactory/          # Test data directory
        ├── simplemodel_uncorrelated-background_hifa.json
        └── simplemodel_uncorrelated-background_hs3.json
+
+Put unit tests and integration tests in separate files.
 
 Test Naming Conventions
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -157,62 +241,6 @@ Test Naming Conventions
 - **Test files**: Must start with ``test_`` (e.g., ``test_distributions.py``)
 - **Test classes**: Use descriptive names (e.g., ``TestGaussianDistribution``, ``TestDiHiggsIssue41Workspace``)
 - **Test functions**: Must start with ``test_`` (e.g., ``test_gaussian_pdf_evaluation``)
-
-Test Markers
-------------
-
-We use pytest markers to categorize tests:
-
-slow
-~~~~
-
-Mark tests that take significant time to run:
-
-.. code-block:: python
-
-   import pytest
-
-
-   @pytest.mark.slow
-   def test_large_scale_optimization():
-       """Test that runs for several seconds."""
-       ...
-
-Run slow tests:
-
-.. code-block:: bash
-
-   pytest --runslow
-
-Skip slow tests (default):
-
-.. code-block:: bash
-
-   pytest
-
-pydot
-~~~~~
-
-Mark tests that require the pydot dependency:
-
-.. code-block:: python
-
-   import pytest
-
-
-   @pytest.mark.pydot
-   def test_graph_visualization():
-       """Test that requires pydot for graph rendering."""
-       ...
-
-Run pydot tests:
-
-.. code-block:: bash
-
-   pytest --runpydot
-
-Writing Tests
--------------
 
 Unit Tests
 ~~~~~~~~~~
@@ -223,8 +251,8 @@ Test individual components in isolation:
 
    from __future__ import annotations
 
-   import numpy as np
    import pytest
+   import pyhs3
    from pyhs3.distributions import GaussianDist
 
 
@@ -236,11 +264,11 @@ Test individual components in isolation:
            dist = GaussianDist(name="gauss", x="x", mean="mu", sigma="sigma")
            # Test implementation...
 
-       def test_gaussian_invalid_sigma(self):
-           """Test that negative sigma raises an error."""
-           with pytest.raises(ValueError, match="sigma must be positive"):
-               ...
-           # Test implementation...
+       def test_model_needs_a_target(self):
+           """Test that building a model without a target raises an error."""
+           ws = pyhs3.Workspace(metadata={"hs3_version": "0.3"})
+           with pytest.raises(ValueError):
+               ws.model()
 
 Integration Tests
 ~~~~~~~~~~~~~~~~~
@@ -283,28 +311,29 @@ Test interactions between components:
 End-to-End Tests
 ~~~~~~~~~~~~~~~~
 
-Test with real data and complete workflows:
+Test with real data and complete workflows. The ``datadir`` fixture
+(``tests/conftest.py``) copies the data directory named after the test module,
+for example ``tests/test_histfactory/`` for ``tests/test_histfactory.py``, into
+a temporary directory and returns its path, so the test doesn't depend on the
+working directory:
 
 .. code-block:: python
 
    from __future__ import annotations
 
-   import json
    import pyhs3
 
 
-   class TestRealWorldWorkspace:
+   # In tests/test_histfactory.py, so datadir copies tests/test_histfactory/
+   class TestSimpleModelUncorrelatedBackground:
        """End-to-end tests with real data."""
 
-       def test_histfactory_workspace_loading(self):
+       def test_histfactory_workspace_loading(self, datadir):
            """Test loading a real HistFactory workspace."""
-           with open(
-               "tests/test_histfactory/simplemodel_uncorrelated-background_hs3.json"
-           ) as f:
-               workspace_data = json.load(f)
-
-           ws = pyhs3.Workspace(**workspace_data)
-           model = ws.model(domain="default_domain")
+           ws = pyhs3.Workspace.load(
+               datadir / "simplemodel_uncorrelated-background_hs3.json"
+           )
+           model = ws.model("simPdf_obsData")
 
            # Validate against expected results
            assert model is not None
@@ -319,92 +348,28 @@ For integration and end-to-end tests:
 - **Store small test files** in ``tests/test_*/`` directories
 - **Never commit large files** to the repository
 
-Doctests
---------
+Marking Slow and pydot Tests
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-We support doctests in both code and documentation:
-
-In Code
-~~~~~~~
-
-Add doctests to docstrings:
+Mark a test that takes significant time to run with ``slow``, and a test that
+needs pydot and the Graphviz ``dot`` executable with ``pydot`` (see
+`Test Markers`_):
 
 .. code-block:: python
 
-   def calculate_nll(logpdf: float) -> float:
-       """Calculate negative log-likelihood from log PDF.
+   import pytest
 
-       Parameters
-       ----------
-       logpdf : float
-           The log probability density function value
 
-       Returns
-       -------
-       float
-           The negative log-likelihood (-2 * logpdf)
-
-       Examples
-       --------
+   @pytest.mark.slow
+   def test_large_scale_optimization():
+       """Test that runs for several seconds."""
        ...
 
-       """
-       return -2 * logpdf
 
-In Documentation
-~~~~~~~~~~~~~~~~
-
-Add code examples to ``.rst`` files with ``.. doctest::`` directive or in code blocks
-that are automatically tested.
-
-Run doctests:
-
-.. code-block:: bash
-
-   pytest --doctest-modules src/pyhs3
-   hatch run doctest
-
-Coverage Requirements
----------------------
-
-Test Coverage Goals
-~~~~~~~~~~~~~~~~~~~
-
-We aim for high test coverage:
-
-- **Overall coverage**: >85%
-- **Core modules**: >90%
-- **New code**: 100% coverage expected
-
-Viewing Coverage Reports
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-Generate and view HTML coverage report:
-
-.. code-block:: bash
-
-   pytest --cov=pyhs3 --cov-report=html
-   open htmlcov/index.html  # or start htmlcov/index.html on Windows
-
-View coverage in terminal:
-
-.. code-block:: bash
-
-   pytest --cov=pyhs3 --cov-report=term-missing
-
-Coverage is automatically reported in CI and uploaded to CodeCov.
-
-Test Output Standards
----------------------
-
-Clean Output
-~~~~~~~~~~~~
-
-**Test output must be pristine to pass.**
-
-- No unexpected warnings
-- No error messages in logs (unless explicitly tested)
-- All expected log messages should be captured and tested
+   @pytest.mark.pydot
+   def test_graph_visualization():
+       """Test that requires pydot for graph rendering."""
+       ...
 
 Capturing Expected Errors
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -424,9 +389,6 @@ If your code is expected to log errors, capture them in tests:
            ...
 
        assert "Expected error message" in caplog.text
-
-Testing Best Practices
-----------------------
 
 Fixtures
 ~~~~~~~~
@@ -458,7 +420,8 @@ Use pytest fixtures for common test setup:
 Parametrized Tests
 ~~~~~~~~~~~~~~~~~~
 
-Test multiple cases efficiently:
+Test multiple cases with one function. Compare floating-point results with a
+tolerance:
 
 .. code-block:: python
 
@@ -473,16 +436,15 @@ Test multiple cases efficiently:
            (-1.0, 2.83787706),
        ],
    )
-   def test_nll_values(value, expected):
-       """Test NLL calculation for various inputs."""
-       # Test implementation...
+   def test_twice_nll_values(value, expected):
+       """Test -2 log L of a unit Gaussian for various inputs."""
+       # Test implementation, comparing with pytest.approx(expected)...
 
 Mocking
 ~~~~~~~
 
-**Important**: We DO NOT use mocks in end-to-end tests. Always use real data and real APIs.
-
-For unit tests, mocking is acceptable when testing external dependencies:
+In a unit test, mock an external dependency with ``unittest.mock`` (see
+`Mocking Policy`_ for where mocks are not allowed):
 
 .. code-block:: python
 
@@ -495,49 +457,95 @@ For unit tests, mocking is acceptable when testing external dependencies:
            mock_func.return_value = 42
            # Test implementation...
 
+Writing Doctests
+~~~~~~~~~~~~~~~~
+
+Add examples to docstrings in the ``Examples`` section, written as ``>>>``
+lines with the expected output below them. For the function below, the
+section holds the line ``>>> calculate_nll(-0.5)`` followed by ``0.5``; the
+skeleton shows it as ``...`` because the doctest runner would otherwise run it
+as part of this page:
+
+.. code-block:: python
+
+   def calculate_nll(logpdf: float) -> float:
+       """Calculate the negative log-likelihood from a log PDF value.
+
+       Args:
+           logpdf: The log probability density function value.
+
+       Returns:
+           The negative log-likelihood, ``-logpdf``.
+
+       Examples:
+           ...
+       """
+       return -logpdf
+
+In ``docs/``, write examples as ``>>>`` lines inside a ``.. doctest::``
+directive. The doctest runner executes every ``>>>`` line of a ``.rst`` file,
+whatever directive holds it, and nothing else: a ``.. code-block::`` without
+``>>>`` lines is never run. ``.. testsetup::`` blocks are ignored by
+this runner, so write any setup as ``>>>`` lines too.
+
+.. diataxis: reference
+.. status: implemented
+
+Test Markers
+------------
+
+``pyproject.toml`` registers two markers and runs pytest with
+``--strict-markers``, so any other marker is an error. ``tests/conftest.py``
+skips marked tests unless you pass the matching option:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Marker
+     - Meaning
+     - Option that runs it
+   * - ``slow``
+     - Takes significant time to run
+     - ``--runslow`` (``test-slow``, ``test-all``)
+   * - ``pydot``
+     - Needs pydot and the Graphviz ``dot`` executable
+     - ``--runpydot`` (``test-pydot``, ``test-all``)
+
+Other pytest settings in ``pyproject.toml``: warnings are errors
+(``filterwarnings = ["error"]``), an unexpected pass of an ``xfail`` test fails
+(``xfail_strict = true``), and ``--strict-config`` rejects unknown settings.
+
+.. diataxis: reference
+.. status: implemented
+
+Coverage Requirements
+---------------------
+
+New code is expected to be covered by tests. No minimum coverage is enforced:
+neither ``pyproject.toml`` nor a Codecov configuration sets a threshold. CI
+uploads coverage and test results to Codecov for every ``Checks`` job.
+
+``test-cov`` writes a terminal report and an HTML report to ``htmlcov/``;
+open ``htmlcov/index.html`` to browse it.
+
+.. diataxis: reference
+.. status: implemented
+
 Continuous Integration
 ----------------------
 
-Our CI pipeline runs:
+``.github/workflows/ci.yml`` runs these jobs on every pull request and on
+pushes to ``main``:
 
-1. **Linting** via pre-commit hooks
-2. **Type checking** with mypy
-3. **Unit tests** across multiple Python versions
-4. **Coverage reporting** to CodeCov
-5. **Documentation build** to ensure docs compile
+- **Format**: ``pixi run pre-commit --hook-stage manual`` (ruff, mypy,
+  prettier, rstcheck and the other prek hooks) and ``pixi run pylint``
+- **Build package**: ``pixi run build-check``
+- **Checks**: ``test-all`` on Python 3.12, 3.13 and 3.14 on Linux and Windows,
+  and on Python 3.14 on macOS; a ``py314-jax`` job on Linux also runs
+  ``test-docs`` and ``test-docstrings``
+- **HS3TestSuite conformance**: ``test-hs3suite`` in ``py312`` against the
+  pinned suite (see `HS3TestSuite Conformance`_)
 
-All checks must pass before a PR can be merged.
-
-Troubleshooting
----------------
-
-Common Issues
-~~~~~~~~~~~~~
-
-**Tests pass locally but fail in CI**
-   - Ensure you've run ``pre-commit run --all-files``
-   - Check for platform-specific issues
-   - Verify all dependencies are specified
-
-**Coverage too low**
-   - Add tests for uncovered code paths
-   - Use ``pytest --cov=pyhs3 --cov-report=term-missing`` to see what's missing
-
-**Slow test suite**
-   - Mark slow tests with ``@pytest.mark.slow``
-   - Run only fast tests during development: ``pytest -m "not slow"``
-
-**Flaky tests**
-   - Investigate timing issues or race conditions
-   - Use fixed random seeds for reproducibility
-   - Avoid tests that depend on external services
-
-Getting Help
-~~~~~~~~~~~~
-
-If you're stuck:
-
-- Check CI logs for detailed error messages
-- Review similar tests in the codebase
-- Ask in GitHub discussions
-- Read pytest documentation: https://docs.pytest.org/
+``.github/workflows/docs.yml`` checks docstrings (``check-docstrings``), checks
+links (``docs-linkcheck``), builds the documentation with warnings as errors
+(``docs-build -W``) and deploys it to GitHub Pages.

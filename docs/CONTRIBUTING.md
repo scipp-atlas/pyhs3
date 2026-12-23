@@ -1,158 +1,86 @@
+<!-- diataxis: how-to -->
+<!-- status: implemented -->
+
 # Contributing to pyhs3
 
-We welcome contributions to pyhs3! This guide will help you get started with
-contributing to the project.
+Contributions to pyhs3 are welcome. Follow these steps to get a change from your
+fork into the project. Each step links to the page with the details.
 
 See the
 [Scientific Python Developer Guide](https://learn.scientific-python.org/development/)
 for a detailed description of best practices for developing scientific packages.
 
-## Getting Started
+## 1. Set Up
 
-### Prerequisites
-
-Before contributing, ensure you have:
-
-- Python 3.12 or higher
-- Git
-- A GitHub account
-
-### Quick Development
-
-The fastest way to start with development is to use nox. If you don't have nox,
-you can use `pipx run nox` to run it without installing, or `pipx install nox`.
-If you don't have pipx (pip for applications), then you can install with
-`pip install pipx` (the only case where installing an application with regular
-pip is reasonable). If you use macOS, then pipx and nox are both in brew, use
-`brew install pipx nox`.
-
-To use, run `nox`. This will lint and test using every installed version of
-Python on your system, skipping ones that are not installed. You can also run
-specific jobs:
-
-```console
-$ nox -s lint  # Lint only
-$ nox -s tests  # Python tests
-$ nox -s docs -- --serve  # Build and serve the docs
-$ nox -s build  # Make an SDist and wheel
-```
-
-Nox handles everything for you, including setting up a temporary virtual
-environment for each run.
-
-### Setting Up Your Development Environment Manually
-
-1. **Fork and clone the repository**
-
-   ```bash
-   git clone https://github.com/YOUR-USERNAME/pyhs3.git
-   cd pyhs3
-   ```
-
-2. **Create a development environment**
-
-   You can set up a development environment by running:
-
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-   pip install -e .[dev,test,docs]
-   ```
-
-   If you have the
-   [Python Launcher for Unix](https://github.com/brettcannon/python-launcher),
-   you can instead do:
-
-   ```bash
-   py -m venv .venv
-   py -m install -e .[dev]
-   ```
-
-3. **Set up pre-commit hooks**
-
-   You should prepare pre-commit, which will help you by checking that commits
-   pass required checks:
-
-   ```bash
-   pip install pre-commit  # or brew install pre-commit on macOS
-   pre-commit install  # Will install a pre-commit hook into the git repo
-   ```
-
-   You can also/alternatively run `pre-commit run` (changes only) or
-   `pre-commit run --all-files` to check even without installing the hook.
-
-## Code Standards
-
-### Code Style
-
-We follow strict code quality standards:
-
-- **Formatting**: We use `ruff format` for code formatting
-- **Linting**: We use `ruff check` for linting
-- **Type checking**: We use `mypy` for static type checking
-- **Docstring style**: We follow numpy-style docstrings checked with
-  `pydocstyle`
-
-All of these are enforced through pre-commit hooks.
-
-### Type Hints
-
-All code must include type hints. We enforce this through mypy with strict
-settings:
-
-```python
-from __future__ import annotations
-
-
-def calculate_logpdf(x: float, mean: float, sigma: float) -> float:
-    """Calculate log PDF of a Gaussian distribution."""
-    ...
-```
-
-### Testing
-
-All contributions must include tests. See [testing](testing.rst) for detailed
-information on writing and running tests.
-
-Quick testing commands:
+You need Git, a GitHub account and [pixi](https://pixi.prefix.dev/latest/).
 
 ```bash
-pytest  # Run all tests
-pytest --cov=pyhs3  # Run tests with coverage
+git clone https://github.com/YOUR-USERNAME/pyhs3.git
+cd pyhs3
+pixi install --all  # Every environment, each with pyhs3 in editable mode
+pixi run pre-commit-install  # Git hooks, run through prek
 ```
 
-### Documentation
+[Development](development.rst) lists the environments and tasks.
 
-- All public APIs must have docstrings
-- Update relevant documentation files when adding features
-- Use numpy-style docstrings
-
-You can build the docs using:
+Without pixi, use Python 3.12 or higher and install pyhs3 with its `dev`, `test`
+and `docs` extras:
 
 ```bash
-nox -s docs
+python -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+pip install -e .[dev,test,docs]
 ```
 
-You can see a preview with:
+This environment doesn't include ROOT, Graphviz, pytest-xdist or the linters.
+Install [prek](https://github.com/j178/prek) or pre-commit separately and run
+`prek install` or `pre-commit install` to set up the hooks.
+
+## 2. Make Your Change
+
+1. Create a branch named by the kind of change:
+   - `feat/feature-name` for new features
+   - `fix/bug-description` for bug fixes
+   - `docs/documentation-topic` for documentation changes
+   - `refactor/refactoring-description` for refactoring
+2. Write a failing test first, then the code that makes it pass. Every change
+   needs tests; [Testing](testing.rst) describes what kinds and how to write
+   them.
+3. Add type hints to new code and a Google-style docstring (`Args:`, `Returns:`,
+   `Raises:`) to every public class, function and method:
+
+   ```python
+   from __future__ import annotations
+
+
+   def calculate_logpdf(x: float, mean: float, sigma: float) -> float:
+       """Calculate log PDF of a Gaussian distribution."""
+       ...
+   ```
+
+4. Update the documentation the change affects.
+
+To add a distribution or function to pyhs3, follow the steps under "Extension
+Points" in [Architecture](architecture.rst).
+
+## 3. Check Your Change
+
+Run the main checks CI runs before you push:
 
 ```bash
-nox -s docs -- --serve
+pixi run -e py312 test  # Quick tests
+pixi run lint  # prek hooks (ruff, mypy, prettier, ...) and pylint
+pixi run check-docstrings  # Docstrings present
+pixi run docs-build -W  # Documentation, warnings as errors
 ```
 
-## Git Workflow
+CI also runs the slow and pydot tests on several Python versions and platforms;
+the Continuous Integration section of [Testing](testing.rst) lists every job.
 
-### Branch Naming
+## 4. Commit
 
-Create descriptive branch names:
-
-- `feat/feature-name` for new features
-- `fix/bug-description` for bug fixes
-- `docs/documentation-topic` for documentation changes
-- `refactor/refactoring-description` for refactoring
-
-### Commit Messages
-
-We use semantic commit messages:
+Write commit messages in the
+[Conventional Commits](https://www.conventionalcommits.org/) form:
 
 - `feat: add new distribution type`
 - `fix: correct parameter ordering in histogram`
@@ -162,35 +90,13 @@ We use semantic commit messages:
 - `style: format code with ruff`
 - `chore: update dependencies`
 
-Commits should be:
+Make each commit small and focused on one logical change, explain _why_ the
+change was made and not just _what_ changed, and commit often. Keep large files
+and secrets out of commits.
 
-- **Small and focused**: Each commit should represent a single logical change
-- **Well-described**: Explain _why_ the change was made, not just _what_ changed
-- **Frequent**: Commit often to track your progress
+## 5. Open a Pull Request
 
-## Pull Request Process
-
-1. **Create a WIP branch** for your work if you don't have an existing branch
-2. **Make your changes** following the code standards
-3. **Write tests** for your changes
-4. **Run the test suite** to ensure everything passes:
-
-   ```bash
-   nox -s tests
-   ```
-
-5. **Run linting** to check code quality:
-
-   ```bash
-   pre-commit run --all-files
-   ```
-
-6. **Update documentation** if needed
-7. **Commit your changes** with semantic commit messages
-8. **Push to your fork** and create a pull request
-9. **Respond to review feedback** promptly
-
-### Pull Request Guidelines
+Push to your fork and open a pull request:
 
 - Provide a clear description of what your PR does
 - Reference any related issues
@@ -198,36 +104,18 @@ Commits should be:
 - Ensure CI passes before requesting review
 - Keep PRs focused on a single feature or fix
 
-### Code Review
+During review, address every comment, push back with technical reasoning if you
+disagree, and keep the discussion patient and respectful.
 
-- Be patient and respectful during code review
-- Address all review comments
-- Push back with technical reasoning if you disagree
-- Don't take criticism personally - we're all learning
-
-## Where to Get Help
-
-If you need help:
+## Getting Help
 
 - Open a [discussion](https://github.com/scipp-atlas/pyhs3/discussions) for
   questions
 - Check existing [issues](https://github.com/scipp-atlas/pyhs3/issues) for
   similar problems
-- Read the [development](development.rst) guide for detailed workflow
-  information
 - Review the [architecture](architecture.rst) guide to understand the codebase
   structure
 
-## Community Guidelines
-
-Please read and follow our [Code of Conduct](CODE_OF_CONDUCT.md). We are
+Please read and follow the [Code of Conduct](CODE_OF_CONDUCT.md). The project is
 committed to providing a welcoming and inclusive environment for all
 contributors.
-
-## Additional Resources
-
-- [Testing Guide](testing.rst) - Comprehensive testing guide
-- [Development Guide](development.rst) - Development workflow and tools
-- [Architecture Overview](architecture.rst) - Codebase architecture overview
-- [Scientific Python Developer Guide](https://learn.scientific-python.org/development/) -
-  Detailed best practices

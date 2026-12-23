@@ -535,25 +535,86 @@ class TestDataDomainRange:
         assert "Analysis 'A2': data set 'd' gives axis 'x_obs'" in message
         assert "but domain 'dom2' gives it (-20.0, 10.0)" in message
 
-    def test_fixed_domain_axis_skipped(self):
-        """Pending upstream: https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/175"""
+    def test_fixed_domain_axis_rejected(self):
+        """A fixed domain axis for a variate with a data axis is invalid.
+
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/175
+        """
         spec = self._spec(
             {"name": "x_obs", "min": -10.0, "max": 10.0},
             {"name": "x_obs", "value": 1.0},
         )
-        assert Workspace(**spec).analyses is not None
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=r"Analysis 'A0': data set 'd' has axis 'x_obs', but domain 'dom0' fixes it",
+        ):
+            Workspace(**spec)
 
-    def test_categorical_axes_skipped(self):
-        """Pending upstream: https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176"""
-        spec = self._spec(
-            {"name": "x_obs", "min": -10.0, "max": 10.0},
-            {"name": "channel", "categories": ["SR", "CR", "VR"]},
+    @staticmethod
+    def _categorical_spec(data_categories: list, domain_axis: dict) -> dict:
+        """The Gaussian's data set with a ``channel`` axis, against one domain axis."""
+        spec = TestDataDomainRange._spec(
+            {"name": "x_obs", "min": -10.0, "max": 10.0}, domain_axis
         )
         spec["data"][0]["axes"].insert(
-            0, {"name": "channel", "categories": ["SR", "CR"]}
+            0, {"name": "channel", "categories": data_categories}
         )
         spec["data"][0]["entries"] = [["SR", 1.0], ["CR", 2.0]]
+        return spec
+
+    def test_same_categories_in_any_order_load(self):
+        """Categories are a set (HS3 v0.3 section 2.5), so order does not matter.
+
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176
+        """
+        spec = self._categorical_spec(
+            ["SR", "CR"], {"name": "channel", "categories": ["CR", "SR"]}
+        )
         assert Workspace(**spec).analyses is not None
+
+    def test_different_categories_rejected(self):
+        """Categorical axes give the same set of categories.
+
+        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176
+        """
+        spec = self._categorical_spec(
+            ["SR", "CR"], {"name": "channel", "categories": ["VR", "SR", "CR"]}
+        )
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=(
+                r"Analysis 'A0': data set 'd' gives axis 'channel' the range "
+                r"\['CR', 'SR'\], but domain 'dom0' gives it \['CR', 'SR', 'VR'\]"
+            ),
+        ):
+            Workspace(**spec)
+
+    def test_categorical_data_axis_against_continuous_domain_axis_rejected(self):
+        spec = self._categorical_spec(
+            ["SR", "CR"], {"name": "channel", "min": 0.0, "max": 1.0}
+        )
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=(
+                r"Analysis 'A0': data set 'd' gives axis 'channel' the range "
+                r"\['CR', 'SR'\], but domain 'dom0' gives it \(0\.0, 1\.0\)"
+            ),
+        ):
+            Workspace(**spec)
+
+    def test_continuous_data_axis_against_categorical_domain_axis_rejected(self):
+        spec = self._spec(
+            {"name": "x_obs", "min": -10.0, "max": 10.0},
+            {"name": "x_obs", "categories": ["SR", "CR"]},
+        )
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=(
+                r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range "
+                r"\(-10\.0, 10\.0\), but domain 'dom0' gives it \['CR', 'SR'\]"
+            ),
+        ):
+            Workspace(**spec)
 
     @pytest.mark.parametrize("name", ["L", "L_inline"], ids=["shadows", "unlisted"])
     def test_inline_likelihood_checked(self, name):

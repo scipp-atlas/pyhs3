@@ -7,13 +7,14 @@ including analysis configurations with parameters of interest and domains.
 
 from __future__ import annotations
 
-from typing import Annotated, cast
+from collections.abc import Iterable, Iterator
+from typing import Annotated, Any, cast
 
 from pydantic import Field, model_validator
 
 from pyhs3.axes import CategoricalAxis, FixedAxis
 from pyhs3.collections import NamedCollection, NamedModel
-from pyhs3.data import BinnedData, PointData, UnbinnedData
+from pyhs3.data import BinnedData, CombinedData, Datum, PointData, UnbinnedData
 from pyhs3.domains import Domain, Domains
 from pyhs3.likelihoods import Likelihood
 from pyhs3.parameter_points import ParameterSet
@@ -25,6 +26,25 @@ from pyhs3.typing.annotations import (
     FKValidator,
     make_fk_list_validator,
 )
+
+
+def _data_sets(
+    data: Iterable[Any], seen: set[int]
+) -> Iterator[PointData | UnbinnedData | BinnedData]:
+    """Each data set of ``data`` once, with a combined one replaced by its sub-data sets.
+
+    ``seen`` holds the ids of the data sets already given: inline data sets
+    may share a name, so a data set is told apart by identity.
+    """
+    for datum in data:
+        # Numbers given in-line are no data sets.
+        if not isinstance(datum, Datum) or id(datum) in seen:
+            continue
+        seen.add(id(datum))
+        if isinstance(datum, CombinedData):
+            yield from _data_sets([sub.target for sub in datum.components], seen)
+        elif isinstance(datum, PointData | UnbinnedData | BinnedData):
+            yield datum
 
 
 class Analysis(NamedModel):
@@ -85,25 +105,22 @@ class Analysis(NamedModel):
         with a data axis
         (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/175).
 
+        Every sub-data set of a combined data set is checked, also one whose
+        factor ``Workspace._factor_likelihood`` drops as identical to
+        another: identical factors agree only on their variates, so the
+        sub-data sets may give other axes different ranges.
+
         Args:
-            likelihood: The analysis's own likelihood with its combined
-                distributions factored (``Workspace._factor_likelihood``),
-                so its data include the sub-data sets of combined data.
+            likelihood: The analysis's own likelihood, with its data sets
+                and the components of its combined data sets resolved by the
+                workspace.
 
         Returns:
             One message per data axis and resolved domain that give the same
             variate different ranges, or where the domain fixes the variate.
         """
         errors: list[str] = []
-        # ids of the data sets checked: inline data sets may share a name
-        checked: set[int] = set()
-        for datum in likelihood.data or []:
-            # Numbers given in-line have no axes.
-            if not isinstance(datum, PointData | UnbinnedData | BinnedData):
-                continue
-            if id(datum) in checked:
-                continue
-            checked.add(id(datum))
+        for datum in _data_sets(likelihood.data or [], set()):
             for axis in datum.axes or []:
                 # An absent bound is an infinite one on both kinds of axis, and
                 # a binned axis gives its first and last edge. Categories are

@@ -226,10 +226,10 @@ class Workspace(BaseModel):
         except ValueError as exc:
             errors.append(str(exc))
         factorable: list[Likelihood] = []
-        # id of each listed likelihood -> its factored form, or None when its
-        # errors are reported already
-        factored_by_id: dict[int, Likelihood | None] = {
-            id(likelihood): None for likelihood in self.likelihoods or []
+        # id of each listed likelihood -> whether it factors; its errors are
+        # reported already when it does not
+        factors_by_id: dict[int, bool] = {
+            id(likelihood): False for likelihood in self.likelihoods or []
         }
         components_ok = len(errors) == count
         if components_ok:
@@ -244,7 +244,7 @@ class Workspace(BaseModel):
                     errors.append(str(exc))
                 else:
                     factorable.append(likelihood)
-                    factored_by_id[id(likelihood)] = factored
+                    factors_by_id[id(likelihood)] = True
 
         # Validate the constraints the HistFactory modifiers name, counted
         # on the likelihoods whose pairings are valid
@@ -257,7 +257,7 @@ class Workspace(BaseModel):
         if self.analyses is not None:
             for analysis in self.analyses:
                 self._resolve_analysis(
-                    analysis, factored_by_id, referenced_names, components_ok, errors
+                    analysis, factors_by_id, referenced_names, components_ok, errors
                 )
 
         if errors:
@@ -269,16 +269,16 @@ class Workspace(BaseModel):
     def _resolve_analysis(
         self,
         analysis: Analysis,
-        factored_by_id: dict[int, Likelihood | None],
+        factors_by_id: dict[int, bool],
         referenced_names: ReferencedNames,
         components_ok: bool,
         errors: list[str],
     ) -> None:
         """Resolve the fields of an analysis and check the data ranges of its likelihood.
 
-        A listed likelihood is checked in its factored form from
-        ``factored_by_id``. An inline likelihood is resolved and factored as
-        a listed one is, and is not factored when its references, the
+        A listed likelihood is checked when it factors, as ``factors_by_id``
+        records. An inline likelihood is resolved and factored as a listed
+        one is, is checked when it factors, and is not factored when its references, the
         components of the combined distributions and data sets
         (``components_ok`` false), or the components of its own combined
         distributions and data sets fail to resolve.
@@ -288,9 +288,9 @@ class Workspace(BaseModel):
         if len(errors) > count:
             return
         likelihood = cast(Likelihood, analysis.likelihood)
-        paired: Likelihood | None
-        if id(likelihood) in factored_by_id:
-            paired = factored_by_id[id(likelihood)]
+        if id(likelihood) in factors_by_id:
+            if not factors_by_id[id(likelihood)]:
+                return
         else:
             # An inline likelihood, factored as Workspace.model does
             self._resolve_likelihood_fields(likelihood, errors)
@@ -303,12 +303,11 @@ class Workspace(BaseModel):
             if len(errors) > count:
                 return
             try:
-                paired = self._factor_likelihood(likelihood, referenced_names)
+                self._factor_likelihood(likelihood, referenced_names)
             except (TypeError, ValueError) as exc:
                 errors.append(str(exc))
                 return
-        if paired is not None:
-            errors.extend(analysis.data_domain_range_errors(paired))
+        errors.extend(analysis.data_domain_range_errors(likelihood))
 
     def _resolve_fk_list(
         self,

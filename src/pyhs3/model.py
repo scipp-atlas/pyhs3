@@ -1386,7 +1386,7 @@ class Model:
         and parameters by building a complete dependency graph first, then evaluating
         in topological order.
         """
-        graph, constants_map, _ = build_dependency_graph(
+        graph, constants_map = build_dependency_graph(
             self.context.parameter_set, functions, distributions
         )
 

@@ -382,7 +382,7 @@ def _planning_inputs():
             },
         ]
     )
-    graph, _, _ = build_dependency_graph(
+    graph, _ = build_dependency_graph(
         ParameterSet(name="p", parameters=[]), functions, distributions
     )
     return graph, functions
@@ -437,7 +437,7 @@ class TestPlanFunctionFamilies:
                 }
             ]
         )
-        graph, _, _ = build_dependency_graph(
+        graph, _ = build_dependency_graph(
             ParameterSet(name="p", parameters=[]), functions, distributions
         )
         assert plan_families(graph, functions, ["g0"]) == []
@@ -558,7 +558,7 @@ class TestPlanFamiliesOfSeveralTypes:
                 }
             ]
         )
-        graph, _, _ = build_dependency_graph(
+        graph, _ = build_dependency_graph(
             ParameterSet(name="p", parameters=[]), functions, distributions
         )
         with caplog.at_level(logging.DEBUG, logger="pyhs3.networks"):

@@ -1015,7 +1015,7 @@ class Workspace(BaseModel):
         # model's graph reuses; like that graph (see Model), they carry no
         # creation tracebacks.
         with config.change_flags(traceback__limit=0):
-            graph, _, _ = build_dependency_graph(
+            graph, _ = build_dependency_graph(
                 parameterset,
                 self.functions or Functions(),
                 self.distributions or Distributions(),

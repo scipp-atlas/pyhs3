@@ -34,6 +34,18 @@ EXPECTED_STAGES_BY_CATEGORY = {
     "unsupported_distribution": "workspace_import",
     "unsupported_function": "workspace_import",
 }
+RESULTS_FILENAME = "hs3suite-results.json"
+SUMMARY_FILENAME = "hs3suite-summary.md"
+# Variables that would point ``git -C`` at a repository other than the one named.
+GIT_ROUTING_VARIABLES = frozenset(
+    (
+        "GIT_COMMON_DIR",
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_WORK_TREE",
+    )
+)
 
 # The fixtures (HS3TestSuite) and the runner (HS3TestSuiteCode) live in two
 # repositories, so the suite needs a checkout of each.
@@ -45,6 +57,13 @@ if suite_root_value is None or runner_root_value is None:
         "HS3 conformance suite",
         allow_module_level=True,
     )
+
+# Reports from an earlier run in a reused directory must not survive a run that
+# fails before it writes its own, such as on an invalid checkout below.
+stale_report_dir = os.environ.get("HS3TESTSUITE_REPORT_DIR")
+if stale_report_dir is not None:
+    for filename in (RESULTS_FILENAME, SUMMARY_FILENAME):
+        (Path(stale_report_dir) / filename).unlink(missing_ok=True)
 
 SUITE_ROOT = Path(suite_root_value).resolve()
 if not (SUITE_ROOT / "manifest.json").is_file():
@@ -62,6 +81,11 @@ def _git(root: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
+        env={
+            name: value
+            for name, value in os.environ.items()
+            if name not in GIT_ROUTING_VARIABLES
+        },
     )
     return completed.stdout.strip()
 
@@ -260,7 +284,7 @@ def _write_reports(results: list[CheckResult], error: str | None = None) -> None
         "summary": dict(sorted(counts.items())),
         "results": rows,
     }
-    with (report_dir / "hs3suite-results.json").open("w", encoding="utf-8") as stream:
+    with (report_dir / RESULTS_FILENAME).open("w", encoding="utf-8") as stream:
         json.dump(payload, stream, indent=2, sort_keys=True)
         stream.write("\n")
 
@@ -317,7 +341,7 @@ def _write_reports(results: list[CheckResult], error: str | None = None) -> None
             )
             + " |"
         )
-    (report_dir / "hs3suite-summary.md").write_text(
+    (report_dir / SUMMARY_FILENAME).write_text(
         "\n".join(lines) + "\n", encoding="utf-8"
     )
 

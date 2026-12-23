@@ -100,6 +100,24 @@ class PyHS3Backend:
             msg = f"reference point does not define scan parameters {undefined}"
             raise AssertionError(msg)
 
+        # A const parameter is baked into the graph, and the evaluator ignores
+        # values for anything that is not a graph input, so scanning it or
+        # moving it away from its baked value would silently have no effect.
+        input_names = {_graph_input_name(variable) for variable in inputs}
+        not_inputs = [name for name in scan_parameters if name not in input_names]
+        if not_inputs:
+            msg = f"scan parameters are not free inputs of the model: {not_inputs}"
+            raise AssertionError(msg)
+        overridden = sorted(
+            name
+            for name in model.context.const
+            if name in reference_point
+            and reference_point[name] != model.nominal_params[name]
+        )
+        if overridden:
+            msg = f"reference point overrides const parameters {overridden}"
+            raise AssertionError(msg)
+
         # Every scan point starts from the reference point, so the values of one
         # point never leak into the next.
         base_values = self._base_values(model, check, inputs)

@@ -14,6 +14,7 @@ def gauss_model():
     """Gaussian with a derived mean function and a literal (constant) sigma."""
     ws = pyhs3.Workspace(
         metadata={"hs3_version": "0.3"},
+        domains=[{"name": "default_domain", "type": "product_domain", "axes": []}],
         distributions=[
             {
                 "name": "gauss",
@@ -37,7 +38,7 @@ def gauss_model():
             }
         ],
     )
-    return ws.model(0, progress=False)
+    return ws.model(domain="default_domain", progress=False)
 
 
 class TestEntityType:
@@ -70,7 +71,7 @@ class TestEntityType:
 
         monkeypatch.setattr(model_module, "plan_families", recording_plan_families)
         ws = _family_workspace()
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
 
         assert family_names
         for name in family_names:
@@ -116,7 +117,7 @@ class TestEntityTypeAfterPruning:
                 }
             ],
         )
-        return ws.model(ws.likelihoods["L"], progress=False)
+        return ws.model(likelihood="L", progress=False)
 
     def test_kept_distribution_is_reported(self, pruned_model):
         assert pruned_model.entity_type("g") == "distribution"

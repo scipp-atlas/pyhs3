@@ -133,6 +133,7 @@ def _gaussian_workspace() -> pyhs3.Workspace:
     """A single Gaussian in ``x`` with mean ``mu``: no HistFactory channel."""
     return pyhs3.Workspace(
         metadata={"hs3_version": "0.3"},
+        domains=[{"name": "default_domain", "type": "product_domain", "axes": []}],
         distributions=[
             {
                 "name": "gauss",
@@ -157,7 +158,7 @@ def _gaussian_workspace() -> pyhs3.Workspace:
 @pytest.fixture
 def model():
     ws = _workspace()
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 class TestExpectedData:
@@ -211,13 +212,13 @@ class TestExpectedData:
 
     def test_unbinned_channel_is_skipped(self):
         ws = _workspace(gaussian=True)
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         expected = model.expected_data(mu=1.0, alpha=0.0)
         assert list(expected) == ["SR", "CR"]
 
     def test_model_without_histfactory_channel_raises(self):
         ws = _gaussian_workspace()
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="default_domain", progress=False)
         with pytest.raises(ValueError, match="no HistFactory channel"):
             model.expected_data(mu=0.0)
 
@@ -285,6 +286,6 @@ class TestSampleData:
 
     def test_model_without_histfactory_channel_raises(self):
         ws = _gaussian_workspace()
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="default_domain", progress=False)
         with pytest.raises(ValueError, match="no HistFactory channel"):
             model.sample_data(2, rng=np.random.default_rng(0), mu=0.0)

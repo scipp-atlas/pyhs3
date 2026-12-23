@@ -157,7 +157,7 @@ def unbatched(monkeypatch):
 
 def _model():
     ws = _workspace()
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 def _value_and_grad(model, point):

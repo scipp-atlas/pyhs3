@@ -1,5 +1,5 @@
 """
-Tests for ws.model(analysis) / ws.model(likelihood) — joint log-prob interface.
+Tests for ws.model(analysis) / ws.model(likelihood=...) — joint log-prob interface.
 """
 
 from __future__ import annotations
@@ -114,25 +114,25 @@ def _truncnorm_logpdf(
 
 def test_model_from_analysis_returns_model():
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     assert isinstance(model, Model)
 
 
 def test_model_from_analysis_auto_derives_domain():
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     # mean should be bounded to [-10, 10] (from analysis domain)
     assert "mean" in model.parameters
 
 
 def test_model_from_likelihood_returns_model():
     ws = _ws()
-    model = ws.model(ws.likelihoods["L"])
+    model = ws.model(likelihood="L")
     assert isinstance(model, Model)
 
 
 def test_model_from_likelihood_prefers_named_default_domain():
-    """ws.model(likelihood) uses default_domain before falling back to domains[0]."""
+    """ws.model(likelihood=...) uses default_domain before falling back to domains[0]."""
     ws = Workspace(
         **{
             **_WS_DICT,
@@ -157,14 +157,14 @@ def test_model_from_likelihood_prefers_named_default_domain():
         }
     )
 
-    model = ws.model(ws.likelihoods["L"], progress=False)
+    model = ws.model(likelihood="L", progress=False)
 
     assert model.context.domain.name == "default_domain"
 
 
 def test_model_legacy_int_still_works():
     ws = _ws()
-    model = ws.model(0)
+    model = ws.model(domain="main")
     assert isinstance(model, Model)
     assert set(model.distributions) == {"gauss1", "gauss2"}
 
@@ -180,7 +180,7 @@ def test_likelihood_model_prunes_unrelated_distribution_branch():
         }
     )
 
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     assert set(model.distributions) == {"gauss1"}
     assert "x_obs" in model.parameters
@@ -224,7 +224,7 @@ def test_likelihood_model_retains_aux_distribution_branch():
         }
     )
 
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     assert set(model.distributions) == {"gauss1", "gauss2"}
     assert "x_obs" in model.parameters
@@ -243,7 +243,7 @@ def test_model_from_analysis_no_init_has_no_starting_values():
         }
     )
     with pytest.raises(MissingInitialValueError, match="mean"):
-        ws.model(ws.analyses["A"], progress=False)
+        ws.model("A", progress=False)
 
 
 def test_model_from_analysis_no_parameter_points_raises():
@@ -259,7 +259,7 @@ def test_model_from_analysis_no_parameter_points_raises():
         }
     )
     with pytest.raises(ValueError, match="no parameter_points"):
-        ws.model(ws.analyses["A"], progress=False)
+        ws.model("A", progress=False)
 
 
 def test_model_from_analysis_unknown_init_raises():
@@ -278,7 +278,7 @@ def test_model_from_analysis_unknown_init_raises():
         }
     )
     with pytest.raises(ValueError, match="nonexistent_params"):
-        ws_bad.model(ws_bad.analyses["A"], progress=False)
+        ws_bad.model("A", progress=False)
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +324,7 @@ def test_model_from_analysis_unlisted_parameter_without_init_raises():
     with pytest.raises(
         WorkspaceValidationError, match=r"Analysis 'A' violates HS3 section 2\.7"
     ) as excinfo:
-        ws.model(ws.analyses["A"], progress=False)
+        ws.model("A", progress=False)
     assert "width" in str(excinfo.value)
     assert "no init" in str(excinfo.value)
 
@@ -333,13 +333,13 @@ def test_model_from_analysis_unlisted_parameter_not_const_in_init_raises():
     """Listing the parameter in the init point is not enough: it must be const there."""
     ws = _ws_with_unlisted_width({"init": "free_width"}, [_FREE_WIDTH])
     with pytest.raises(WorkspaceValidationError, match="width"):
-        ws.model(ws.analyses["A"], progress=False)
+        ws.model("A", progress=False)
 
 
 def test_model_from_analysis_unlisted_parameter_const_in_init():
     """A parameter that is const in the init point is valid and is not a free graph input."""
     ws = _ws_with_unlisted_width({"init": "fixed_width"}, [_FIXED_WIDTH])
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     inputs = {v.name for v in explicit_graph_inputs([model.log_prob]) if v.name}
     assert "width" not in inputs
     assert "mean" in inputs
@@ -348,7 +348,7 @@ def test_model_from_analysis_unlisted_parameter_const_in_init():
 def test_model_from_analysis_parameter_set_override_counts_as_referenced():
     """An explicit parameter_set replaces init as the referenced parameter point."""
     ws = _ws_with_unlisted_width({}, [_FREE_WIDTH, _FIXED_WIDTH])
-    model = ws.model(ws.analyses["A"], parameter_set="fixed_width", progress=False)
+    model = ws.model("A", parameter_set="fixed_width", progress=False)
     inputs = {v.name for v in explicit_graph_inputs([model.log_prob]) if v.name}
     assert "width" not in inputs
 
@@ -357,7 +357,7 @@ def test_model_from_analysis_unlisted_parameter_error_suggests_parameter_set():
     """The error names the parameter points in which every offending parameter is const."""
     ws = _ws_with_unlisted_width({}, [_FREE_WIDTH, _FIXED_WIDTH])
     with pytest.raises(WorkspaceValidationError) as excinfo:
-        ws.model(ws.analyses["A"], progress=False)
+        ws.model("A", progress=False)
     message = str(excinfo.value)
     assert "parameter_set='fixed_width'" in message
     assert "free_width" not in message
@@ -410,7 +410,7 @@ def test_model_from_analysis_suggestion_must_hold_every_unlisted_parameter_const
         }
     )
     with pytest.raises(WorkspaceValidationError) as excinfo:
-        ws.model(ws.analyses["A"], progress=False)
+        ws.model("A", progress=False)
     assert excinfo.value.parameters == ["shift"]
     assert excinfo.value.const_parameter_sets == ["both"]
     assert "only_shift" not in str(excinfo.value)
@@ -443,7 +443,7 @@ def test_model_from_analysis_free_parameter_missing_from_init_raises():
     """A free parameter with no starting value in init is an error at model construction."""
     ws = _ws_with_listed_sigma([{"name": "mean", "value": 2.0}])
     with pytest.raises(MissingInitialValueError, match="sigma") as excinfo:
-        ws.model(ws.analyses["A"], progress=False)
+        ws.model("A", progress=False)
     assert excinfo.value.parameters == ["sigma"]
     assert "init" in str(excinfo.value)
 
@@ -453,7 +453,7 @@ def test_model_from_analysis_complete_init_builds_and_compiles():
     ws = _ws_with_listed_sigma(
         [{"name": "mean", "value": 2.0}, {"name": "sigma", "value": 1.0}]
     )
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     nll = model.compile_nll(gradient=False)
     assert set(nll.parameter_names) == {"mean", "sigma"}
 
@@ -466,21 +466,15 @@ def test_model_from_analysis_const_parameter_needs_no_init_entry_beyond_const():
             {"name": "sigma", "value": 1.0, "const": True},
         ]
     )
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     assert model.compile_nll(gradient=False).parameter_names == ("mean",)
 
 
 def test_compile_nll_missing_starting_values_lists_all_names():
     """compile_nll names every free parameter lacking a starting value and points at parameter_set=."""
-    ws = _ws_with_listed_sigma(
-        [{"name": "mean", "value": 2.0}, {"name": "sigma", "value": 1.0}]
-    )
+    ws = _ws_with_listed_sigma([])
     # A model built from the likelihood with an empty parameter set has no values.
-    model = ws.model(
-        ws.likelihoods["L"],
-        parameter_set=ParameterSet(name="empty", parameters=[]),
-        progress=False,
-    )
+    model = ws.model(likelihood="L", parameter_set="init", progress=False)
     with pytest.raises(ValueError, match="parameter_set=") as excinfo:
         model.compile_nll(gradient=False)
     assert "mean" in str(excinfo.value)
@@ -514,7 +508,7 @@ def test_model_from_analysis_multi_domain_merges():
             ],
         }
     )
-    model = ws_multi.model(ws_multi.analyses["A"], progress=False)
+    model = ws_multi.model("A", progress=False)
     assert "mean" in model.context.bounds
     assert "sigma_nuis" in model.context.bounds
 
@@ -586,7 +580,7 @@ def test_log_prob_warns_for_weighted_data():
             ],
         }
     )
-    model = ws_w.model(ws_w.analyses["A"], progress=False)
+    model = ws_w.model("A", progress=False)
     with pytest.warns(UserWarning, match="weights"):
         _ = model.log_prob
 
@@ -615,7 +609,7 @@ def test_log_prob_raises_for_zero_total_weight(weights):
             ],
         }
     )
-    model = ws_w.model(ws_w.analyses["A"], progress=False)
+    model = ws_w.model("A", progress=False)
     with (
         pytest.warns(UserWarning, match="weights"),
         pytest.raises(ValueError, match="invalid total weight"),
@@ -647,7 +641,7 @@ def test_log_prob_raises_for_nonfinite_weight(weights):
             ],
         }
     )
-    model = ws_w.model(ws_w.analyses["A"], progress=False)
+    model = ws_w.model("A", progress=False)
     with (
         pytest.warns(UserWarning, match="weights"),
         pytest.raises(ValueError, match="invalid total weight"),
@@ -657,7 +651,7 @@ def test_log_prob_raises_for_nonfinite_weight(weights):
 
 def test_model_data_from_analysis():
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     d = model.data
     assert "x_obs" in d
     assert "y_obs" in d
@@ -667,7 +661,7 @@ def test_model_data_from_analysis():
 
 def test_model_nominal_params_from_analysis():
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     p = model.nominal_params
     assert "mean" in p
     assert p["mean"] == pytest.approx(2.0)
@@ -689,7 +683,7 @@ def test_model_free_params_excludes_const():
             ],
         }
     )
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
 
     # nominal_params includes const parameters
     assert "mean" in model.nominal_params
@@ -717,7 +711,7 @@ def test_model_free_params_excludes_observables():
             ],
         }
     )
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
 
     assert "x_obs" in model.nominal_params
     assert "x_obs" not in model.free_params
@@ -730,7 +724,7 @@ def test_model_free_params_excludes_observables():
 
 def test_model_data_raises_without_likelihood():
     ws = _ws()
-    model = ws.model(0)  # legacy, no likelihood
+    model = ws.model(domain="main")  # legacy, no likelihood
     with pytest.raises(RuntimeError, match="likelihood context"):
         _ = model.data
 
@@ -742,13 +736,13 @@ def test_model_data_raises_without_likelihood():
 
 def test_log_prob_is_tensor_variable():
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     assert hasattr(model.log_prob, "type")
 
 
 def test_log_prob_raises_without_likelihood():
     ws = _ws()
-    model = ws.model(0)
+    model = ws.model(domain="main")
     with pytest.raises(RuntimeError, match="likelihood context"):
         _ = model.log_prob
 
@@ -756,7 +750,7 @@ def test_log_prob_raises_without_likelihood():
 def test_log_prob_has_free_symbolic_inputs():
 
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     inputs = {v.name for v in explicit_graph_inputs([model.log_prob]) if v.name}
     # Both observables and parameters should be free symbolic inputs
     assert "mean" in inputs
@@ -773,7 +767,7 @@ def test_log_prob_matches_truncnorm():
     """Joint log-prob evaluated at workspace defaults matches scipy truncnorm."""
 
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
 
     inputs_map = {
         v.name: v for v in explicit_graph_inputs([model.log_prob]) if v.name is not None
@@ -795,7 +789,7 @@ def test_nll_is_minus_two_log_prob():
     """NLL = -2 * log_prob is correct."""
 
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     nll_expr = -2.0 * model.log_prob
 
     inputs_map = {
@@ -818,7 +812,7 @@ def test_log_prob_reusable_with_different_data():
     """Same Model evaluates correctly with different event data (same axis bounds)."""
 
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
 
     inputs_map = {
         v.name: v for v in explicit_graph_inputs([model.log_prob]) if v.name is not None
@@ -848,7 +842,7 @@ _skip_no_jax = pytest.mark.skipif(not _HAS_JAX, reason="JAX not installed")
 def test_log_prob_jaxify_evaluates():
 
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     jg = jaxify(model.log_prob)
     val = jg(**{k: jnp.array(v) for k, v in model.data.items()}, mean=jnp.float64(2.0))
     assert jnp.isfinite(val[0])
@@ -858,7 +852,7 @@ def test_log_prob_jaxify_evaluates():
 def test_nll_jaxify_matches_truncnorm():
 
     ws = _ws()
-    model = ws.model(ws.analyses["A"])
+    model = ws.model("A")
     nll = -2.0 * model.log_prob
     jg = jaxify(nll)
 
@@ -1014,7 +1008,7 @@ _WS_POINT: dict = {
 def test_log_prob_point_data_with_axes(mu, s):
     """Point data with axes evaluates the paired pdf at the point value."""
     ws = Workspace(**_WS_POINT)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     fn = pytensor.function(
         list(explicit_graph_inputs(model.log_prob)),
         model.log_prob,
@@ -1053,7 +1047,7 @@ def test_log_prob_point_data_without_axes_raises():
     ws = Workspace(
         **{**_WS_POINT, "data": [{"name": "obs", "type": "point", "value": 1.5}]}
     )
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     with pytest.raises(ValueError, match=r"'g'.*'obs'.*single variate.*axes"):
         _ = model.log_prob
 
@@ -1065,7 +1059,7 @@ def test_log_prob_inline_number_raises():
         **{**_WS_POINT, "likelihoods": [{**_WS_POINT["likelihoods"][0], "data": [1.5]}]}
     )
     assert ws.likelihoods["L"].data == [1.5]
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     with pytest.raises(ValueError, match=r"'g'.*in-line value 1\.5.*single variate"):
         _ = model.log_prob
 
@@ -1084,7 +1078,7 @@ class TestPureModel:
         )
 
     def test_builds_and_evaluates_its_distributions(self, ws):
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         # Without data, x is a parameter like mu and s.
         np.testing.assert_allclose(
             model.logpdf("g", x=np.array(1.5), mu=np.array(0.0), s=np.array(1.0)),
@@ -1093,7 +1087,7 @@ class TestPureModel:
 
     def test_log_prob_raises(self, ws):
         """It has no terms until data is paired with its distributions."""
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         with pytest.raises(RuntimeError, match=r"'L' is a pure model.*data"):
             _ = model.log_prob
 
@@ -1149,7 +1143,7 @@ def test_log_prob_point_data_as_auxiliary_measurement():
     )
     d = ws.likelihoods["L"].data_arrays()
     np.testing.assert_array_equal(d["alpha_obs"], [0.5])
-    model = ws.model(ws.likelihoods["L"], progress=False)
+    model = ws.model(likelihood="L", progress=False)
     inputs = {v.name: v for v in explicit_graph_inputs(model.log_prob)}
     fn = pytensor.function(list(inputs.values()), model.log_prob)
     # Observables are (N,) vectors, parameters are scalars.
@@ -1173,7 +1167,7 @@ def test_log_prob_point_data_as_auxiliary_measurement():
 def test_log_prob_binned_data_with_non_histfactory_dist_raises():
     """A continuous pdf paired with BinnedData has no defined likelihood in HS3."""
     ws = Workspace(**_WS_BINNED)
-    model = ws.model(ws.likelihoods["L"], progress=False)
+    model = ws.model(likelihood="L", progress=False)
     with pytest.raises(
         ValueError, match=r"'signal'.*'binned_obs'.*issues/93.*unbinned"
     ):
@@ -1203,7 +1197,7 @@ def test_log_prob_string_datum_skipped_returns_constant_zero():
 def test_log_prob_aux_distributions_contributes_to_log_prob():
     """aux_distributions present → those distribution values enter log_prob."""
     ws = Workspace(**_WS_AUX)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     lp_without_aux = model.log_prob  # would be different without "constraint"
 
     # Build a workspace identical except aux_distributions removed.
@@ -1215,7 +1209,7 @@ def test_log_prob_aux_distributions_contributes_to_log_prob():
             ],
         }
     )
-    model_no_aux = ws_no_aux.model(ws_no_aux.analyses["A"], progress=False)
+    model_no_aux = ws_no_aux.model("A", progress=False)
     lp_without_aux_expr = model_no_aux.log_prob
 
     inputs_with = {
@@ -1261,7 +1255,7 @@ def test_log_prob_weighted_data_sums_weighted_logpdf():
             ],
         }
     )
-    model = ws_w.model(ws_w.analyses["A"], progress=False)
+    model = ws_w.model("A", progress=False)
     with pytest.warns(UserWarning, match="weights"):
         lp_expr = model.log_prob
 
@@ -1360,7 +1354,7 @@ def test_log_prob_product_dist_is_a_plain_product_on_every_entry():
     enters N times.
     """
     ws = Workspace(**_WS_PRODUCT_CONSTRAINT)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
     shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
@@ -1382,7 +1376,7 @@ def test_log_prob_rejects_a_distribution_on_none_of_its_data_axes():
         ],
     }
     ws = Workspace(**ws_dict)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     with pytest.raises(ValueError, match=r"'constr_alpha'.*no axis of.*'data1'"):
         _ = model.log_prob
 
@@ -1413,7 +1407,7 @@ def test_log_prob_empty_product_contributes_nothing():
         ],
     }
     ws = Workspace(**ws_dict)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
     shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
@@ -1435,7 +1429,7 @@ def test_log_prob_term_listed_twice_enters_twice():
         ],
     }
     ws = Workspace(**ws_dict)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
     shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
@@ -1534,7 +1528,7 @@ def _extended_mixture_logprob(
 def test_log_prob_extended_mixture_includes_poisson_term():
     """Extended MixtureDist channel includes the -nu Poisson yield term."""
     ws = Workspace(**_WS_EXTENDED_MIXTURE)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     lp_expr = model.log_prob
 
     inputs_map = {
@@ -1552,7 +1546,7 @@ def test_log_prob_extended_mixture_includes_poisson_term():
 def test_log_prob_extended_mixture_depends_on_yield():
     """log_prob changes by -delta(nu) when only the total yield changes."""
     ws = Workspace(**_WS_EXTENDED_MIXTURE)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     lp_expr = model.log_prob
 
     inputs_map = {
@@ -1616,7 +1610,7 @@ def test_log_prob_product_extended_mixture_with_constraint():
         ],
     }
     ws = Workspace(**ws_dict)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     lp_expr = model.log_prob
 
     inputs_map = {
@@ -1716,7 +1710,7 @@ def test_log_prob_extended_mixture_far_tails_stays_finite():
     tautology.
     """
     ws = Workspace(**_WS_EXTENDED_MIXTURE_FAR_TAILS)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     # Each component's raw probability-space density underflows to exactly
     # 0.0 -- the condition that made the old pt.log(...) path return -inf.
@@ -1759,7 +1753,7 @@ def test_log_prob_has_no_structurally_duplicate_nodes():
         "sigma": 2.0,
     }
     ws = Workspace(**spec)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     log_prob = model.log_prob
 
     inputs = list(explicit_graph_inputs([log_prob]))
@@ -1806,7 +1800,7 @@ def test_identical_distributions_share_one_expression():
     second is an alias of the first and reuses its tensors.
     """
     ws = _two_summand_mixture({"x": "x_obs", "mean": "mean", "sigma": 1.0})
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     assert model.log_distributions["bkg"] is model.log_distributions["sig"]
     assert model.distributions["bkg"] is model.distributions["sig"]
@@ -1823,7 +1817,7 @@ def test_identical_distributions_share_one_expression():
 def test_distributions_differing_in_a_field_are_built_separately(bkg):
     """Any differing field (value or reference) means a separate expression."""
     ws = _two_summand_mixture(bkg)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
 
     assert model.log_distributions["bkg"] is not model.log_distributions["sig"]
 
@@ -1856,7 +1850,7 @@ def _extended_mixture_model(c_sig: float, c_bkg: float):
             parameter["value"] = c_bkg
     spec["domains"][0]["axes"][2]["min"] = -100.0
     ws = Workspace(**spec)
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     inputs = {v.name: v for v in explicit_graph_inputs([model.log_prob]) if v.name}
     fn = pytensor.function(list(inputs.values()), model.log_prob)
     return model, inputs, fn
@@ -1940,7 +1934,7 @@ def test_log_prob_extended_mixture_batched_and_scalar_coefficients():
     ws = Workspace(**json.loads(json.dumps(_WS_EXTENDED_MIXTURE)))
     ws.parameter_points["params"]["c_sig"].kind = pt.vector
     with pytest.warns(UserWarning, match="kind override vector"):
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
     inputs = {v.name: v for v in explicit_graph_inputs([model.log_prob]) if v.name}
     fn = pytensor.function(list(inputs.values()), model.log_prob)
     scan = np.array([10.0, 30.0, 55.0])
@@ -1969,7 +1963,7 @@ class TestLogProbBatchedShape:
     @staticmethod
     def _evaluate(spec: dict, values: dict[str, object]) -> np.ndarray:
         ws = Workspace(**json.loads(json.dumps(spec)))
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         inputs = [v for v in explicit_graph_inputs([model.log_prob]) if v.name]
         fn = pytensor.function(inputs, model.log_prob)
         return fn(**{**model.data, **model.nominal_params, **values})
@@ -1993,7 +1987,7 @@ class TestLogProbBatchedShape:
         point = next(iter(ws.parameter_points))
         point[name].kind = pt.vector
         with pytest.warns(UserWarning, match="kind override vector"):
-            model = ws.model(ws.analyses["A"], progress=False)
+            model = ws.model("A", progress=False)
         inputs = [v for v in explicit_graph_inputs([model.log_prob]) if v.name]
         fn = pytensor.function(inputs, model.log_prob)
 
@@ -2041,6 +2035,6 @@ class TestLogProbBatchedShape:
                 "version": "1.0.0",
             }
         )
-        model = ws.model(ws.analyses["meas"], progress=False)
+        model = ws.model("meas", progress=False)
 
         assert model.log_prob.type.ndim == 0

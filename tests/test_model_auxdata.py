@@ -119,7 +119,7 @@ SPEC_AUXDATA = {
 
 def spec_model() -> pyhs3.Model:
     ws = pyhs3.from_hifa(SPEC)
-    return ws.model(ws.analyses["meas"], progress=False)
+    return ws.model("meas", progress=False)
 
 
 def hs3_workspace(
@@ -198,7 +198,7 @@ def hs3_workspace(
 
 def hs3_model(*args: Any, **kwargs: Any) -> pyhs3.Model:
     ws = hs3_workspace(*args, **kwargs)
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 def normsys(name: str = "alpha") -> dict[str, Any]:
@@ -251,13 +251,13 @@ class TestFromHifa:
                 ],
             }
         )
-        model = ws.model(ws.analyses["meas"], progress=False)
+        model = ws.model("meas", progress=False)
         assert model.auxdata == {}
 
     def test_requires_a_likelihood(self):
         ws = hs3_workspace([normsys()], parameters={"alpha": 0.0})
         with pytest.raises(RuntimeError, match="likelihood"):
-            _ = ws.model(0, progress=False).auxdata
+            _ = ws.model(domain="main", progress=False).auxdata
 
 
 class TestAuxiliaryDistributions:
@@ -418,7 +418,7 @@ def test_product_factor_is_no_constraint_term():
     """A factor of a product is part of the paired density, not a constraint
     term of the likelihood (HS3 v0.3, section 2.4), so it has no auxdata."""
     ws = product_workspace()
-    model = ws.model(ws.analyses["A"], progress=False)
+    model = ws.model("A", progress=False)
     assert model.auxdata == {}
 
 
@@ -444,7 +444,7 @@ def spec_model_with_lumi_auxdata(auxdata: float) -> pyhs3.Model:
     spec = copy.deepcopy(SPEC)
     spec["measurements"][0]["config"]["parameters"][0]["auxdata"] = [auxdata]
     ws = pyhs3.from_hifa(spec)
-    return ws.model(ws.analyses["meas"], progress=False)
+    return ws.model("meas", progress=False)
 
 
 def log_poisson(k: np.ndarray, rate: np.ndarray) -> np.ndarray:
@@ -617,7 +617,7 @@ class TestCompiledAuxdataErrors:
                 ]
         spec["measurements"][0]["config"]["parameters"] = []
         ws = pyhs3.from_hifa(spec)
-        model = ws.model(ws.analyses["meas"], progress=False)
+        model = ws.model("meas", progress=False)
         with pytest.raises(ValueError, match="auxiliary data"):
             model.compile_nll(auxdata_inputs=True)
 

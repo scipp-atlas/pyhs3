@@ -164,8 +164,6 @@ class Model:
             distributions (dict[str, pytensor.tensor.variable.TensorVariable]): Symbolic distribution expressions.
             parameters (dict[str, pytensor.tensor.variable.TensorVariable]): Symbolic parameter variables.
             functions (dict[str, pytensor.tensor.variable.TensorVariable]): Computed function values.
-            modifiers (dict[str, pytensor.tensor.variable.TensorVariable]): HistFactory modifier terms
-                (normalization factors, shape systematics, and similar) discovered while building the graph.
             log_distributions (dict[str, pytensor.tensor.variable.TensorVariable]): Log-space expression for
                 each distribution, keyed by name; what :meth:`logpdf`/:meth:`logpdf_unsafe` evaluate.
             mode (str): PyTensor compilation mode.
@@ -201,7 +199,6 @@ class Model:
         self.parameters: dict[str, TensorVar] = {}
         self.functions: dict[str, TensorVar] = {}
         self.distributions: dict[str, TensorVar] = {}
-        self.modifiers: dict[str, TensorVar] = {}
         self.mode = mode
         # Compiled-function caches: one per output (probability-space vs
         # log-space), since each compiles a different expression down to its
@@ -1276,12 +1273,6 @@ class Model:
         """Build a function node by evaluating its symbolic expression."""
         return functions[node_name].expression(context)
 
-    def _build_modifier_node(
-        self, node_name: str, modifiers_map: dict[str, Any], context: Context
-    ) -> TensorVar:
-        """Build a modifier node by evaluating its symbolic expression."""
-        return cast(TensorVar, modifiers_map[node_name].expression(context))
-
     def _build_distribution_node(
         self, node_name: str, distributions: Distributions, context: Context
     ) -> TensorVar:
@@ -1395,7 +1386,7 @@ class Model:
         and parameters by building a complete dependency graph first, then evaluating
         in topological order.
         """
-        graph, constants_map, modifiers_map = build_dependency_graph(
+        graph, constants_map = build_dependency_graph(
             self.context.parameter_set, functions, distributions
         )
 
@@ -1512,6 +1503,12 @@ class Model:
                     )
                     progress_bar.advance(task)
                     continue
+                elif node_type == "modifier":
+                    # A modifier node only carries its parameters' edges in
+                    # the graph; its HistFactory prediction builds the
+                    # modifier's expression, so nothing reads one built here.
+                    progress_bar.advance(task)
+                    continue
                 elif node_type == "function":
                     family_built = family_outputs.pop(node_name, None)
                     built = (
@@ -1520,9 +1517,6 @@ class Model:
                         else family_built
                     )
                     self.functions[node_name] = built
-                elif node_type == "modifier":
-                    built = self._build_modifier_node(node_name, modifiers_map, context)
-                    self.modifiers[node_name] = built
                 else:  # node_type == "distribution"
                     # A family member's log-space expression is already
                     # recorded by _build_distribution_family.

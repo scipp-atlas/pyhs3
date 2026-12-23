@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from pyhs3 import Workspace
+from pyhs3.distributions.histfactory.modifiers import NormSysModifier
 from pyhs3.functions import Functions, HistFactoryFunction
 
 CODE4 = {"type": "mult", "in": "poly6", "out": "exp"}
@@ -111,5 +112,26 @@ def test_function_value_is_the_distributions_expected_data():
 def test_function_modifiers_are_graph_nodes():
     """The function's modifiers enter the dependency graph, as the distribution's do."""
     model = _workspace().model(domain="dom", parameter_set="pp", progress=False)
-    assert "SR_yields/1/0/normsys" in model.modifiers
-    assert "SR/1/0/normsys" in model.modifiers
+    assert model.entity_type("SR_yields/1/0/normsys") == "modifier"
+    assert model.entity_type("SR/1/0/normsys") == "modifier"
+
+
+def test_model_has_no_modifiers_attribute():
+    """A model exposes no per-modifier tensors: the predictions hold them."""
+    model = _workspace().model(domain="dom", parameter_set="pp", progress=False)
+    assert not hasattr(model, "modifiers")
+
+
+def test_normsys_expression_is_built_once_per_prediction(monkeypatch):
+    """Each normsys builds its interpolation once, inside its own prediction."""
+    calls: list[str] = []
+    expression = NormSysModifier.expression
+
+    def spy(self, context):
+        calls.append(self.name)
+        return expression(self, context)
+
+    monkeypatch.setattr(NormSysModifier, "expression", spy)
+    _workspace().model(domain="dom", parameter_set="pp", progress=False)
+    # One normsys in the histfactory function and one in the histfactory_dist.
+    assert calls == ["norm", "norm"]

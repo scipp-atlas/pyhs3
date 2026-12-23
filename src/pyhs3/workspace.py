@@ -142,9 +142,61 @@ class Workspace(BaseModel):
             DOCUMENT_HS3_VERSION.reset(token)
 
     def model_post_init(self, __context: Any, /) -> None:
-        """Check the global namespace, then resolve foreign key references."""
+        """Check the global namespace, then resolve foreign key references on the workspace's own copies."""
         self._check_global_namespace()
+        self._own_rebound_objects()
         self._resolve_foreign_keys()
+
+    def _own_rebound_objects(self) -> None:
+        """Replace the objects resolution rebinds with copies the workspace owns.
+
+        Resolution assigns objects to the fields of likelihoods and analyses,
+        and sets the target of each component of a combined distribution or
+        data set. The objects passed in can belong to the caller or to another
+        workspace, so the workspace resolves copies and loading, failed or not,
+        leaves the caller's objects as they were. A shallow copy is enough for
+        a likelihood or an analysis: resolution assigns new lists to their
+        fields and never changes a list in place. Nothing else is rebound, so
+        nothing else is copied.
+        """
+        # id of a passed-in object -> (that object, its copy). Holding the
+        # object keeps its id from being reused while copying; one object
+        # passed twice, such as a listed likelihood an analysis holds, gets one
+        # copy, so the analysis still holds the listed likelihood.
+        owned: dict[int, tuple[Any, Any]] = {}
+
+        def own(item: Any) -> Any:
+            if id(item) in owned:
+                return owned[id(item)][1]
+            copy: CombinedDist | CombinedData | Likelihood | Analysis
+            if isinstance(item, CombinedDist | CombinedData):
+                copy = item.model_copy(
+                    update={"components": [c.model_copy() for c in item.components]}
+                )
+            elif isinstance(item, Likelihood):
+                # An inline likelihood's own combined objects are resolved too
+                copy = item.model_copy(
+                    update={
+                        field: [own(ref) for ref in refs]
+                        for field in ("distributions", "aux_distributions", "data")
+                        if (refs := getattr(item, field)) is not None
+                    }
+                )
+            elif isinstance(item, Analysis):
+                copy = item.model_copy(update={"likelihood": own(item.likelihood)})
+            else:
+                return item
+            owned[id(item)] = (item, copy)
+            return copy
+
+        if self.distributions is not None:
+            self.distributions = Distributions([own(d) for d in self.distributions])
+        if self.data is not None:
+            self.data = Data([own(d) for d in self.data])
+        if self.likelihoods is not None:
+            self.likelihoods = Likelihoods([own(lk) for lk in self.likelihoods])
+        if self.analyses is not None:
+            self.analyses = Analyses([own(an) for an in self.analyses])
 
     def _check_global_namespace(self) -> None:
         """Require every name the document defines to be defined once.
@@ -302,8 +354,9 @@ class Workspace(BaseModel):
             if not factors_by_id[id(likelihood)]:
                 return
         else:
-            # An inline likelihood, factored as Workspace.model does
-            self._resolve_likelihood_fields(likelihood, errors)
+            # An inline likelihood, factored as Workspace.model does; it may
+            # carry objects the workspace does not list
+            self._resolve_likelihood_fields(likelihood, errors, keep_objects=True)
             if len(errors) > count or not components_ok:
                 return
             # Its own combined objects may be ones the workspace does not list
@@ -326,20 +379,34 @@ class Workspace(BaseModel):
         parent_label: str,
         entity_label: str,
         errors: list[str],
+        *,
+        keep_objects: bool = False,
     ) -> list[Any]:
-        """Resolve string references in a list against a named collection."""
+        """Resolve the references in a list against a named collection, by name.
+
+        A reference given as an object resolves by its name too, so the result
+        holds this workspace's objects even when the object came from another
+        workspace; names are unique across the document (HS3 v0.3, "Global
+        namespace"). ``keep_objects`` keeps object references as they are, for
+        an inline likelihood that carries its own objects. Numbers given
+        in-line in a likelihood's data are values, not references, and are
+        kept.
+        """
         resolved: list[Any] = []
         for ref in refs:
-            if isinstance(ref, str):
-                obj = collection.get(ref)
-                if obj is None:
-                    errors.append(
-                        f"{parent_label} references unknown {entity_label} '{ref}'"
-                    )
-                else:
-                    resolved.append(obj)
-            else:
+            if isinstance(ref, int | float) or (
+                keep_objects and not isinstance(ref, str)
+            ):
                 resolved.append(ref)
+                continue
+            name = ref if isinstance(ref, str) else ref.name
+            obj = collection.get(name)
+            if obj is None:
+                errors.append(
+                    f"{parent_label} references unknown {entity_label} '{name}'"
+                )
+            else:
+                resolved.append(obj)
         return resolved
 
     def _validate_histfactory_constraints(
@@ -734,9 +801,13 @@ class Workspace(BaseModel):
             raise ValueError(msg)  # noqa: TRY004
 
     def _resolve_likelihood_fields(
-        self, likelihood: Likelihood, errors: list[str]
+        self, likelihood: Likelihood, errors: list[str], *, keep_objects: bool = False
     ) -> None:
-        """Resolve foreign key fields on a Likelihood."""
+        """Resolve foreign key fields on a Likelihood.
+
+        ``keep_objects`` keeps the objects an inline likelihood carries
+        (:meth:`_resolve_fk_list`).
+        """
         # Resolve distributions into plain lists: a term listed twice enters
         # the likelihood twice (HS3 v0.3, section 2.4).
         if self.distributions is not None:
@@ -746,6 +817,7 @@ class Workspace(BaseModel):
                 f"Likelihood '{likelihood.name}'",
                 "distribution",
                 errors,
+                keep_objects=keep_objects,
             )
 
             if likelihood.aux_distributions is not None:
@@ -755,6 +827,7 @@ class Workspace(BaseModel):
                     f"Likelihood '{likelihood.name}'",
                     "aux_distribution",
                     errors,
+                    keep_objects=keep_objects,
                 )
         else:
             errors.append(
@@ -774,6 +847,7 @@ class Workspace(BaseModel):
                     f"Likelihood '{likelihood.name}'",
                     "data",
                     errors,
+                    keep_objects=keep_objects,
                 ),
             )
         else:

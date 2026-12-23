@@ -95,6 +95,42 @@ Run specific tests:
 
    nox -s tests -- tests/test_distributions.py
 
+HS3TestSuite Conformance
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The `HS3TestSuite <https://github.com/hep-statistics-serialization-standard/HS3TestSuite>`_
+holds HS3 documents with reference values computed by RooFit, and
+`HS3TestSuiteCode <https://github.com/hep-statistics-serialization-standard/HS3TestSuiteCode>`_
+holds the runner that checks a backend against them. ROOT doesn't run during
+these tests. The runner loads pyhs3 through ``tests/hs3testsuite_pyhs3_backend.py``.
+
+``tests/hs3testsuite/pin.json`` pins both: the fixtures by a tag such as
+``hs3-0.3-r1`` (a fixed revision that never moves) and its commit, and the
+runner by a commit. To run the pinned revision locally:
+
+.. code-block:: bash
+
+   git clone --branch hs3-0.3-r1 \
+       https://github.com/hep-statistics-serialization-standard/HS3TestSuite.git \
+       /tmp/hs3suite
+   git clone https://github.com/hep-statistics-serialization-standard/HS3TestSuiteCode.git \
+       /tmp/hs3suite-runner
+   git -C /tmp/hs3suite-runner checkout --detach 5ce0f48a9460199bbb3079ba793cb34606fcaecf
+   HS3TESTSUITE_ROOT=/tmp/hs3suite HS3TESTSUITE_RUNNER_ROOT=/tmp/hs3suite-runner \
+       pixi run -e py312 test-hs3suite
+
+Without both variables, ``tests/test_hs3testsuite.py`` is skipped. Each check of
+the suite is one test. A check listed in
+``tests/hs3testsuite/known_failures.json``, with its reason, is a strict
+expected failure: it fails the run if it starts passing, so the list stays
+current.
+
+To move to a newer tag, update ``pin.json``, the two checkout refs of the
+``hs3testsuite`` job in ``.github/workflows/ci.yml`` and the commands above, run
+the tests, and update ``known_failures.json`` from the result. Do this in its
+own pull request, and review every check that changed between passing and
+failing.
+
 Test Organization
 -----------------
 

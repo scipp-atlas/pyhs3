@@ -14,7 +14,7 @@ from pydantic import Field, model_validator
 
 from pyhs3.axes import CategoricalAxis, FixedAxis
 from pyhs3.collections import NamedCollection, NamedModel
-from pyhs3.data import BinnedData, CombinedData, Datum, PointData, UnbinnedData
+from pyhs3.data import BinnedData, CombinedData, PointData, UnbinnedData
 from pyhs3.domains import Domain, Domains
 from pyhs3.likelihoods import Likelihood
 from pyhs3.parameter_points import ParameterSet
@@ -38,12 +38,15 @@ def _data_sets(
     """
     for datum in data:
         # Numbers given in-line are no data sets.
-        if not isinstance(datum, Datum) or id(datum) in seen:
+        if (
+            not isinstance(datum, PointData | UnbinnedData | BinnedData | CombinedData)
+            or id(datum) in seen
+        ):
             continue
         seen.add(id(datum))
         if isinstance(datum, CombinedData):
             yield from _data_sets([sub.target for sub in datum.components], seen)
-        elif isinstance(datum, PointData | UnbinnedData | BinnedData):
+        else:
             yield datum
 
 

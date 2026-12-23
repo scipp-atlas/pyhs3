@@ -1,0 +1,11 @@
+{
+  "fixtures": {
+    "repository": "hep-statistics-serialization-standard/HS3TestSuite",
+    "tag": "hs3-0.3-r1",
+    "commit": "529b69bb26d6f38d6670359e56d89154ef00b66e"
+  },
+  "runner": {
+    "repository": "hep-statistics-serialization-standard/HS3TestSuiteCode",
+    "commit": "5ce0f48a9460199bbb3079ba793cb34606fcaecf"
+  }
+}

@@ -82,6 +82,13 @@ jobs:
         python-version: ["3.12", "3.13", "3.14"]
         runs-on: [ubuntu-latest, windows-latest, macos-15]
         variant: [default]
+        # macOS runners are scarce and often queue for a long time, so macOS
+        # runs only the newest Python.
+        exclude:
+          - runs-on: macos-15
+            python-version: "3.12"
+          - runs-on: macos-15
+            python-version: "3.13"
         include:
           # Default
           - python-version: "3.12"
@@ -140,3 +147,48 @@ jobs:
         uses: codecov/test-results-action@0fa95f0e1eeaafde2c782583b36b28ad0d8c77d3 # v1.2.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  hs3testsuite:
+    name: HS3TestSuite conformance (Python 3.12)
+    runs-on: ubuntu-latest
+    needs: [pre-commit]
+    permissions:
+      contents: read # checkout the repositories
+    env:
+      HS3TESTSUITE_ROOT: ${{ github.workspace }}/.hs3testsuite
+      HS3TESTSUITE_RUNNER_ROOT: ${{ github.workspace }}/.hs3testsuite-runner
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Keep both refs in sync with tests/hs3testsuite/pin.json.
+      - name: Check out pinned HS3TestSuite fixtures (hs3-0.3-r1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hep-statistics-serialization-standard/HS3TestSuite
+          ref: 529b69bb26d6f38d6670359e56d89154ef00b66e
+          path: .hs3testsuite
+          persist-credentials: false
+
+      - name: Check out pinned HS3TestSuite runner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hep-statistics-serialization-standard/HS3TestSuiteCode
+          ref: 5ce0f48a9460199bbb3079ba793cb34606fcaecf
+          path: .hs3testsuite-runner
+          persist-credentials: false
+
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.70.2
+          cache: true
+          cache-key: py312-${{ github.ref_name }}
+          cache-write:
+            ${{ github.event_name == 'push' && github.ref_name == 'main' }}
+          environments: py312
+
+      - name: Run HS3TestSuite conformance tests
+        run: pixi run -e py312 test-hs3suite

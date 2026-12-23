@@ -60,7 +60,7 @@ class TestCompiledFunctionFlags:
         reducing FAST_RUN overhead from ~11x to ~2x vs ROOT. This test
         prevents accidental regression to trust_input=False.
         """
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         # Force compilation by calling pdf once
         model.pdf_unsafe(
             "gauss", x=np.array(0.0), mu=np.array(0.0), sigma=np.array(1.0)
@@ -72,7 +72,7 @@ class TestCompiledFunctionFlags:
 
     def test_compiled_function_accepts_numpy_array_inputs(self, simple_workspace):
         """pdf_unsafe returns finite values when given numpy array inputs."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         # x is pt.scalar here; pass 0-d ndarrays (np.float64 is a numpy scalar,
         # not an ndarray, and would fail with trust_input=True).
         result = model.pdf_unsafe(
@@ -82,7 +82,7 @@ class TestCompiledFunctionFlags:
 
     def test_compiled_function_caches_across_calls(self, simple_workspace):
         """Second pdf_unsafe call reuses the cached compiled function object."""
-        model = simple_workspace.model(0)
+        model = simple_workspace.model(domain="default_domain")
         model.pdf_unsafe(
             "gauss", x=np.asarray(0.0), mu=np.asarray(0.0), sigma=np.asarray(1.0)
         )

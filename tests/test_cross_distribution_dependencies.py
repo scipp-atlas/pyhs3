@@ -71,7 +71,7 @@ def test_cross_distribution_parameter_sharing():
             },
         ],
         "functions": [],
-        "domains": [],
+        "domains": [{"name": "default_domain", "type": "product_domain", "axes": []}],
         "measurements": [
             {
                 "distributions": ["model_singlechannel"],
@@ -84,7 +84,7 @@ def test_cross_distribution_parameter_sharing():
 
     # Create workspace and model
     ws_pyhs3 = pyhs3.Workspace(**test_workspace_data)
-    model = ws_pyhs3.model(0)
+    model = ws_pyhs3.model(domain="default_domain")
 
     # Verify model was created successfully (no circular dependencies)
     assert len(model.parameters) == 7
@@ -165,7 +165,7 @@ def test_histfactory_modifier_unique_naming():
             }
         ],
         "functions": [],
-        "domains": [],
+        "domains": [{"name": "default_domain", "type": "product_domain", "axes": []}],
         "measurements": [
             {
                 "distributions": ["model_test"],
@@ -178,7 +178,7 @@ def test_histfactory_modifier_unique_naming():
 
     # Should build successfully without circular dependencies
     ws_pyhs3 = pyhs3.Workspace(**test_workspace_data)
-    model = ws_pyhs3.model(0)
+    model = ws_pyhs3.model(domain="default_domain")
 
     # Verify no circular dependencies by successful model creation
     assert len(model.parameters) == 3  # should be Lumi, mu, data

@@ -55,9 +55,8 @@ def test_rf501_simultaneouspdf(datadir):
     )
 
     model = workspace.model(
-        0,
-        parameter_set=workspace.parameter_points["default_values"],
-        domain=workspace.domains["default_domain"],
+        parameter_set="default_values",
+        domain="default_domain",
     )
 
     physicspdfval = model.pdf(
@@ -88,9 +87,8 @@ def test_rf501_manual(datadir):
     )
 
     model = workspace.model(
-        0,
-        parameter_set=workspace.parameter_points["default_values"],
-        domain=workspace.domains["default_domain"],
+        parameter_set="default_values",
+        domain="default_domain",
     )
 
     scalarranges = workspace.domains["default_domain"]
@@ -197,9 +195,8 @@ def test_combine_long_exercise_logpdf_evaluation(datadir):
     )
 
     model = workspace.model(
-        0,
-        parameter_set=workspace.parameter_points["default_values"],
-        domain=workspace.domains["default_domain"],
+        parameter_set="default_values",
+        domain="default_domain",
     )
 
     # Get default parameter values

@@ -82,7 +82,7 @@ def _model(observations: dict[str, np.ndarray] | None = None) -> pyhs3.Model:
         if observations is not None:
             observation["data"] = observations[key].tolist()
     ws = pyhs3.from_hifa(spec)
-    return ws.model(ws.analyses["meas"], progress=False)
+    return ws.model("meas", progress=False)
 
 
 @pytest.fixture
@@ -117,12 +117,12 @@ class TestObservedData:
 
     def test_no_binned_channel(self):
         ws = _unbinned_workspace()
-        assert ws.model(ws.analyses["A"], progress=False).observed_data == {}
+        assert ws.model("A", progress=False).observed_data == {}
 
     def test_requires_a_likelihood(self):
         ws = _unbinned_workspace()
         with pytest.raises(RuntimeError, match="likelihood"):
-            _ = ws.model(0, progress=False).observed_data
+            _ = ws.model(domain="main", progress=False).observed_data
 
 
 class TestSwappedData:
@@ -247,6 +247,6 @@ class TestSwappedDataErrors:
 
     def test_no_binned_channel(self):
         ws = _unbinned_workspace()
-        model = ws.model(ws.analyses["A"], progress=False)
+        model = ws.model("A", progress=False)
         with pytest.raises(ValueError, match="binned"):
             model.compile_nll(data_inputs=True)

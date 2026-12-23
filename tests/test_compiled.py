@@ -75,7 +75,7 @@ def _reference_nll(mu: float, sigma: float) -> float:
 @pytest.fixture
 def model():
     ws = _workspace()
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 class TestCompiledNLLInterface:
@@ -117,7 +117,7 @@ class TestCompiledNLLInterface:
         ws = _workspace()
         for name in ("mu", "sigma"):
             ws.parameter_points["init"][name].const = True
-        nll = ws.model(ws.analyses["A"], progress=False).compile_nll()
+        nll = ws.model("A", progress=False).compile_nll()
         empty = np.array([])
 
         value, grad = nll.value_and_grad(empty)
@@ -234,7 +234,7 @@ class TestCompiledNLLModelMode:
 
     def test_model_mode_is_used(self, compile_modes):
         ws = _workspace()
-        model = ws.model(ws.analyses["A"], progress=False, mode="FAST_COMPILE")
+        model = ws.model("A", progress=False, mode="FAST_COMPILE")
 
         model.compile_nll()
 
@@ -249,7 +249,7 @@ class TestCompiledNLLModelMode:
 
     def test_explicit_mode_overrides_the_model_mode(self, compile_modes):
         ws = _workspace()
-        model = ws.model(ws.analyses["A"], progress=False, mode="FAST_COMPILE")
+        model = ws.model("A", progress=False, mode="FAST_COMPILE")
 
         model.compile_nll(mode="FAST_RUN")
 
@@ -257,7 +257,7 @@ class TestCompiledNLLModelMode:
 
     def test_fuse_uses_the_fused_default_mode(self, compile_modes):
         ws = _workspace()
-        model = ws.model(ws.analyses["A"], progress=False, mode="FAST_COMPILE")
+        model = ws.model("A", progress=False, mode="FAST_COMPILE")
 
         model.compile_nll(fuse=True)
 
@@ -270,13 +270,13 @@ class TestCompiledNLLErrors:
         ws = _workspace()
         ws.parameter_points["init"]["mu"].kind = pt.vector
         with pytest.warns(UserWarning, match="kind override vector"):
-            model = ws.model(ws.analyses["A"], progress=False)
+            model = ws.model("A", progress=False)
         with pytest.raises(ValueError, match="mu"):
             model.compile_nll()
 
     def test_requires_a_likelihood(self):
         ws = _workspace()
-        model = ws.model(0, progress=False)
+        model = ws.model(domain="main", progress=False)
         with pytest.raises(RuntimeError, match="likelihood"):
             model.compile_nll()
 
@@ -284,11 +284,11 @@ class TestCompiledNLLErrors:
 class TestCompiledNLLCache:
     def test_cache_round_trip(self, tmp_path):
         ws = _workspace()
-        first = ws.model(ws.analyses["A"], progress=False).compile_nll(cache=tmp_path)
+        first = ws.model("A", progress=False).compile_nll(cache=tmp_path)
         assert not first.from_cache
         assert len(list(tmp_path.iterdir())) == 1
 
-        second = ws.model(ws.analyses["A"], progress=False).compile_nll(cache=tmp_path)
+        second = ws.model("A", progress=False).compile_nll(cache=tmp_path)
 
         assert second.from_cache
         x = first.to_vector({"mu": 0.7, "sigma": 1.4})
@@ -297,16 +297,12 @@ class TestCompiledNLLCache:
 
     def test_cache_key_depends_on_options_and_model(self, tmp_path):
         ws = _workspace()
-        ws.model(ws.analyses["A"], progress=False).compile_nll(cache=tmp_path)
-        ws.model(ws.analyses["A"], progress=False).compile_nll(
-            cache=tmp_path, gradient=False
-        )
-        ws.model(ws.analyses["A"], progress=False).compile_nll(
-            cache=tmp_path, fuse=True
-        )
+        ws.model("A", progress=False).compile_nll(cache=tmp_path)
+        ws.model("A", progress=False).compile_nll(cache=tmp_path, gradient=False)
+        ws.model("A", progress=False).compile_nll(cache=tmp_path, fuse=True)
         other = _workspace()
         other.parameter_points["init"]["sigma"].const = True
-        other.model(other.analyses["A"], progress=False).compile_nll(cache=tmp_path)
+        other.model("A", progress=False).compile_nll(cache=tmp_path)
 
         assert len(list(tmp_path.iterdir())) == 4
 
@@ -317,7 +313,7 @@ class TestCompiledNLLCacheLocations:
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
         ws = _workspace()
 
-        nll = ws.model(ws.analyses["A"], progress=False).compile_nll(cache=True)
+        nll = ws.model("A", progress=False).compile_nll(cache=True)
 
         assert not nll.from_cache
         assert len(list((tmp_path / "pyhs3").iterdir())) == 1
@@ -333,12 +329,8 @@ class TestCompiledNLLCacheLocations:
         """A named mode and a Mode object each get a reusable cache entry."""
         mode = default_nll_mode(fuse=True) if mode is None else mode
         ws = _workspace()
-        first = ws.model(ws.analyses["A"], progress=False).compile_nll(
-            cache=tmp_path, mode=mode
-        )
-        second = ws.model(ws.analyses["A"], progress=False).compile_nll(
-            cache=tmp_path, mode=mode
-        )
+        first = ws.model("A", progress=False).compile_nll(cache=tmp_path, mode=mode)
+        second = ws.model("A", progress=False).compile_nll(cache=tmp_path, mode=mode)
 
         assert (first.from_cache, second.from_cache) == (False, True)
         assert len(list(tmp_path.iterdir())) == 1
@@ -354,7 +346,7 @@ class TestCompiledNLLCacheLocations:
         ws = _workspace()
 
         with pytest.raises(RuntimeError, match="cannot pickle"):
-            ws.model(ws.analyses["A"], progress=False).compile_nll(cache=tmp_path)
+            ws.model("A", progress=False).compile_nll(cache=tmp_path)
 
         assert list(tmp_path.iterdir()) == []
 
@@ -386,7 +378,7 @@ def _poi_model(pois: list[str], **const: bool):
     ws.analyses["A"].parameters_of_interest = pois
     for name, flag in const.items():
         ws.parameter_points["init"][name].const = flag
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 class TestCompiledNLLParametersOfInterest:
@@ -446,7 +438,7 @@ def _const_model(**const: float):
     for name, value in const.items():
         ws.parameter_points["init"][name].value = value
         ws.parameter_points["init"][name].const = True
-    return ws.model(ws.analyses["A"], progress=False)
+    return ws.model("A", progress=False)
 
 
 class TestCompiledNLLFixed:
@@ -657,7 +649,7 @@ class TestCompiledNLLHessian:
         ws = _workspace()
         for name in ("mu", "sigma"):
             ws.parameter_points["init"][name].const = True
-        nll = ws.model(ws.analyses["A"], progress=False).compile_nll()
+        nll = ws.model("A", progress=False).compile_nll()
 
         assert nll.hessian(np.array([])).shape == (0, 0)
 
@@ -680,12 +672,12 @@ class TestCompiledNLLHessian:
 
     def test_cache_round_trip(self, tmp_path, monkeypatch):
         ws = _workspace()
-        first = ws.model(ws.analyses["A"], progress=False).compile_nll(cache=tmp_path)
+        first = ws.model("A", progress=False).compile_nll(cache=tmp_path)
         x = first.to_vector({"mu": 0.7, "sigma": 1.4})
         expected = first.hessian(x)
         assert len(list(tmp_path.glob("hessian-*"))) == 1
 
-        second = ws.model(ws.analyses["A"], progress=False).compile_nll(cache=tmp_path)
+        second = ws.model("A", progress=False).compile_nll(cache=tmp_path)
         # A cache hit loads the Hessian instead of building it.
         monkeypatch.setattr(compiled_module, "jacobian", None)
 

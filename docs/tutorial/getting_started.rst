@@ -66,12 +66,12 @@ container:
 Build and inspect the model
 ----------------------------
 
-Call ``ws.model(0)`` to build a :class:`~pyhs3.Model` from the workspace's
-first domain and first parameter set:
+Call :meth:`~pyhs3.Workspace.model` with the names of a domain and a parameter
+set to build a :class:`~pyhs3.Model` of the whole workspace:
 
 .. doctest:: getting-started
 
-   >>> model = ws.model(0)
+   >>> model = ws.model(domain="default_domain", parameter_set="default_values")
    <BLANKLINE>
    >>> print(model)  # doctest: +ELLIPSIS
    Model(

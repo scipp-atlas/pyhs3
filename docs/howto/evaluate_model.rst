@@ -22,9 +22,20 @@ density (or log-density) values at one or more parameter points.
     ...             "sigma": "sigma",
     ...         }
     ...     ],
+    ...     "domains": [
+    ...         {
+    ...             "name": "default_domain",
+    ...             "type": "product_domain",
+    ...             "axes": [
+    ...                 {"name": "x", "min": -5.0, "max": 5.0},
+    ...                 {"name": "mu", "min": -2.0, "max": 2.0},
+    ...                 {"name": "sigma", "min": 0.1, "max": 3.0},
+    ...             ],
+    ...         }
+    ...     ],
     ... }
     >>> ws = pyhs3.Workspace(**workspace_json)
-    >>> model = ws.model(0, progress=False)
+    >>> model = ws.model(domain="default_domain", progress=False)
 
 Choose the type-safe or convenience API
 ------------------------------------------
@@ -75,7 +86,8 @@ Evaluate at many points at once
 
 By default, a parameter compiles as a scalar tensor and only accepts a
 single value per call. To evaluate at many points in one call, mark the
-parameter as a vector *before* building the model:
+parameter as a vector with ``kind`` in a parameter point of the workspace
+*before* building the model:
 
 .. doctest::
 
@@ -86,7 +98,7 @@ parameter as a vector *before* building the model:
     ...         {
     ...             "name": "defaults",
     ...             "parameters": [
-    ...                 {"name": "x", "value": 0.0},
+    ...                 {"name": "x", "value": 0.0, "kind": pt.vector},
     ...                 {"name": "mu", "value": 0.0},
     ...                 {"name": "sigma", "value": 1.0},
     ...             ],
@@ -94,12 +106,10 @@ parameter as a vector *before* building the model:
     ...     ],
     ... )
     >>> ws_vec = pyhs3.Workspace(**workspace_json_with_params)
-    >>> parameterset = ws_vec.parameter_points[0]
-    >>> parameterset["x"].kind = pt.vector
     >>> import warnings
     >>> with warnings.catch_warnings(record=True) as w:
     ...     warnings.simplefilter("always")
-    ...     vec_model = ws_vec.model(0, parameter_set=parameterset)
+    ...     vec_model = ws_vec.model(domain="default_domain", parameter_set="defaults")
     ...     print(w[0].message)
     ...
     <BLANKLINE>
@@ -123,8 +133,8 @@ Evaluate a joint likelihood for a fit
 
 ``pdf``/``logpdf`` evaluate one distribution at a time. Fitting needs the
 joint log-likelihood across every channel and constraint term at once — for
-that, build the model from an ``Analysis`` or ``Likelihood`` instead of a
-plain domain index, which exposes ``model.log_prob``, ``model.data``, and
+that, build the model from an analysis or a likelihood instead of a
+domain, which exposes ``model.log_prob``, ``model.data``, and
 ``model.free_params``. Jaxifying the result requires the ``jax`` optional
 extra (``pip install pyhs3[jax]``):
 
@@ -182,7 +192,7 @@ extra (``pip install pyhs3[jax]``):
     ...     ],
     ... }
     >>> analysis_ws = pyhs3.Workspace(**analysis_workspace)
-    >>> fit_model = analysis_ws.model(analysis_ws.analyses["gauss_fit"])
+    >>> fit_model = analysis_ws.model("gauss_fit")
     <BLANKLINE>
     >>> nll_graph = pyhs3.jaxify(-2 * fit_model.log_prob)
     >>> nll_value = nll_graph(**fit_model.data, **fit_model.free_params)[0]

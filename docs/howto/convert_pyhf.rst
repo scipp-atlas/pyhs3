@@ -97,7 +97,7 @@ log-likelihood:
 
 .. doctest::
 
-    >>> model = ws.model(ws.analyses["meas"], progress=False)
+    >>> model = ws.model("meas", progress=False)
     >>> nll = model.compile_nll()
     >>> sorted(nll.parameter_names)
     ['bkg_norm', 'bkg_unc_bin_0', 'bkg_unc_bin_1', 'mu']

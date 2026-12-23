@@ -103,7 +103,7 @@ The typical flow through pyhs3:
    .. code-block:: python
 
       # Build the computational graph for an analysis
-      model = ws.model(ws.analyses["my_analysis"])
+      model = ws.model("my_analysis")
 
    - Components are linked through a dependency graph
    - Distributions and functions are converted to PyTensor ops in dependency

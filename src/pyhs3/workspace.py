@@ -226,18 +226,21 @@ class Workspace(BaseModel):
         except ValueError as exc:
             errors.append(str(exc))
         factorable: list[Likelihood] = []
-        if len(errors) == count:
+        # id of each listed likelihood -> whether it factors; its errors are
+        # reported already when it does not
+        factors_by_id: dict[int, bool] = {
+            id(likelihood): False for likelihood in self.likelihoods or []
+        }
+        components_ok = len(errors) == count
+        if components_ok:
             for likelihood in resolved:
                 try:
-                    factored = self._factor_likelihood(likelihood, referenced_names)
-                    factored.validate_unique_axis_names(self)
-                    self._check_aux_distributions_use_no_data(
-                        factored, referenced_names
-                    )
+                    self._check_factored(likelihood, referenced_names)
                 except (TypeError, ValueError) as exc:
                     errors.append(str(exc))
                 else:
                     factorable.append(likelihood)
+                    factors_by_id[id(likelihood)] = True
 
         # Validate the constraints the HistFactory modifiers name, counted
         # on the likelihoods whose pairings are valid
@@ -249,13 +252,72 @@ class Workspace(BaseModel):
         # Resolve Analysis fields
         if self.analyses is not None:
             for analysis in self.analyses:
-                self._resolve_analysis_fields(analysis, errors)
+                self._resolve_analysis(
+                    analysis, factors_by_id, referenced_names, components_ok, errors
+                )
 
         if errors:
             msg = "Workspace has unresolved references:\n" + "\n".join(
                 f"  - {e}" for e in errors
             )
             raise WorkspaceValidationError(msg)
+
+    def _check_factored(
+        self, likelihood: Likelihood, referenced_names: ReferencedNames
+    ) -> None:
+        """Factor a resolved likelihood and check its pairs.
+
+        Raises:
+            TypeError, ValueError: When it does not factor, two of its data sets
+                give one observable axis different values, or an auxiliary
+                distribution uses data.
+        """
+        factored = self._factor_likelihood(likelihood, referenced_names)
+        factored.validate_unique_axis_names(self)
+        self._check_aux_distributions_use_no_data(factored, referenced_names)
+
+    def _resolve_analysis(
+        self,
+        analysis: Analysis,
+        factors_by_id: dict[int, bool],
+        referenced_names: ReferencedNames,
+        components_ok: bool,
+        errors: list[str],
+    ) -> None:
+        """Resolve the fields of an analysis and check the data ranges of its likelihood.
+
+        A listed likelihood is checked when it factors, as ``factors_by_id``
+        records. An inline likelihood is resolved and factored as a listed
+        one is, is checked when it factors, and is not factored when its references, the
+        components of the combined distributions and data sets
+        (``components_ok`` false), or the components of its own combined
+        distributions and data sets fail to resolve.
+        """
+        count = len(errors)
+        self._resolve_analysis_fields(analysis, errors)
+        if len(errors) > count:
+            return
+        likelihood = cast(Likelihood, analysis.likelihood)
+        if id(likelihood) in factors_by_id:
+            if not factors_by_id[id(likelihood)]:
+                return
+        else:
+            # An inline likelihood, factored as Workspace.model does
+            self._resolve_likelihood_fields(likelihood, errors)
+            if len(errors) > count or not components_ok:
+                return
+            # Its own combined objects may be ones the workspace does not list
+            self._resolve_combined_components(
+                errors, [*likelihood.distributions, *(likelihood.data or [])]
+            )
+            if len(errors) > count:
+                return
+            try:
+                self._check_factored(likelihood, referenced_names)
+            except (TypeError, ValueError) as exc:
+                errors.append(str(exc))
+                return
+        errors.extend(analysis.data_domain_range_errors(likelihood))
 
     def _resolve_fk_list(
         self,
@@ -505,28 +567,36 @@ class Workspace(BaseModel):
                 )
                 raise ValueError(msg)
 
-    def _resolve_combined_components(self, errors: list[str]) -> None:
-        """Resolve the components of the combined distributions and data sets."""
+    def _resolve_combined_components(
+        self, errors: list[str], items: Iterable[Any] | None = None
+    ) -> None:
+        """Resolve the components of the combined distributions and data sets.
+
+        ``items`` holds the objects whose components are resolved, by default
+        every distribution and data set of the workspace; the components name
+        distributions and data sets of the workspace either way.
+        """
         distributions = self.distributions or Distributions()
         data = self.data or Data([])
-        for dist in distributions:
-            if isinstance(dist, CombinedDist):
-                for component in dist.components:
+        if items is None:
+            items = [*distributions, *data]
+        for item in items:
+            if isinstance(item, CombinedDist):
+                for component in item.components:
                     for target in self._resolve_fk_list(
                         [component.dist],
                         distributions,
-                        f"combined_dist '{dist.name}'",
+                        f"combined_dist '{item.name}'",
                         "distribution",
                         errors,
                     ):
                         component.resolve(target)
-        for datum in data:
-            if isinstance(datum, CombinedData):
-                for sub in datum.components:
+            elif isinstance(item, CombinedData):
+                for sub in item.components:
                     for target in self._resolve_fk_list(
                         [sub.dataset],
                         data,
-                        f"combined data '{datum.name}'",
+                        f"combined data '{item.name}'",
                         "data",
                         errors,
                     ):

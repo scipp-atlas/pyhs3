@@ -7,12 +7,14 @@ including analysis configurations with parameters of interest and domains.
 
 from __future__ import annotations
 
-from typing import Annotated, cast
+from collections.abc import Iterable, Iterator
+from typing import Annotated, Any, cast
 
 from pydantic import Field, model_validator
 
 from pyhs3.axes import CategoricalAxis
 from pyhs3.collections import NamedCollection, NamedModel
+from pyhs3.data import BinnedData, CombinedData, PointData, UnbinnedData
 from pyhs3.domains import Domain, Domains
 from pyhs3.likelihoods import Likelihood
 from pyhs3.parameter_points import ParameterSet
@@ -24,6 +26,28 @@ from pyhs3.typing.annotations import (
     FKValidator,
     make_fk_list_validator,
 )
+
+
+def _data_sets(
+    data: Iterable[Any], seen: set[int]
+) -> Iterator[PointData | UnbinnedData | BinnedData]:
+    """Each data set of ``data`` once, with a combined one replaced by its sub-data sets.
+
+    ``seen`` holds the ids of the data sets already given: inline data sets
+    may share a name, so a data set is told apart by identity.
+    """
+    for datum in data:
+        # Numbers given in-line are no data sets.
+        if (
+            not isinstance(datum, PointData | UnbinnedData | BinnedData | CombinedData)
+            or id(datum) in seen
+        ):
+            continue
+        seen.add(id(datum))
+        if isinstance(datum, CombinedData):
+            yield from _data_sets([sub.target for sub in datum.components], seen)
+        else:
+            yield datum
 
 
 class Analysis(NamedModel):
@@ -67,6 +91,57 @@ class Analysis(NamedModel):
             msg = f"Analysis '{self.name}': must have at least one domain"
             raise ValueError(msg)
         return self
+
+    def data_domain_range_errors(self, likelihood: Likelihood) -> list[str]:
+        """Check that each data axis gives the range of the domain axes of its name.
+
+        HS3 v0.3, Normalization range
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1_distributions.md):
+        if the paired data set and the domains of the analysis both contain
+        an axis for the same variate, the two give the same lower and upper
+        bound, where an absent bound equals only an absent bound.
+
+        Every sub-data set of a combined data set is checked, also one whose
+        factor ``Workspace._factor_likelihood`` drops as identical to
+        another: identical factors agree only on their variates, so the
+        sub-data sets may give other axes different ranges.
+
+        Args:
+            likelihood: The analysis's own likelihood, with its data sets
+                and the components of its combined data sets resolved by the
+                workspace.
+
+        Returns:
+            One message per data axis and resolved domain that give the same
+            variate different ranges.
+        """
+        errors: list[str] = []
+        for datum in _data_sets(likelihood.data or [], set()):
+            for axis in datum.axes or []:
+                # Range agreement for categorical axes is an open spec
+                # question: https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/176
+                if isinstance(axis, CategoricalAxis):
+                    continue
+                # An absent bound is an infinite one on both kinds of axis, and
+                # a binned axis gives its first and last edge.
+                data_range = (axis.min, axis.max)
+                for domain in cast(Domains, self.domains):
+                    # A fixed domain axis gives no range, and whether it may
+                    # name a variate with a data axis is an open spec question:
+                    # https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/175.
+                    # get() gives (None, None) for it, for a categorical axis
+                    # (issue 176) and for no axis of the name.
+                    domain_range = domain.get(axis.name)
+                    if domain_range == (None, None):
+                        continue
+                    # The spec requires the same bounds, so they compare exactly.
+                    if domain_range != data_range:
+                        errors.append(
+                            f"Analysis '{self.name}': data set '{datum.name}' "
+                            f"gives axis '{axis.name}' the range {data_range}, "
+                            f"but domain '{domain.name}' gives it {domain_range}"
+                        )
+        return errors
 
     def categorical_value_errors(self, init: ParameterSet) -> list[str]:
         """Check the string values of ``init`` against the analysis's domains.

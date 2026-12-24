@@ -136,12 +136,14 @@ class ChannelKernel:
     (see :meth:`Modifier.add_to_kernel
     <pyhs3.distributions.histfactory.modifiers.Modifier.add_to_kernel>`);
     :meth:`rates` then builds the channel's expected yields.
-
-    Args:
-        nominal: The samples' nominal yields, shape ``(S, B)``.
     """
 
     def __init__(self, nominal: FloatArray) -> None:
+        """Start an empty kernel for one channel.
+
+        Args:
+            nominal: The samples' nominal yields, shape ``(S, B)``.
+        """
         self.nominal = nominal  # (S, B)
         #: Index of each parameter in the parameter vector, in order of first use.
         self.parameters: dict[str, int] = {}

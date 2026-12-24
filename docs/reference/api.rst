@@ -167,6 +167,7 @@ HistFactory
    modifiers.HistoSysDataContents
    modifiers.Modifiers
    interpolations.Interpolation
+   kernel.ChannelKernel
 
 CMS
 ---

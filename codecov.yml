@@ -1,0 +1,12 @@
+# Coverage is merged across every CI job before these checks run, so code
+# only reachable in one environment (e.g. JAX) still counts as covered.
+coverage:
+  status:
+    project:
+      default:
+        target: 100%
+        threshold: 0%
+    patch:
+      default:
+        target: 100%
+        threshold: 0%

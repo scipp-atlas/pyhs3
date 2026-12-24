@@ -521,9 +521,15 @@ Other pytest settings in ``pyproject.toml``: warnings are errors
 Coverage Requirements
 ---------------------
 
-New code is expected to be covered by tests. No minimum coverage is enforced:
-neither ``pyproject.toml`` nor a Codecov configuration sets a threshold. CI
-uploads coverage and test results to Codecov for every ``Checks`` job.
+Line and branch coverage must stay at 100%. CI uploads coverage and test
+results to Codecov for every ``Checks`` job, and Codecov merges the uploads,
+so a line that only one environment reaches (for example a JAX code path)
+counts as covered. ``codecov.yml`` sets two checks on every pull request:
+``codecov/project`` fails if total coverage drops below 100%, and
+``codecov/patch`` fails if any changed line or branch is uncovered.
+
+A local ``test-cov`` run skips the slow and ``pydot`` tests and runs in a
+single environment, so it can report less than 100% for code that CI covers.
 
 ``test-cov`` writes a terminal report and an HTML report to ``htmlcov/``;
 open ``htmlcov/index.html`` to browse it.

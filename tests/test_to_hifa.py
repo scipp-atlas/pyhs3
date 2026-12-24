@@ -628,7 +628,11 @@ class TestConstraints:
     @pytest.mark.parametrize("modifier", [NORMSYS, HISTOSYS])
     def test_non_gauss_normsys_and_histosys_raise(self, modifier, constraint):
         hs3 = hs3_of(make_spec([modifier]))
-        dist(hs3, f"{modifier['name']}_constraint").update(constraint)
+        constrained = dist(hs3, f"{modifier['name']}_constraint")
+        constrained.update(constraint)
+        if constrained["type"] == "poisson_dist":
+            # poisson_dist has no width
+            del constrained["sigma"]
         with pytest.raises(
             ValueError,
             match=rf"{modifier['type']} on '{modifier['name']}' in channel 'SR'",

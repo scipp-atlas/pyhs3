@@ -138,7 +138,9 @@ def _float64():
 class TestPrecomputedMatchesSymbolic:
     """Each precomputed helper agrees with its symbolic reference."""
 
-    @pytest.mark.parametrize(("symbolic", "precomputed", "triplet"), _pair_cases())
+    @pytest.mark.parametrize(
+        ("symbolic", "precomputed", "triplet"), list(_pair_cases())
+    )
     def test_scalar_values_and_gradients(self, symbolic, precomputed, triplet):
         nom, hi, lo = (np.float64(v) for v in triplet)
         alpha = pt.dscalar("alpha")
@@ -214,7 +216,7 @@ def _symbolic_response(interpolation, alpha, nom, hi, lo):
 class TestResponseUsesPrecomputedCoefficients:
     """``Interpolation.response`` precomputes for constants and agrees with the symbolic path."""
 
-    @pytest.mark.parametrize(("descriptor", "triplet"), _descriptor_cases())
+    @pytest.mark.parametrize(("descriptor", "triplet"), list(_descriptor_cases()))
     def test_constant_response_matches_symbolic(self, descriptor, triplet):
         interpolation = Interpolation.model_validate(descriptor)
         alpha = pt.dscalar("alpha")

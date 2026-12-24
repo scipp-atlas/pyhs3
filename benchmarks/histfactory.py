@@ -43,12 +43,13 @@ from typing import Any
 import numpy as np
 import pytensor
 from pytensor.compile.debug import profiling as compile_profiling
+from pytensor.compile.mode import Mode
 from pytensor.graph.basic import Apply
 from pytensor.graph.traversal import applys_between, explicit_graph_inputs
 from pytensor.tensor.elemwise import Elemwise
 
 import pyhs3
-from pyhs3.compiled import CompiledNLL
+from pyhs3.compiled import CompiledNLL, default_nll_mode
 from pyhs3.distributions import HistFactoryDistChannel
 
 # iminuit and psutil are not pyhs3 dependencies (the pixi ``bench`` feature
@@ -313,6 +314,9 @@ def measure(
     parameter_set: str | None = None,
     repeats: int = 20,
     fit: bool = False,
+    backend: str = "c",
+    linker: str = "cvm",
+    fuse: bool = False,
     on_update: Callable[[Result], None] | None = None,
 ) -> Result:
     """Measure the cost of building, compiling and evaluating one likelihood.
@@ -331,12 +335,20 @@ def measure(
     - ``gc_build_s``, ``gc_build_collections``: cyclic GC during both.
     - ``nodes``, ``nodes_by_op``: apply nodes of ``log_prob`` before any
       rewrite, in total and by op.
-    - ``compile_s``: :meth:`pyhs3.Model.compile_nll` (C backend, value and
-      gradient, no on-disk cache), of which ``rewrite_s`` is PyTensor's graph
-      rewriting and ``link_s`` the linker (C code generation, compilation
-      and import of the modules); the rest is building the gradient graph
-      and the function graph.  ``gc_compile_s`` is the cyclic GC within.
-    - ``compiled_nodes``: apply nodes of the compiled function after rewrites.
+    - ``compile_s``: :meth:`pyhs3.Model.compile_nll` (value and gradient, no
+      on-disk cache), of which ``rewrite_s`` is PyTensor's graph rewriting
+      and ``link_s`` the linker (C code generation, compilation and import
+      of the modules); the rest is building the gradient graph and the
+      function graph.  ``gc_compile_s`` is the cyclic GC within.
+    - ``backend``, ``linker``, ``fuse``: how the function is compiled.
+      ``backend="jax"`` transpiles to JAX.  With the C backend,
+      ``linker="cvm"`` (pyhs3's default) builds one C module per distinct
+      op and input types, ``linker="c"`` one module for the whole function;
+      ``fuse`` keeps PyTensor's elementwise-fusion rewrites.
+    - ``compiled_nodes``: apply nodes of the compiled function after
+      rewrites (C backend only).
+    - ``first_value_and_grad_s``: the first call, which includes any
+      compilation deferred to it.
     - ``value_ms``, ``value_and_grad_ms``: median of ``repeats`` calls of
       :meth:`~pyhs3.compiled.CompiledNLL.value` and
       :meth:`~pyhs3.compiled.CompiledNLL.value_and_grad`.
@@ -345,6 +357,9 @@ def measure(
     - ``fit``: an iminuit Migrad fit, strategy 0, analytic gradient, from
       :attr:`~pyhs3.compiled.CompiledNLL.initial` (with ``fit=True``).
     """
+    if backend == "jax" and (linker != "cvm" or fuse):
+        msg = "linker= and fuse= configure the C backend; not usable with JAX"
+        raise ValueError(msg)
     result: Result = {
         "analysis": analysis,
         "likelihood": likelihood,
@@ -355,6 +370,9 @@ def measure(
             isinstance(d, HistFactoryDistChannel) for d in ws.distributions
         ),
         "repeats": repeats,
+        "backend": backend,
+        "linker": linker,
+        "fuse": fuse,
         "peak_rss_mib_after": {},
     }
 
@@ -393,18 +411,22 @@ def measure(
     link_before = compile_profiling.total_time_linker
     with GcClock().running() as clock:
         start = time.perf_counter()
-        nll = model.compile_nll()
+        nll = model.compile_nll(**_compile_options(backend, linker, fuse))
         result["compile_s"] = time.perf_counter() - start
     result["rewrite_s"] = compile_profiling.total_graph_rewrite_time - rewrite_before
     result["link_s"] = compile_profiling.total_time_linker - link_before
     result["gc_compile_s"] = clock.seconds
-    # The C backend's compiled function is a PyTensor Function; CompiledNLL
-    # exposes no public handle on it.
-    result["compiled_nodes"] = len(nll._fn.maker.fgraph.apply_nodes)
+    if backend == "c":
+        # The C backend's compiled function is a PyTensor Function;
+        # CompiledNLL exposes no public handle on it.
+        result["compiled_nodes"] = len(nll._fn.maker.fgraph.apply_nodes)
     result["free_parameters"] = len(nll.parameter_names)
     update("compile")
 
     x0 = np.asarray(nll.initial, dtype=float)
+    start = time.perf_counter()
+    nll.value_and_grad(x0)
+    result["first_value_and_grad_s"] = time.perf_counter() - start
     result["nll_at_initial"] = nll.value(x0)
     result["value_ms"] = _median_ms(nll.value, x0, repeats)
     result["value_and_grad_ms"] = _median_ms(nll.value_and_grad, x0, repeats)
@@ -414,6 +436,15 @@ def measure(
         result["fit"] = _fit(nll, x0)
         update("fit")
     return result
+
+
+def _compile_options(backend: str, linker: str, fuse: bool) -> dict[str, Any]:
+    """Keyword arguments of :meth:`pyhs3.Model.compile_nll` for a choice."""
+    if linker == "c":
+        # pyhs3's default rewrites, linked into a single C module.
+        optimizer = default_nll_mode(fuse=fuse).provided_optimizer
+        return {"backend": backend, "mode": Mode(linker="c", optimizer=optimizer)}
+    return {"backend": backend, "fuse": fuse}
 
 
 def _fit(nll: CompiledNLL, x0: np.ndarray) -> Result:
@@ -473,9 +504,17 @@ def _child_env(compiledir: Path) -> dict[str, str]:
 
 
 def run_isolated(
-    measure_args: list[str], out: Path, *, max_rss_gib: float, timeout_min: float
+    measure_args: list[str],
+    out: Path,
+    *,
+    max_rss_gib: float,
+    timeout_min: float,
+    compiledir: Path | None = None,
 ) -> Result:
     """Run ``measure`` in a child process with a fresh compile directory.
+
+    With ``compiledir``, the child uses and keeps that directory instead, so
+    a second run with the same directory measures a warm compile cache.
 
     The child is killed when its resident memory exceeds ``max_rss_gib`` or
     its wall time exceeds ``timeout_min``; the result file then holds the
@@ -493,7 +532,9 @@ def run_isolated(
             str(out),
             "--quiet",
         ]
-        child = subprocess.Popen(command, env=_child_env(Path(tmp) / "compiledir"))
+        if compiledir is None:
+            compiledir = Path(tmp) / "compiledir"
+        child = subprocess.Popen(command, env=_child_env(compiledir))
         start = time.monotonic()
         terminated = None
         watched_rss = 0.0
@@ -512,6 +553,7 @@ def run_isolated(
             json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
         )
         result["isolated"] = True
+        result["compiledir"] = str(compiledir)
         result["wall_s"] = time.monotonic() - start
         if terminated is None and child.returncode != 0:
             terminated = f"exit status {child.returncode}"
@@ -604,6 +646,16 @@ def _add_measure_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--fit", action="store_true", help="also run an iminuit strategy-0 fit"
     )
+    parser.add_argument("--backend", choices=["c", "jax"], default="c")
+    parser.add_argument(
+        "--linker",
+        choices=["cvm", "c"],
+        default="cvm",
+        help="C backend: one module per op (cvm) or one for the whole function (c)",
+    )
+    parser.add_argument(
+        "--fuse", action="store_true", help="C backend: keep elementwise fusion"
+    )
     parser.add_argument("--out", type=Path, help="write the result JSON here")
 
 
@@ -619,6 +671,10 @@ def _measure_flags(args: argparse.Namespace) -> list[str]:
         flags += ["--parameter-set", args.parameter_set]
     if args.fit:
         flags.append("--fit")
+    if args.backend != "c" or args.linker != "cvm":
+        flags += ["--backend", args.backend, "--linker", args.linker]
+    if args.fuse:
+        flags.append("--fuse")
     return flags
 
 
@@ -646,6 +702,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     _add_measure_arguments(run)
     run.add_argument("--max-rss-gib", type=float, default=8.0)
     run.add_argument("--timeout-min", type=float, default=60.0)
+    run.add_argument(
+        "--compiledir",
+        type=Path,
+        help="compile directory to use and keep (default: a fresh temporary one)",
+    )
 
     compare_parser = commands.add_parser("compare", help="ratios of two results")
     compare_parser.add_argument("before", type=Path)
@@ -688,6 +749,9 @@ def main(argv: list[str] | None = None) -> None:
                 parameter_set=args.parameter_set,
                 repeats=args.repeats,
                 fit=args.fit,
+                backend=args.backend,
+                linker=args.linker,
+                fuse=args.fuse,
                 on_update=write,
             ),
         }
@@ -701,6 +765,7 @@ def main(argv: list[str] | None = None) -> None:
             out,
             max_rss_gib=args.max_rss_gib,
             timeout_min=args.timeout_min,
+            compiledir=args.compiledir,
         )
         print_table(result)
         print(f"result: {out}")

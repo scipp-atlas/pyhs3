@@ -1,10 +1,12 @@
 # pylint: disable=too-many-lines
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -57,6 +59,32 @@ log = logging.getLogger(__name__)
 
 # PyTensor mode a :class:`Model` uses unless built with another one.
 _DEFAULT_MODE = "CVM"
+
+# Allocations between two collections of the youngest generation of the
+# cyclic garbage collector while a graph is built or compiled (CPython's
+# default is 700).
+_GRAPH_GC_THRESHOLD = 100_000
+
+
+@contextmanager
+def _infrequent_gc() -> Iterator[None]:
+    """Run the cyclic garbage collector less often within the block.
+
+    Building or compiling a graph allocates many PyTensor objects that stay
+    alive in the graph; at CPython's default threshold the collector scans
+    them again and again, which takes a large share of a large model's
+    build.  Raising the threshold of the youngest generation, rather than
+    disabling the collector, still frees the cyclic garbage the build
+    discards, so peak memory does not grow.  A threshold the caller set
+    higher is kept, a disabled collector stays disabled, and the caller's
+    thresholds are restored on exit, also when the block raises.
+    """
+    thresholds = gc.get_threshold()
+    gc.set_threshold(max(thresholds[0], _GRAPH_GC_THRESHOLD), *thresholds[1:])
+    try:
+        yield
+    finally:
+        gc.set_threshold(*thresholds)
 
 
 def _drop_view_axis(term: TensorVar) -> TensorVar:
@@ -281,7 +309,7 @@ class Model:
         # graph with many shared subexpressions (thousands of HistFactory
         # modifiers) the lists grow until compilation runs out of memory.
         # The graph is therefore built without tracebacks.
-        with config.change_flags(traceback__limit=0):
+        with config.change_flags(traceback__limit=0), _infrequent_gc():
             self._build_dependency_graph(functions, distributions, progress)
 
     @property
@@ -611,21 +639,22 @@ class Model:
                 (name, (self._auxdata_terms[name].observable, values))
                 for name, values in self.auxdata.items()
             )
-        return compile_nll(
-            log_prob,
-            free,
-            baked,
-            [start[name] for name in names],
-            bounds,
-            gradient=gradient,
-            backend=backend,
-            fuse=fuse,
-            mode=mode,
-            cache=cache,
-            batched=batched,
-            parameters_of_interest=self.context.parameters_of_interest,
-            data=swappable,
-        )
+        with _infrequent_gc():
+            return compile_nll(
+                log_prob,
+                free,
+                baked,
+                [start[name] for name in names],
+                bounds,
+                gradient=gradient,
+                backend=backend,
+                fuse=fuse,
+                mode=mode,
+                cache=cache,
+                batched=batched,
+                parameters_of_interest=self.context.parameters_of_interest,
+                data=swappable,
+            )
 
     def expected_data(
         self, **parametervalues: float | npt.NDArray[np.float64]
@@ -963,7 +992,7 @@ class Model:
             jg = pyhs3.jaxify(nll)
             val = jg(**model.data, **model.free_params)
         """
-        with config.change_flags(traceback__limit=0):  # see __init__
+        with config.change_flags(traceback__limit=0), _infrequent_gc():  # see __init__
             return self._build_log_prob()
 
     def _build_log_prob(self) -> TensorVar:

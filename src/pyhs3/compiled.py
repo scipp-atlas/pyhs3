@@ -103,6 +103,28 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
     )
 
 
+def nll_cxxflags(cxxflags: str) -> str:
+    """Compiler flags the C backend builds the likelihood's modules with.
+
+    PyTensor passes ``-O3`` before ``config.gcc__cxxflags``, and the last
+    optimization level given wins.  ``-O1`` is appended unless ``cxxflags``
+    already sets a level: on the large HistFactory workspaces benchmarked in
+    :issue:`523` it shortens the cold compile with no measurable change in
+    evaluation time.  The flags are
+    part of each compiled module's cache key, so modules built this way do
+    not replace ones built with PyTensor's default.
+
+    Args:
+        cxxflags: The ``gcc__cxxflags`` setting in effect.
+
+    Returns:
+        str: ``cxxflags``, with ``-O1`` appended if it sets no ``-O`` level.
+    """
+    if any(flag.startswith("-O") for flag in cxxflags.split()):
+        return cxxflags
+    return f"{cxxflags} -O1".strip()
+
+
 def _graph_fingerprint(
     outputs: Sequence[Variable[Any, Any]],
     as_inputs: Collection[Variable[Any, Any]] = (),
@@ -824,24 +846,28 @@ class _CBuilder:
                 columns = jacobian(outputs[0], wrt, vectorize=True)  # type: ignore[no-untyped-call]
                 hessian = pt.stack(cast(list[TensorVar], columns), axis=1)
             outputs = [hessian]
-        self._fn = cast(
-            EvalFn,
-            function(
-                self._inputs,
-                outputs,
-                givens=self._givens,
-                mode=mode,
-                on_unused_input="ignore",
-                trust_input=True,
-            ),
-        )
+        with config.change_flags(gcc__cxxflags=nll_cxxflags(config.gcc__cxxflags)):
+            self._fn = cast(
+                EvalFn,
+                function(
+                    self._inputs,
+                    outputs,
+                    givens=self._givens,
+                    mode=mode,
+                    on_unused_input="ignore",
+                    trust_input=True,
+                ),
+            )
         return self._fn
 
     def dump(self, sink: IO[bytes]) -> None:
         pickle.dump(self._fn, sink)
 
     def load(self, data: bytes) -> EvalFn:
-        return cast(EvalFn, pickle.loads(data))
+        # Unpickling links the function again, compiling any module missing
+        # from PyTensor's compile directory.
+        with config.change_flags(gcc__cxxflags=nll_cxxflags(config.gcc__cxxflags)):
+            return cast(EvalFn, pickle.loads(data))
 
 
 class _JaxBuilder:

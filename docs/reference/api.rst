@@ -74,6 +74,7 @@ Compiled Likelihoods
 
    compile_nll
    default_nll_mode
+   nll_cxxflags
    CompiledNLL
    BatchedCompiledNLL
 

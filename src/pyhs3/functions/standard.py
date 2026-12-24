@@ -45,7 +45,7 @@ def _pad_to_ndim(var: TensorVar, ndim: int) -> TensorVar:
 
 def _constant_to_ndim(var: TensorVar, ndim: int) -> npt.NDArray[np.float64]:
     """The float64 value of the constant ``var`` with axes prepended to ``ndim``."""
-    data = np.asarray(cast("TensorConstant[Any]", var).data, dtype=np.float64)
+    data = np.asarray(cast(TensorConstant[Any], var).data, dtype=np.float64)
     return data.reshape((1,) * (ndim - data.ndim) + data.shape)
 
 

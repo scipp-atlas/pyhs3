@@ -21,6 +21,7 @@ from pyhs3.base import Evaluable, HasDependencies, HasInternalNodes
 from pyhs3.context import Context
 from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.histfactory.interpolations import Interpolation
+from pyhs3.distributions.histfactory.kernel import ChannelKernel
 from pyhs3.distributions.histfactory.modifiers import (
     InterpolatedModifier,
     Modifier,
@@ -87,6 +88,13 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         its ``interpolation`` descriptor says, or, without one, as the
         channel's ``default_interpolation`` says. A channel with such a
         modifier and neither fails validation: HS3 v0.3 gives no default.
+
+    **Evaluation:**
+        The modifiers are held as data, index arrays and coefficient tables,
+        by a :class:`~pyhs3.distributions.histfactory.kernel.ChannelKernel`,
+        so the graph of the yields does not grow with the number of modifier
+        entries. When a parameter of the modifiers is not a scalar, each
+        modifier entry is built as its own subgraph instead.
 
     Parameters:
         axes (list): Array of axis definitions with binning information
@@ -184,6 +192,11 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
     @property
     def parameters(self) -> set[str]:
         """Return all parameters the modifiers of this prediction use."""
+        return self.modifier_parameters
+
+    @property
+    def modifier_parameters(self) -> set[str]:
+        """The parameters the modifiers of this prediction use."""
         params = set()
         for sample in self.samples:
             for modifier in sample.modifiers:
@@ -198,7 +211,51 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         """
         Compute expected event rates for all bins.
 
-        Applies all modifiers to sample predictions to get final rates.
+        Applies all modifiers to sample predictions to get final rates, with
+        :meth:`_compute_expected_rates_vectorised` when every parameter of the
+        modifiers is a scalar, else with
+        :meth:`_compute_expected_rates_per_entry`: the kernel gathers the
+        parameters into one vector, which a non-scalar parameter does not fit.
+        """
+        if all(context[name].ndim == 0 for name in self.modifier_parameters):
+            return self._compute_expected_rates_vectorised(context, total_bins)
+        return self._compute_expected_rates_per_entry(context, total_bins)
+
+    def _compute_expected_rates_vectorised(
+        self, context: Context, total_bins: int
+    ) -> TensorVar:
+        """Expected rates of all bins from the channel's modifiers held as data.
+
+        Every modifier registers itself with a
+        :class:`~pyhs3.distributions.histfactory.kernel.ChannelKernel`, which
+        builds the rates with a graph that does not grow with the number of
+        modifier entries. Every parameter in ``context`` must be a scalar.
+
+        Returns:
+            PyTensor expression of shape ``(B,)``.
+        """
+        labels = self.samples.labels()
+        # (S, B) nominal yields.
+        nominal = np.array(
+            [
+                self._sample_contents(sample, label, total_bins)
+                for sample, label in zip(self.samples, labels, strict=True)
+            ],
+            dtype=np.float64,
+        ).reshape((len(labels), total_bins))
+        kernel = ChannelKernel(nominal)
+        for index, sample in enumerate(self.samples):
+            for modifier in sample.modifiers:
+                modifier.add_to_kernel(kernel, index)
+        return kernel.rates(context)
+
+    def _compute_expected_rates_per_entry(
+        self, context: Context, total_bins: int
+    ) -> TensorVar:
+        """Expected rates of all bins, each modifier entry built as its own subgraph.
+
+        The reference for :meth:`_compute_expected_rates_vectorised`, and the
+        path for non-scalar parameters.
         """
         # Start with zeros for total prediction
         total_rates = pt.zeros(total_bins)
@@ -209,6 +266,15 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
             total_rates = total_rates + sample_rates
 
         return cast(TensorVar, total_rates)
+
+    @staticmethod
+    def _sample_contents(sample: Sample, label: str, total_bins: int) -> list[float]:
+        """The sample's nominal contents, which must have ``total_bins`` entries."""
+        contents = sample.data.contents
+        if len(contents) != total_bins:
+            msg = f"Sample {label!r} has {len(contents)} bins, expected {total_bins}"
+            raise ValueError(msg)
+        return contents
 
     def _process_sample(
         self, context: Context, sample: Sample, label: str, total_bins: int
@@ -224,10 +290,7 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         ``label`` names the sample in messages, from
         :meth:`~pyhs3.distributions.histfactory.samples.Samples.labels`.
         """
-        contents = sample.data.contents
-        if len(contents) != total_bins:
-            msg = f"Sample {label!r} has {len(contents)} bins, expected {total_bins}"
-            raise ValueError(msg)
+        contents = self._sample_contents(sample, label, total_bins)
 
         nominal_rates = pt.as_tensor_variable(contents)
 

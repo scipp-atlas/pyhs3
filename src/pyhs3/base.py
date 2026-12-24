@@ -85,63 +85,73 @@ class Evaluable(NamedModel, ABC):
     - **Numeric fields** (``float``, ``int``) → Generate unique constant names
     - **Union fields** (``str | float``, ``int | str``, etc.) → Runtime type detection
     - **List fields** (``list[str]``, ``list[str | float]``) → Indexed parameter mapping
+    - **Numeric list fields** (``list[float]``, ``list[int]``) → Left as plain values, not processed
     - **Boolean fields** (``bool``) → Automatically excluded from processing
     - **Excluded fields** → Fields marked with ``json_schema_extra={"preprocess": False}``
 
     Examples:
-        Basic usage with string and numeric parameters::
+        A field holds either a parameter name or a number. A number becomes a
+        generated constant named after the component and the field:
 
-            from typing import Literal
+        >>> from typing import Literal
+        >>> from pyhs3.base import Evaluable
+        >>> class ScaledFunction(Evaluable):
+        ...     type: Literal["scaled"] = "scaled"
+        ...     value: str | float
+        ...     scale: str | float
+        ...
+        ...     def _expression(self, context):
+        ...         return context[self._parameters["value"]] * context[self._parameters["scale"]]
+        >>> by_name = ScaledFunction(name="f1", value="mu", scale="k")
+        >>> sorted(by_name.parameters)
+        ['k', 'mu']
+        >>> by_name.constants
+        {}
+        >>> by_value = ScaledFunction(name="f2", value=1.5, scale=0.5)
+        >>> sorted(by_value.parameters)
+        ['constant_f2_scale', 'constant_f2_value']
+        >>> by_value.constants["constant_f2_value"].eval()
+        array(1.5)
 
-            class MyDistribution(Evaluable):
-                type: Literal["gaussian"] = "gaussian"
-                mean: str | float  # Can be parameter name or numeric value
-                sigma: str | float
+        A mixed list gets one entry per element; ``get_parameter_list``
+        returns the context values in the list's order:
 
-            # With parameter references
-            dist1 = MyDistribution(name="gauss1", mean="mu_param", sigma="sigma_param")
-            print(dist1.parameters)  # {'mu_param', 'sigma_param'}
-            print(dist1.constants)   # {}
+        >>> class WeightedProduct(Evaluable):
+        ...     type: Literal["weighted_product"] = "weighted_product"
+        ...     factors: list[str | float]
+        ...
+        ...     def _expression(self, context):
+        ...         return context[self._parameters["factors[0]"]]
+        >>> product = WeightedProduct(name="prod", factors=["a", 2.0, "b", 1.5])
+        >>> sorted(product.parameters)
+        ['a', 'b', 'constant_prod_factors[1]', 'constant_prod_factors[3]']
+        >>> context = {
+        ...     "a": "t_a",
+        ...     "constant_prod_factors[1]": "t_2",
+        ...     "b": "t_b",
+        ...     "constant_prod_factors[3]": "t_1.5",
+        ... }
+        >>> product.get_parameter_list(context, "factors")
+        ['t_a', 't_2', 't_b', 't_1.5']
 
-            # With numeric values - constants are generated automatically
-            dist2 = MyDistribution(name="gauss2", mean=1.5, sigma=0.5)
-            print(dist2.parameters)  # {'constant_gauss2_mean', 'constant_gauss2_sigma'}
-            print(list(dist2.constants.keys()))  # ['constant_gauss2_mean', 'constant_gauss2_sigma']
+        Booleans, numeric lists and fields marked ``preprocess: False`` are not
+        parameters:
 
-        List parameter processing::
-
-            class ProductFunction(Evaluable):
-                type: Literal["product"] = "product"
-                factors: list[str | float]  # Mixed list of names and values
-
-            func = ProductFunction(name="prod", factors=["param1", 2.0, "param2", 1.5])
-            print(sorted(func.parameters))
-            # ['constant_prod_factors[1]', 'constant_prod_factors[3]', 'param1', 'param2']
-
-            # Reconstruct parameter list in context
-            context = {
-                "param1": "tensor1",
-                "constant_prod_factors[1]": "tensor2",
-                "param2": "tensor3",
-                "constant_prod_factors[3]": "tensor4"
-            }
-            func.get_parameter_list(context, "factors")  # ['tensor1', 'tensor2', 'tensor3', 'tensor4']
-
-        Excluding fields from preprocessing::
-
-            from pydantic import Field
-
-            class ConfigurableDistribution(Evaluable):
-                type: Literal["configurable"] = "configurable"
-                param: str | float                    # Will be processed
-                enabled: bool                         # Automatically excluded
-                config_val: float = Field(           # Explicitly excluded
-                    default=1.0,
-                    json_schema_extra={"preprocess": False}
-                )
-
-            dist = ConfigurableDistribution(name="test", param="alpha", enabled=True, config_val=2.0)
-            print(dist.parameters)  # {'alpha'} - Only param is processed
+        >>> from pydantic import Field
+        >>> class ConfiguredFunction(Evaluable):
+        ...     type: Literal["configured"] = "configured"
+        ...     value: str | float
+        ...     enabled: bool
+        ...     edges: list[float]
+        ...     tolerance: float = Field(default=1.0, json_schema_extra={"preprocess": False})
+        ...
+        ...     def _expression(self, context):
+        ...         return context[self._parameters["value"]]
+        >>> configured = ConfiguredFunction(
+        ...     name="cfg", value="alpha", enabled=True, edges=[0.0, 1.0], tolerance=2.0
+        ... )
+        >>> configured.parameters
+        {'alpha'}
 
     Note:
         If you need custom parameter processing, set ``_parameters`` manually before

@@ -29,10 +29,12 @@ from pytensor.configdefaults import config
 from pytensor.gradient import grad, jacobian
 from pytensor.graph.basic import Constant, Variable
 from pytensor.graph.replace import clone_replace
+from pytensor.graph.rewriting.basic import in2out
 from pytensor.graph.traversal import io_toposort
 from pytensor.link.c.basic import OpWiseCLinker
 
 from pyhs3._version import version as pyhs3_version
+from pyhs3.nll_graph import SPLIT_WIDE_ELEMWISE, on_parameter_vector
 from pyhs3.transpile import jaxify
 from pyhs3.typing.aliases import TensorVar
 
@@ -73,6 +75,10 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
       on disk).
     - The in-place rewrites add compile time without speeding up evaluation
       of a likelihood.
+    - An elementwise sum or product of more than eight inputs is split into
+      a tree of narrower ones.  The C compiler builds one module per number
+      of inputs, so a likelihood summing hundreds of terms would otherwise
+      compile a module of its own for that sum.
 
     Args:
         fuse: Keep the elemwise-fusion rewrites.
@@ -81,11 +87,19 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
         Mode: The PyTensor compile mode.
     """
     excluded = ["inplace"] if fuse else ["inplace", "fusion"]
-    return Mode(
+    mode = Mode(
         linker=OpWiseCLinker(),  # type: ignore[no-untyped-call]
         optimizer=get_mode("CVM")  # type: ignore[no-untyped-call]
         .excluding(*excluded)
         .provided_optimizer,
+    )
+    return cast(
+        Mode,
+        mode.register(  # type: ignore[no-untyped-call]
+            # After the canonicalization and fusion rewrites, which would
+            # merge the tree back into one wide node.
+            (in2out(SPLIT_WIDE_ELEMWISE, name="split_wide_elemwise"), 99)
+        ),
     )
 
 
@@ -555,27 +569,30 @@ def compile_nll(
         raise ImportError(msg)
 
     dtype = str(config.floatX)
-    nll = -pt.sum(log_prob)  # type: ignore[no-untyped-call]
-    # Differentiate with respect to the original scalars and stack, rather
-    # than with respect to x[i], which would scatter each component back
-    # into x with an IncSubtensor.  With no free parameters the gradient
-    # is an empty (0,) vector.
+    # The static length makes the split of the gradient of
+    # concatenate([x, constants]) back into x constant, as JAX needs.
+    x = cast(TensorVar, pt.tensor("x", shape=(len(free),), dtype=dtype))
+    fixed = {var: value for var, value in baked.items() if np.ndim(value) == 0}
+    nll = on_parameter_vector(
+        -pt.sum(log_prob),  # type: ignore[no-untyped-call]
+        x,
+        free,
+        fixed,
+    )
+    # The gradient with respect to x is a (P,) vector; with no free
+    # parameters it is an empty (0,) vector.
     gradient_graph = (
-        pt.stack(cast(list[TensorVar], grad(nll, list(free))))
+        cast(TensorVar, grad(nll, x))
         if free
         else cast(TensorVar, pt.zeros((0,), dtype=dtype))
     )
     outputs: list[TensorVar] = [nll, gradient_graph] if gradient else [nll]
 
-    x = cast(TensorVar, pt.vector("x", dtype=dtype))
     givens: list[tuple[Variable[Any, Any], Variable[Any, Any]]] = [
-        (var, x[index])  # pylint: disable=unsubscriptable-object
-        for index, var in enumerate(free)
-    ]
-    givens.extend(
         (var, pt.constant(np.asarray(value, dtype=var.dtype)))
         for var, value in baked.items()
-    )
+        if var not in fixed
+    ]
     # Each data variable is replaced by a fresh variable of its type (and so
     # of its static shape), an input of the compiled function.  It is named
     # after its key, since the variable it replaces may be an unnamed
@@ -604,16 +621,28 @@ def compile_nll(
         if backend == "jax":
             _use_xla_cache(cache_dir / "xla")
 
-    def cache_path(kind: str, graph: Sequence[TensorVar], variant: str) -> Path | None:
-        """Cache file of the function of ``graph``; ``None`` without a cache."""
+    def cache_path(
+        kind: str,
+        graph: Sequence[TensorVar],
+        variant: str,
+        graph_givens: Sequence[tuple[Variable[Any, Any], Variable[Any, Any]]]
+        | None = None,
+    ) -> Path | None:
+        """Cache file of the function of ``graph``; ``None`` without a cache.
+
+        ``graph_givens`` are the substitutions compiled with ``graph``,
+        ``givens`` by default.
+        """
         if cache_dir is None:
             return None
+        if graph_givens is None:
+            graph_givens = givens
         key = hashlib.sha256(
             "|".join(
                 [
                     backend,
                     _graph_fingerprint(
-                        [*graph, *(new for _, new in givens)],
+                        [*graph, *(new for _, new in graph_givens)],
                         as_inputs=[var for var, _ in data.values()],
                     ),
                     repr(names),
@@ -643,13 +672,35 @@ def compile_nll(
                 hessian=True,
             )
             graph = nll
+            hessian_givens = givens
         else:
-            hessian_builder = _CBuilder(
-                [gradient_graph], givens, inputs, c_mode, hessian_wrt=free
+            # The Jacobian of the gradient with respect to x holds Blockwise
+            # nodes that cannot be pickled into the cache, so the Hessian
+            # differentiates with respect to the free scalars and stacks.
+            # Its graph keeps a MakeVector per stack of parameters, which
+            # costs compile time once, at the first call of hessian().
+            graph = (
+                pt.stack(cast(list[TensorVar], grad(-pt.sum(log_prob), list(free))))  # type: ignore[no-untyped-call]
+                if free
+                else cast(TensorVar, pt.zeros((0,), dtype=dtype))
             )
-            graph = gradient_graph
+            hessian_givens = [
+                *(
+                    (var, x[index])  # pylint: disable=unsubscriptable-object
+                    for index, var in enumerate(free)
+                ),
+                *(
+                    (var, pt.constant(np.asarray(value, dtype=var.dtype)))
+                    for var, value in fixed.items()
+                ),
+                *givens,
+            ]
+            hessian_builder = _CBuilder(
+                [graph], hessian_givens, inputs, c_mode, hessian_wrt=free
+            )
         return _load_or_build(
-            hessian_builder, cache_path("hessian", [graph], "hessian")
+            hessian_builder,
+            cache_path("hessian", [graph], "hessian", hessian_givens),
         )[0]
 
     fn, from_cache = _load_or_build(builder, cache_path("nll", outputs, str(gradient)))

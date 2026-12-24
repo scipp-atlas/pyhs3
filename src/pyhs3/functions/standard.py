@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -41,6 +41,12 @@ def _pad_to_ndim(var: TensorVar, ndim: int) -> TensorVar:
         return var
     pattern = ("x",) * (ndim - var.ndim) + tuple(range(var.ndim))
     return cast(TensorVar, var.dimshuffle(pattern))  # type: ignore[no-untyped-call]
+
+
+def _constant_to_ndim(var: TensorVar, ndim: int) -> npt.NDArray[np.float64]:
+    """The float64 value of the constant ``var`` with axes prepended to ``ndim``."""
+    data = np.asarray(cast("TensorConstant[Any]", var).data, dtype=np.float64)
+    return data.reshape((1,) * (ndim - data.ndim) + data.shape)
 
 
 def _asym_interpolation(
@@ -403,6 +409,25 @@ class InterpolationFunction(BatchableFunction):
         # Entries may mix scalars and batched (M,) vectors; give them a common
         # shape before stacking so the leading axis indexes entries only.
         ndim = max(nominal.ndim, *(var.ndim for column in columns for var in column))
+        constants = [nominal, *columns[1], *columns[2]]
+        if all(isinstance(var, TensorConstant) for var in constants):
+            # Constant nominal and variations are stacked in NumPy, so that the
+            # response precomputes its coefficients from them; only the
+            # parameters are stacked in the graph.  lows/highs: (K, *s) with
+            # s broadcasting against the parameters' trailing shape.
+            params = [_pad_to_ndim(var, ndim) for var in columns[0]]
+            if len({var.type for var in params}) > 1:
+                params = [cast(TensorVar, var) for var in pt.broadcast_arrays(*params)]
+            lows, highs = (
+                np.stack(np.broadcast_arrays(*(_constant_to_ndim(v, ndim) for v in c)))
+                for c in columns[1:]
+            )
+            return interpolation.response(
+                cast(TensorVar, pt.stack(params)),
+                pt.as_tensor_variable(_constant_to_ndim(nominal, ndim)),
+                pt.as_tensor_variable(highs),
+                pt.as_tensor_variable(lows),
+            )
         padded = [[_pad_to_ndim(var, ndim) for var in column] for column in columns]
         flat = [var for column in padded for var in column]
         if len({var.type for var in flat}) > 1:

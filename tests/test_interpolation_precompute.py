@@ -37,6 +37,7 @@ from pyhs3.distributions.histfactory.modifiers import (
     HistoSysModifier,
     NormSysModifier,
 )
+from pyhs3.functions import InterpolationFunction
 
 #: HS3 v0.3 descriptors keyed by the ROOT interpolation code each reproduces.
 CODES = {
@@ -336,6 +337,137 @@ class TestModifiers:
         for value in ALPHAS:
             for ref, got in zip(
                 reference(value, nominal, hi, lo), candidate(value), strict=True
+            ):
+                _assert_agree(ref, got)
+
+
+def _interpolation_function(codes, nominal, highs, lows):
+    return InterpolationFunction(
+        name="f",
+        high=[f"hi{i}" for i in range(len(codes))],
+        low=[f"lo{i}" for i in range(len(codes))],
+        nom="nom",
+        interpolations=[CODES[c] for c in codes],
+        positiveDefinite=False,
+        vars=[f"a{i}" for i in range(len(codes))],
+    ), {
+        "nom": nominal,
+        **{f"hi{i}": v for i, v in enumerate(highs)},
+        **{f"lo{i}": v for i, v in enumerate(lows)},
+    }
+
+
+#: Entries of one InterpolationFunction: two descriptors per kind, each used twice.
+FUNCTION_CASES = {
+    "mult": ([5, 5, 1, 6], [1.2, 1.1, 1.3, 0.9], [0.85, 1.0, 0.7, 0.8]),
+    "add": ([4, 4, 0, 2], [0.4, 0.3, 0.5, 0.0], [-0.3, 0.0, -0.4, -0.2]),
+}
+
+
+class TestInterpolationFunction:
+    """InterpolationFunction agrees with its symbolic reference on every path."""
+
+    @staticmethod
+    def _reference(function, values, alphas):
+        """The expression with every nominal and variation a variable: the symbolic path."""
+        inputs = {name: pt.dscalar(name) for name in values}
+        output = function.expression(Context({**alphas, **inputs}))
+        compiled = pytensor.function(
+            [*alphas.values(), *inputs.values()],
+            [output, *pytensor.grad(pt.sum(output), list(alphas.values()))],
+        )
+        return lambda point: compiled(*point, *values.values())
+
+    @pytest.mark.parametrize("kind", sorted(FUNCTION_CASES))
+    def test_per_entry_expression(self, kind):
+        codes, highs, lows = FUNCTION_CASES[kind]
+        function, values = _interpolation_function(codes, 2.0, highs, lows)
+        alphas = {f"a{i}": pt.dscalar(f"a{i}") for i in range(len(codes))}
+        constants = {k: pt.constant(v, dtype="float64") for k, v in values.items()}
+        output = function.expression(Context({**alphas, **constants}))
+        assert _count_ops(output, "Log") == 0
+        candidate = pytensor.function(
+            list(alphas.values()),
+            [output, *pytensor.grad(output, list(alphas.values()))],
+        )
+        reference = self._reference(function, values, alphas)
+        for point in ([0.0] * 4, [1.0, -1.0, 0.5, -0.3], [2.0, -1.7, -3.0, 1.4]):
+            for ref, got in zip(reference(point), candidate(*point), strict=True):
+                _assert_agree(ref, got)
+
+    def test_per_entry_expression_with_batched_parameter(self):
+        """A batched (M,) parameter beside scalar ones, with constant variations."""
+        codes, highs, lows = FUNCTION_CASES["mult"]
+        function, values = _interpolation_function(codes, 2.0, highs, lows)
+        alphas = {f"a{i}": pt.dscalar(f"a{i}") for i in range(1, len(codes))}
+        alphas = {"a0": pt.dvector("a0"), **alphas}
+        constants = {k: pt.constant(v, dtype="float64") for k, v in values.items()}
+        output = function.expression(Context({**alphas, **constants}))
+        candidate = pytensor.function(list(alphas.values()), output)
+        reference = self._reference(function, values, alphas)
+        point = [np.array([-2.0, -0.4, 0.0, 1.0, 1.5]), 0.3, -1.0, 2.0]
+        got = candidate(*point)
+        assert got.shape == (5,)
+        _assert_agree(reference(point)[0], got)
+
+    def test_per_entry_expression_with_variable_variation(self):
+        """A free-parameter variation keeps the symbolic path and its gradient."""
+        codes, highs, lows = FUNCTION_CASES["mult"]
+        function, values = _interpolation_function(codes, 2.0, highs, lows)
+        alphas = {f"a{i}": pt.dscalar(f"a{i}") for i in range(len(codes))}
+        constants = {k: pt.constant(v, dtype="float64") for k, v in values.items()}
+        lo0 = pt.dscalar("lo0")
+        constants["lo0"] = lo0
+        output = function.expression(Context({**alphas, **constants}))
+        assert _count_ops(output, "Log") > 0
+        grad = pytensor.grad(output, lo0)
+        value = pytensor.function([*alphas.values(), lo0], grad)(
+            -0.5, 0.0, 0.0, 0.0, lows[0]
+        )
+        assert value != 0.0
+
+    def test_batched_family(self):
+        """batch_expressions over several members agrees with the symbolic path."""
+        functions, all_values = [], []
+        for k, kind in enumerate(("mult", "add", "mult")):
+            codes, highs, lows = FUNCTION_CASES[kind]
+            function, values = _interpolation_function(codes, 2.0 + k, highs, lows)
+            renamed = {f"f{k}_{name}": v for name, v in values.items()}
+            functions.append(
+                function.model_copy(
+                    update={
+                        "name": f"f{k}",
+                        "nom": f"f{k}_nom",
+                        "high": [f"f{k}_{n}" for n in function.high],
+                        "low": [f"f{k}_{n}" for n in function.low],
+                    }
+                )
+            )
+            all_values.append(renamed)
+        alphas = {f"a{i}": pt.dscalar(f"a{i}") for i in range(4)}
+        values = {k: v for d in all_values for k, v in d.items()}
+        constants = {k: pt.constant(v, dtype="float64") for k, v in values.items()}
+        outputs = InterpolationFunction.batch_expressions(
+            functions, Context({**alphas, **constants}), {}
+        )
+        total = pt.add(*outputs.values())
+        assert _count_ops(total, "Log") == 0
+        candidate = pytensor.function(
+            list(alphas.values()),
+            [total, *pytensor.grad(total, list(alphas.values()))],
+        )
+        inputs = {name: pt.dscalar(name) for name in values}
+        reference_outputs = InterpolationFunction.batch_expressions(
+            functions, Context({**alphas, **inputs}), {}
+        )
+        reference_total = pt.add(*reference_outputs.values())
+        reference = pytensor.function(
+            [*alphas.values(), *inputs.values()],
+            [reference_total, *pytensor.grad(reference_total, list(alphas.values()))],
+        )
+        for point in ([0.0] * 4, [1.0, -1.0, 0.5, -0.3], [2.0, -1.7, -3.0, 1.4]):
+            for ref, got in zip(
+                reference(*point, *values.values()), candidate(*point), strict=True
             ):
                 _assert_agree(ref, got)
 

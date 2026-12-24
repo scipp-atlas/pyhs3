@@ -98,7 +98,7 @@ a scalar, so a model built from a likelihood can be evaluated against every
 event or bin at once instead of one at a time. The mechanics of vector
 parameters — how to opt an ordinary parameter into the same treatment, and
 what changes about evaluation once you do — are covered in
-:doc:`/broadcasting`, not here.
+:doc:`/explanation/broadcasting`, not here.
 
 Why the joint likelihood is exposed in log space
 ----------------------------------------------------
@@ -121,7 +121,7 @@ the fact. This is also why ``model.log_prob`` is what gets passed to
 :func:`pyhs3.jaxify` for gradient-based minimization, instead of jaxifying a
 probability-space ``pdf`` and taking a log of the result.
 
-See :doc:`/normalization` for how pyhs3 normalizes a distribution over its
+See :doc:`/explanation/normalization` for how pyhs3 normalizes a distribution over its
 observable domain, a separate concern from the log-space summation
 described here.
 

@@ -1,7 +1,7 @@
 """Plot pyhs3 CLI command: render a workspace's observed data as a figure.
 
 Follows the same matplotlib idioms already documented in
-``docs/visualization.rst``: a ``hist.Hist.plot()`` bar/step histogram for a 1D
+``docs/howto/plot_histograms.rst``: a ``hist.Hist.plot()`` bar/step histogram for a 1D
 :class:`~pyhs3.data.BinnedData` entry, ``pcolormesh`` for a 2D one, and a
 binned histogram of raw entries (via :meth:`~pyhs3.data.UnbinnedData.to_hist`)
 for :class:`~pyhs3.data.UnbinnedData`. Requires the ``plot`` optional extra

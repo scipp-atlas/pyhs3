@@ -6,16 +6,12 @@ The document is the pyhs3 Sphinx site under `docs/`, treated as one document
 whose section set is an output of the run: files may be split, merged, or newly
 created as content is reorganized into Diátaxis quadrants.
 
-In scope: the main toctree — the "building and running a model" pilot's current
-section set (`tutorial/getting_started`, `howto/load_workspace`,
-`howto/evaluate_model`, `howto/fit_model`, `howto/debug_model`, `reference/api`,
-`explanation/building_a_model`) plus the not-yet-reorganized `broadcasting`,
-`defining_components`, `normalization`, `visualization` — and the Contributing
-toctree (`CONTRIBUTING`, `development`, `testing`, `architecture`). Each
-Diátaxis quadrant that currently holds pilot content has its own folder
-(`tutorial/`, `howto/`, `reference/`, `explanation/`), even where only one file
-lives there today, anticipating more content per quadrant as later passes
-migrate the rest of `docs/`.
+In scope: the main toctree — every page under the quadrant folders (`tutorial/`,
+`howto/`, `reference/`, `explanation/`) plus `defining_components`, a container
+of how-to and explanation units — and the Contributing toctree (`CONTRIBUTING`,
+`development`, `testing`, `architecture`). A page that serves one quadrant lives
+in that quadrant's folder; a page that mixes quadrants stays at the top level of
+`docs/` with a marker on each unit.
 
 `reference/api.rst` (pre-existing, `autosummary`/`autodoc`-based) is the
 Reference unit — not a hand-authored page. Reference content that's mechanically

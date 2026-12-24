@@ -7,8 +7,9 @@ familiar with pyhs3's internal ABCs, registration mechanism, and normalization
 system.
 
 **Scope.** `docs/defining_components.rst`, the Reference pages for the
-`Distribution`/`Function`/`Axis` base classes, and `docs/normalization.rst` (a
-new `Distribution` must decide whether to opt out of automatic normalization).
+`Distribution`/`Function`/`Axis` base classes, and
+`docs/explanation/normalization.rst` (a new `Distribution` must decide whether
+to opt out of automatic normalization).
 
 **Goals.** Know the minimal contract to implement — which methods are required,
 what each must return, what shape conventions apply — to get a new component
@@ -27,5 +28,6 @@ no full worked example of registering a genuinely custom component end to end.
 **Lens.** Could I write a correct new `Distribution`/`Function`/`Axis` subclass
 from this alone, or would I only discover a broken contract at runtime?
 
-**Sources checked.** `docs/defining_components.rst`, `docs/normalization.rst`,
-and the source of the `Distribution`/`Function`/`Axis` base classes.
+**Sources checked.** `docs/defining_components.rst`,
+`docs/explanation/normalization.rst`, and the source of the
+`Distribution`/`Function`/`Axis` base classes.

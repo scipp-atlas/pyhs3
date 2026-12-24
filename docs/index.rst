@@ -12,8 +12,7 @@
 
    howto/load_workspace
    howto/evaluate_model
-   broadcasting
-   visualization
+   howto/plot_histograms
    howto/debug_model
    howto/minimize_nll
    howto/fit_model
@@ -36,7 +35,8 @@
    :caption: Explanation
 
    explanation/building_a_model
-   normalization
+   explanation/broadcasting
+   explanation/normalization
    explanation/batched_families
    explanation/duplicate_subexpressions
    explanation/comparing_nll_with_roofit

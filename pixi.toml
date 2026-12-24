@@ -137,6 +137,15 @@ docs-clean = { cmd = "rm -rf docs/_build", description = "Clean documentation bu
 docs-api = { cmd = "sphinx-apidoc -o docs/api/ --module-first --no-toc --force src/pyhs3", description = "Regenerate API documentation" }
 check-docstrings = { cmd = "pydocstyle src/pyhs3/", description = "Check docstring style" }
 
+[feature.bench.dependencies]
+# Optional extras of benchmarks/histfactory.py: the iminuit fit and the
+# watchdog's memory reading; the harness runs without them.
+iminuit = "*"
+psutil = "*"
+
+[feature.bench.tasks]
+bench = { cmd = "python benchmarks/histfactory.py", description = "HistFactory build/compile/evaluate benchmark (see benchmarks/README.md)" }
+
 [feature.dev.dependencies]
 prek = "*"
 pylint = ">=3.2"
@@ -168,6 +177,7 @@ py314 = ["test", "py314"]
 py312-jax = ["test", "py312", "jax"]
 py313-jax = ["test", "py313", "jax"]
 py314-jax = ["test", "py314", "jax"]
+bench = ["bench", "py312"]
 
 
 [tasks]

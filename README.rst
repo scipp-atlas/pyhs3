@@ -20,8 +20,8 @@ pure-python implementation of HS3
    :target: https://github.com/scipp-atlas/pyhs3/discussions
 .. |Zenodo DOI| image:: https://zenodo.org/badge/917429751.svg
    :target: https://zenodo.org/badge/latestdoi/917429751
-.. |Docs from latest| image:: https://img.shields.io/badge/docs-v0.5.0-blue.svg
-   :target: https://pyhs3.readthedocs.io/en/v0.5.0/
+.. |Docs from latest| image:: https://img.shields.io/badge/docs-v0.6.0-blue.svg
+   :target: https://pyhs3.readthedocs.io/en/v0.6.0/
 .. |Docs from main| image:: https://img.shields.io/badge/docs-main-blue.svg
    :target: https://scipp-atlas.github.io/pyhs3
 .. |PyPI version| image:: https://badge.fury.io/py/pyhs3.svg
@@ -61,7 +61,7 @@ pyhs3 implements version 0.3 of HS3, the HEP Statistics Serialization Standard
 You load an HS3 v0.3 JSON workspace with pyhs3 and evaluate or fit the
 statistical model it describes. pyhs3 validates categorical data axes and
 categorical parameters but cannot build a model that uses them. For HS3 v0.2
-workspaces, use pyhs3 0.5.0.
+workspaces, use pyhs3 0.6.0.
 
 
 Hello World

@@ -30,7 +30,10 @@ pixi run -e bench bench compare before.json after.json
 ```
 
 `run` takes any HS3 workspace; `--analysis` picks the analysis when the
-workspace has more than one, and `--parameter-set` replaces its `init`.
+workspace has more than one, and `--parameter-set` replaces its `init`. To build
+a likelihood instead, pass `--likelihood` (and optionally `--domain`): analyses
+exported by ROOT often fail pyhs3's HS3 section 2.7 check, because some of their
+parameters are neither in a domain nor const in the parameter point.
 `--max-rss-gib` and `--timeout-min` set the watchdog's limits; a run that hits
 one is killed, and its result file keeps the phases that finished, with
 `terminated` giving the reason. Large workspaces can take hours and tens of GiB

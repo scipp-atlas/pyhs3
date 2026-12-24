@@ -138,6 +138,44 @@ class TestMeasure:
         assert json.loads(json.dumps(result)) == result
 
 
+class TestLikelihoodTarget:
+    """Measuring a likelihood instead of an analysis.
+
+    ROOT exports often break the HS3 section 2.7 rule for their analyses, so
+    the harness must be able to build from the likelihood alone.
+    """
+
+    def test_measure_a_likelihood(self, tiny_workspace):
+        likelihood = tiny_workspace.analyses[harness.ANALYSIS].likelihood.name
+        result = harness.measure(tiny_workspace, likelihood=likelihood, repeats=3)
+        assert result["analysis"] is None
+        assert result["likelihood"] == likelihood
+        assert math.isfinite(result["nll_at_initial"])
+
+    def test_cli_forwards_likelihood_and_domain(self, tmp_path):
+        parser_args = [
+            str(tmp_path / "ws.json"),
+            "--likelihood",
+            "L",
+            "--domain",
+            "D",
+            "--parameter-set",
+            "P",
+        ]
+        args = harness.parse_args(["measure", *parser_args])
+        assert harness._measure_flags(args) == [
+            str(tmp_path / "ws.json"),
+            "--repeats",
+            "20",
+            "--likelihood",
+            "L",
+            "--domain",
+            "D",
+            "--parameter-set",
+            "P",
+        ]
+
+
 class TestCompare:
     """Ratios between two result files."""
 

@@ -306,8 +306,10 @@ def _median_ms(call: Callable[[np.ndarray], object], x0: np.ndarray, n: int) -> 
 
 def measure(
     ws: pyhs3.Workspace,
-    analysis: str,
+    analysis: str | None = None,
     *,
+    likelihood: str | None = None,
+    domain: str | None = None,
     parameter_set: str | None = None,
     repeats: int = 20,
     fit: bool = False,
@@ -320,7 +322,11 @@ def measure(
 
     Keys of the result (times in seconds unless the name ends in ``_ms``):
 
-    - ``build_s``: ``ws.model(analysis)``; ``log_prob_s``: building
+    The model is ``ws.model(analysis, likelihood=..., domain=...,
+    parameter_set=...)``: an analysis, or a likelihood (with an optional
+    domain) for workspaces whose analyses break the HS3 section 2.7 rule.
+
+    - ``build_s``: building the model; ``log_prob_s``: building
       :attr:`pyhs3.Model.log_prob`, the likelihood graph itself.
     - ``gc_build_s``, ``gc_build_collections``: cyclic GC during both.
     - ``nodes``, ``nodes_by_op``: apply nodes of ``log_prob`` before any
@@ -341,6 +347,8 @@ def measure(
     """
     result: Result = {
         "analysis": analysis,
+        "likelihood": likelihood,
+        "domain": domain,
         "parameter_set": parameter_set,
         "modifier_entries": modifier_entries(ws),
         "channels": sum(
@@ -358,7 +366,13 @@ def measure(
 
     with GcClock().running() as clock:
         start = time.perf_counter()
-        model = ws.model(analysis, parameter_set=parameter_set, progress=False)
+        model = ws.model(
+            analysis,
+            likelihood=likelihood,
+            domain=domain,
+            parameter_set=parameter_set,
+            progress=False,
+        )
         result["build_s"] = time.perf_counter() - start
         start = time.perf_counter()
         log_prob = model.log_prob
@@ -559,12 +573,17 @@ def print_comparison(before: Result, after: Result) -> None:
 # Command line
 
 
-def _resolve_analysis(ws: pyhs3.Workspace, analysis: str | None) -> str:
-    if analysis is not None:
-        return analysis
+def _resolve_analysis(ws: pyhs3.Workspace, args: argparse.Namespace) -> str | None:
+    """The analysis to build: ``--analysis``, else the only one, unless a
+    likelihood or domain was chosen instead."""
+    if args.analysis is not None or args.likelihood or args.domain:
+        return args.analysis
     names = [a.name for a in ws.analyses or []]
     if len(names) != 1:
-        msg = f"the workspace has analyses {names}; choose one with --analysis"
+        msg = (
+            f"the workspace has analyses {names}; choose one with --analysis,"
+            " or a --likelihood"
+        )
         raise SystemExit(msg)
     return names[0]
 
@@ -572,6 +591,10 @@ def _resolve_analysis(ws: pyhs3.Workspace, analysis: str | None) -> str:
 def _add_measure_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("workspace", type=Path, help="HS3 workspace JSON")
     parser.add_argument("--analysis", help="analysis to build (default: the only one)")
+    parser.add_argument(
+        "--likelihood", help="likelihood to build instead of an analysis"
+    )
+    parser.add_argument("--domain", help="domain to use with --likelihood")
     parser.add_argument(
         "--parameter-set", help="parameter point replacing the analysis init"
     )
@@ -588,6 +611,10 @@ def _measure_flags(args: argparse.Namespace) -> list[str]:
     flags = [str(args.workspace), "--repeats", str(args.repeats)]
     if args.analysis:
         flags += ["--analysis", args.analysis]
+    if args.likelihood:
+        flags += ["--likelihood", args.likelihood]
+    if args.domain:
+        flags += ["--domain", args.domain]
     if args.parameter_set:
         flags += ["--parameter-set", args.parameter_set]
     if args.fit:
@@ -595,7 +622,8 @@ def _measure_flags(args: argparse.Namespace) -> list[str]:
     return flags
 
 
-def main(argv: list[str] | None = None) -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line of :func:`main`."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -622,8 +650,12 @@ def main(argv: list[str] | None = None) -> None:
     compare_parser = commands.add_parser("compare", help="ratios of two results")
     compare_parser.add_argument("before", type=Path)
     compare_parser.add_argument("after", type=Path)
+    return parser.parse_args(argv)
 
-    args = parser.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    defaults = SyntheticConfig()
 
     if args.command == "generate":
         config = SyntheticConfig(
@@ -650,7 +682,9 @@ def main(argv: list[str] | None = None) -> None:
             **base,
             **measure(
                 ws,
-                _resolve_analysis(ws, args.analysis),
+                _resolve_analysis(ws, args),
+                likelihood=args.likelihood,
+                domain=args.domain,
                 parameter_set=args.parameter_set,
                 repeats=args.repeats,
                 fit=args.fit,

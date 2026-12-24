@@ -177,10 +177,9 @@ class TestLikelihoodTarget:
 
 
 class TestCompileOptions:
-    """Backend, linker and fusion choices, to tell compile costs apart.
+    """Backend and fusion choices, to tell compile costs apart.
 
-    The default C linker builds one C module per distinct op; the ``c``
-    linker builds one module for the whole function; JAX hands the whole
+    The C backend builds one C module per distinct op; JAX hands the whole
     graph to XLA.
     """
 
@@ -190,19 +189,14 @@ class TestCompileOptions:
 
     def test_defaults_are_recorded(self, default):
         assert default["backend"] == "c"
-        assert default["linker"] == "cvm"
         assert default["fuse"] is False
 
     def test_first_call_is_timed(self, default):
         assert default["first_value_and_grad_s"] > 0
 
-    @pytest.mark.parametrize(
-        "options", [{"linker": "c"}, {"fuse": True}, {"linker": "c", "fuse": True}]
-    )
-    def test_c_options_give_the_same_nll(self, tiny_workspace, default, options):
-        result = harness.measure(tiny_workspace, harness.ANALYSIS, repeats=3, **options)
-        for key, value in options.items():
-            assert result[key] == value
+    def test_fusion_gives_the_same_nll(self, tiny_workspace, default):
+        result = harness.measure(tiny_workspace, harness.ANALYSIS, repeats=3, fuse=True)
+        assert result["fuse"] is True
         assert result["nll_at_initial"] == pytest.approx(
             default["nll_at_initial"], rel=1e-12
         )
@@ -219,10 +213,9 @@ class TestCompileOptions:
         )
         assert result["first_value_and_grad_s"] > 0
 
-    @pytest.mark.parametrize("options", [{"linker": "c"}, {"fuse": True}])
-    def test_c_options_are_refused_with_jax(self, tiny_workspace, options):
+    def test_fusion_is_refused_with_jax(self, tiny_workspace):
         with pytest.raises(ValueError, match="C backend"):
-            harness.measure(tiny_workspace, harness.ANALYSIS, backend="jax", **options)
+            harness.measure(tiny_workspace, harness.ANALYSIS, backend="jax", fuse=True)
 
     def test_cli_forwards_compile_options(self, tmp_path):
         args = harness.parse_args(
@@ -230,10 +223,7 @@ class TestCompileOptions:
                 "run",
                 str(tmp_path / "ws.json"),
                 "--backend",
-                "c",
-                "--linker",
-                "c",
-                "--fuse",
+                "jax",
                 "--compiledir",
                 str(tmp_path / "cdir"),
             ]
@@ -244,10 +234,7 @@ class TestCompileOptions:
             "--repeats",
             "20",
             "--backend",
-            "c",
-            "--linker",
-            "c",
-            "--fuse",
+            "jax",
         ]
 
     def test_run_keeps_a_given_compiledir(self, tiny_workspace, tmp_path):

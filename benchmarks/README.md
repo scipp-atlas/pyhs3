@@ -41,11 +41,10 @@ to compile with the C backend: raise the limits deliberately, on a machine that
 has the memory.
 
 To tell the costs of compiling apart, `--backend jax` transpiles the NLL to JAX
-(needs `jax` installed), `--linker c` links the whole C function into one module
-instead of one module per distinct op (pyhs3's default, `cvm`), and `--fuse`
-keeps PyTensor's elementwise fusion. `run --compiledir DIR` uses and keeps `DIR`
-instead of a fresh compile directory: a second run with the same `DIR` measures
-a warm compile cache.
+(needs `jax` installed), and `--fuse` keeps PyTensor's elementwise fusion in the
+C backend. `run --compiledir DIR` uses and keeps `DIR` instead of a fresh
+compile directory: a second run with the same `DIR` measures a warm compile
+cache.
 
 `measure` takes the same arguments as `run` but measures in the current process,
 with PyTensor's configured compile directory. With a warm compile directory the
@@ -82,7 +81,7 @@ Times are wall-clock seconds unless the key ends in `_ms`.
 | `gc_build_s`, `gc_build_collections` | time in, and number of, cyclic garbage collections during the two above                                           |
 | `nodes`, `nodes_by_op`               | apply nodes of `log_prob` before any rewrite, in total and by op                                                  |
 | `compile_s`                          | `Model.compile_nll()`: value and gradient, no on-disk cache                                                       |
-| `backend`, `linker`, `fuse`          | how the NLL was compiled (see above)                                                                              |
+| `backend`, `fuse`                    | how the NLL was compiled (see above)                                                                              |
 | `rewrite_s`                          | the part of `compile_s` spent in PyTensor's graph rewrites                                                        |
 | `link_s`                             | the part spent in the linker: generating, compiling and importing C modules                                       |
 | `gc_compile_s`                       | cyclic garbage collection during `compile_s`                                                                      |

@@ -43,13 +43,12 @@ from typing import Any
 import numpy as np
 import pytensor
 from pytensor.compile.debug import profiling as compile_profiling
-from pytensor.compile.mode import Mode
 from pytensor.graph.basic import Apply
 from pytensor.graph.traversal import applys_between, explicit_graph_inputs
 from pytensor.tensor.elemwise import Elemwise
 
 import pyhs3
-from pyhs3.compiled import CompiledNLL, default_nll_mode
+from pyhs3.compiled import CompiledNLL
 from pyhs3.distributions import HistFactoryDistChannel
 
 # iminuit and psutil are not pyhs3 dependencies (the pixi ``bench`` feature
@@ -315,7 +314,6 @@ def measure(
     repeats: int = 20,
     fit: bool = False,
     backend: str = "c",
-    linker: str = "cvm",
     fuse: bool = False,
     on_update: Callable[[Result], None] | None = None,
 ) -> Result:
@@ -340,11 +338,9 @@ def measure(
       and ``link_s`` the linker (C code generation, compilation and import
       of the modules); the rest is building the gradient graph and the
       function graph.  ``gc_compile_s`` is the cyclic GC within.
-    - ``backend``, ``linker``, ``fuse``: how the function is compiled.
-      ``backend="jax"`` transpiles to JAX.  With the C backend,
-      ``linker="cvm"`` (pyhs3's default) builds one C module per distinct
-      op and input types, ``linker="c"`` one module for the whole function;
-      ``fuse`` keeps PyTensor's elementwise-fusion rewrites.
+    - ``backend``, ``fuse``: how the function is compiled.
+      ``backend="jax"`` transpiles to JAX; with the C backend, ``fuse``
+      keeps PyTensor's elementwise-fusion rewrites.
     - ``compiled_nodes``: apply nodes of the compiled function after
       rewrites (C backend only).
     - ``first_value_and_grad_s``: the first call, which includes any
@@ -357,8 +353,8 @@ def measure(
     - ``fit``: an iminuit Migrad fit, strategy 0, analytic gradient, from
       :attr:`~pyhs3.compiled.CompiledNLL.initial` (with ``fit=True``).
     """
-    if backend == "jax" and (linker != "cvm" or fuse):
-        msg = "linker= and fuse= configure the C backend; not usable with JAX"
+    if backend == "jax" and fuse:
+        msg = "fuse= configures the C backend; not usable with JAX"
         raise ValueError(msg)
     result: Result = {
         "analysis": analysis,
@@ -371,7 +367,6 @@ def measure(
         ),
         "repeats": repeats,
         "backend": backend,
-        "linker": linker,
         "fuse": fuse,
         "peak_rss_mib_after": {},
     }
@@ -411,7 +406,7 @@ def measure(
     link_before = compile_profiling.total_time_linker
     with GcClock().running() as clock:
         start = time.perf_counter()
-        nll = model.compile_nll(**_compile_options(backend, linker, fuse))
+        nll = model.compile_nll(backend=backend, fuse=fuse)
         result["compile_s"] = time.perf_counter() - start
     result["rewrite_s"] = compile_profiling.total_graph_rewrite_time - rewrite_before
     result["link_s"] = compile_profiling.total_time_linker - link_before
@@ -436,15 +431,6 @@ def measure(
         result["fit"] = _fit(nll, x0)
         update("fit")
     return result
-
-
-def _compile_options(backend: str, linker: str, fuse: bool) -> dict[str, Any]:
-    """Keyword arguments of :meth:`pyhs3.Model.compile_nll` for a choice."""
-    if linker == "c":
-        # pyhs3's default rewrites, linked into a single C module.
-        optimizer = default_nll_mode(fuse=fuse).provided_optimizer
-        return {"backend": backend, "mode": Mode(linker="c", optimizer=optimizer)}
-    return {"backend": backend, "fuse": fuse}
 
 
 def _fit(nll: CompiledNLL, x0: np.ndarray) -> Result:
@@ -648,12 +634,6 @@ def _add_measure_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--backend", choices=["c", "jax"], default="c")
     parser.add_argument(
-        "--linker",
-        choices=["cvm", "c"],
-        default="cvm",
-        help="C backend: one module per op (cvm) or one for the whole function (c)",
-    )
-    parser.add_argument(
         "--fuse", action="store_true", help="C backend: keep elementwise fusion"
     )
     parser.add_argument("--out", type=Path, help="write the result JSON here")
@@ -671,8 +651,8 @@ def _measure_flags(args: argparse.Namespace) -> list[str]:
         flags += ["--parameter-set", args.parameter_set]
     if args.fit:
         flags.append("--fit")
-    if args.backend != "c" or args.linker != "cvm":
-        flags += ["--backend", args.backend, "--linker", args.linker]
+    if args.backend != "c":
+        flags += ["--backend", args.backend]
     if args.fuse:
         flags.append("--fuse")
     return flags
@@ -750,7 +730,6 @@ def main(argv: list[str] | None = None) -> None:
                 repeats=args.repeats,
                 fit=args.fit,
                 backend=args.backend,
-                linker=args.linker,
                 fuse=args.fuse,
                 on_update=write,
             ),

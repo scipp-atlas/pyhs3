@@ -23,6 +23,7 @@ from test_model_auxdata import (
     spec_model_with_lumi_auxdata,
 )
 
+from pyhs3 import from_hifa
 from pyhs3.compiled import BatchedCompiledNLL, CompiledNLL
 
 
@@ -508,3 +509,99 @@ class TestJaxHessian:
 
         np.testing.assert_allclose(second.hessian(points), expected, rtol=1e-14)
         assert len(list(tmp_path.glob("hessian-*.jaxexport"))) == 1
+
+
+def _modifier_mix_model():
+    """One channel with every pyhf modifier type, three samples of three bins."""
+
+    def sample(name, data, *modifiers):
+        return {"name": name, "data": data, "modifiers": list(modifiers)}
+
+    spec = {
+        "channels": [
+            {
+                "name": "SR",
+                "samples": [
+                    sample(
+                        "signal",
+                        [5.0, 10.0, 3.0],
+                        {"name": "mu", "type": "normfactor", "data": None},
+                        {"name": "lumi", "type": "lumi", "data": None},
+                        {
+                            "name": "ns_sig",
+                            "type": "normsys",
+                            "data": {"hi": 1.1, "lo": 0.85},
+                        },
+                        {
+                            "name": "hs",
+                            "type": "histosys",
+                            "data": {
+                                "hi_data": [6.0, 11.0, 3.5],
+                                "lo_data": [4.5, 9.0, 2.0],
+                            },
+                        },
+                        {"name": "stat", "type": "staterror", "data": [1.0, 2.0, 0.5]},
+                    ),
+                    sample(
+                        "bkg",
+                        [50.0, 40.0, 30.0],
+                        {
+                            "name": "ns_bkg",
+                            "type": "normsys",
+                            "data": {"hi": 1.2, "lo": 0.9},
+                        },
+                        {
+                            "name": "ns_sig",
+                            "type": "normsys",
+                            "data": {"hi": 1.05, "lo": 0.97},
+                        },
+                        {"name": "shape", "type": "shapesys", "data": [5.0, 4.0, 3.0]},
+                        {"name": "stat", "type": "staterror", "data": [3.0, 2.0, 2.0]},
+                    ),
+                    sample(
+                        "free",
+                        [8.0, 6.0, 4.0],
+                        {"name": "sf", "type": "shapefactor", "data": None},
+                    ),
+                ],
+            }
+        ],
+        "observations": [{"name": "SR", "data": [65.0, 58.0, 40.0]}],
+        "measurements": [
+            {
+                "name": "meas",
+                "config": {
+                    "poi": "mu",
+                    "parameters": [
+                        {
+                            "name": "lumi",
+                            "auxdata": [1.0],
+                            "inits": [1.0],
+                            "sigmas": [0.02],
+                            "bounds": [[0.9, 1.1]],
+                        }
+                    ],
+                },
+            }
+        ],
+        "version": "1.0.0",
+    }
+    return from_hifa(spec).model("meas", progress=False)
+
+
+class TestJaxHistFactoryKernel:
+    """The vectorised HistFactory yields evaluate and differentiate under JAX."""
+
+    def test_value_gradient_and_hessian_match_the_c_backend(self):
+        model = _modifier_mix_model()
+        c_nll = model.compile_nll()
+        jax_nll = model.compile_nll(backend="jax")
+        x0 = np.asarray(c_nll.initial, dtype=float)
+        rng = np.random.default_rng(0)
+        for x in (x0, x0 + rng.uniform(-0.05, 0.05, size=x0.shape)):
+            value, grad = jax_nll.value_and_grad(x)
+            assert value == pytest.approx(c_nll.value(x), rel=1e-12)
+            np.testing.assert_allclose(grad, c_nll.grad(x), rtol=1e-10, atol=1e-12)
+        hessian = jax_nll.hessian(x0)
+        assert np.all(np.isfinite(hessian))
+        np.testing.assert_allclose(hessian, c_nll.hessian(x0), rtol=1e-9, atol=1e-10)

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytensor
 import pytensor.tensor as pt
 import pytest
 from numpy.testing import assert_allclose
@@ -30,6 +31,7 @@ from pytensor import function
 
 from pyhs3 import Workspace, from_hifa
 from pyhs3.context import Context
+from pyhs3.distributions import HistFactoryDistChannel
 from pyhs3.parameter_points import ParameterPoint
 
 pyhf = pytest.importorskip("pyhf")
@@ -587,6 +589,34 @@ def test_expected_rates(models, seed):
                 expected[pyhf_model.config.channel_slices[channel]],
                 rtol=RTOL,
             )
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_vectorised_rates_match_the_per_entry_rates(models, seed):
+    """On pyhf's validation models, the vectorised yields and their gradients
+    equal those built entry by entry (issue #487)."""
+    _, _, ws, _ = models
+    points = random_points(ws, seed)
+    for dist in ws.distributions:
+        if not isinstance(dist, HistFactoryDistChannel):
+            continue
+        names = sorted(dist.modifier_parameters)
+        scalars = [pt.dscalar(name) for name in names]
+        context = Context(dict(zip(names, scalars, strict=True)))
+        total_bins = dist.axes.get_total_bins()
+        outputs = []
+        for rates in (
+            dist._compute_expected_rates_vectorised(context, total_bins),
+            dist._compute_expected_rates_per_entry(context, total_bins),
+        ):
+            # (B,) rates and P Jacobian columns of shape (B,).
+            outputs += [rates, *pytensor.gradient.jacobian(rates, scalars)]
+        evaluate = function(scalars, outputs)
+        half = len(outputs) // 2
+        for point in points:
+            values = evaluate(*[point[name] for name in names])
+            for got, want in zip(values[:half], values[half:], strict=True):
+                assert_allclose(got, want, rtol=1e-12, atol=1e-14)
 
 
 def assert_expected_data_matches(pyhf_model, model, point: dict[str, float]) -> None:

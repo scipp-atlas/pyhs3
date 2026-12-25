@@ -123,15 +123,15 @@ def test_model_has_no_modifiers_attribute():
 
 
 def test_normsys_expression_is_built_once_per_prediction(monkeypatch):
-    """Each normsys builds its interpolation once, inside its own prediction."""
+    """Each normsys enters its own prediction's kernel once."""
     calls: list[str] = []
-    expression = NormSysModifier.expression
+    add_to_kernel = NormSysModifier.add_to_kernel
 
-    def spy(self, context):
+    def spy(self, kernel, sample):
         calls.append(self.name)
-        return expression(self, context)
+        return add_to_kernel(self, kernel, sample)
 
-    monkeypatch.setattr(NormSysModifier, "expression", spy)
+    monkeypatch.setattr(NormSysModifier, "add_to_kernel", spy)
     _workspace().model(domain="dom", parameter_set="pp", progress=False)
     # One normsys in the histfactory function and one in the histfactory_dist.
     assert calls == ["norm", "norm"]

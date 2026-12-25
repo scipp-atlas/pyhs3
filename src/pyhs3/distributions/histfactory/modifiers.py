@@ -3,8 +3,9 @@ from __future__ import annotations
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
-from typing import Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
+import numpy as np
 import pytensor.tensor as pt
 from pydantic import (
     BaseModel,
@@ -22,6 +23,9 @@ from pyhs3.context import Context
 from pyhs3.distributions.histfactory import interpolations
 from pyhs3.exceptions import custom_error_msg
 from pyhs3.typing.aliases import TensorVar
+
+if TYPE_CHECKING:
+    from pyhs3.distributions.histfactory.kernel import ChannelKernel
 
 
 class ModifierData(BaseModel):
@@ -131,6 +135,15 @@ class Modifier(OptionallyNamedModel, HasDependencies, ABC):
     def expression(self, context: Context) -> TensorVar:
         """Return the modifier's contribution (additive term or multiplicative factor)."""
 
+    @abstractmethod
+    def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
+        """Register this modifier of sample number ``sample`` with ``kernel``.
+
+        The vectorised counterpart of ``apply``: the kernel holds the
+        modifier as data and evaluates it with every other modifier of the
+        channel (see :class:`~pyhs3.distributions.histfactory.kernel.ChannelKernel`).
+        """
+
 
 # Parameterized modifier base (single parameter)
 class ParameterModifier(Modifier, ABC):
@@ -219,6 +232,10 @@ class ParametersModifier(Modifier, ABC):
         """Scale each bin of ``rates``, shape (B,), by its parameter."""
         return cast("TensorVar", rates * self.expression(context))
 
+    def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
+        """Register one factor per bin of the sample."""
+        kernel.add_bin_factors(sample, self.parameters)
+
 
 class NormFactorModifier(ParameterModifier):
     """Normalization factor modifier (simple scaling by parameter value)."""
@@ -235,6 +252,10 @@ class NormFactorModifier(ParameterModifier):
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:
         """Apply normfactor modifier (simple scaling by parameter)."""
         return cast("TensorVar", rates * self.expression(context))
+
+    def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
+        """Register the parameter as a factor of the sample."""
+        kernel.add_normfactor(sample, self.parameter)
 
 
 class NormSysModifier(InterpolatedModifier):
@@ -283,6 +304,16 @@ class NormSysModifier(InterpolatedModifier):
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:
         """Apply normsys modifier (systematic with hi/lo interpolation)."""
         return cast("TensorVar", rates * self.expression(context))
+
+    def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
+        """Register the factor of ``(lo, 1, hi)`` as a factor of the sample."""
+        kernel.add_normsys(
+            sample,
+            self.parameter,
+            self.effective_interpolation,
+            self.data.hi,
+            self.data.lo,
+        )
 
 
 class HistoSysModifier(InterpolatedModifier):
@@ -348,6 +379,16 @@ class HistoSysModifier(InterpolatedModifier):
         )
 
         return cast("TensorVar", rates + variation)
+
+    def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
+        """Register the per-bin variation of the sample's nominal."""
+        kernel.add_histosys(
+            sample,
+            self.parameter,
+            self.effective_interpolation,
+            np.asarray(self.data.hi.contents, dtype=np.float64),
+            np.asarray(self.data.lo.contents, dtype=np.float64),
+        )
 
 
 class ShapeFactorModifier(ParametersModifier):

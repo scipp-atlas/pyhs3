@@ -74,6 +74,7 @@ Compiled Likelihoods
 
    compile_nll
    default_nll_mode
+   nll_cxxflags
    CompiledNLL
    BatchedCompiledNLL
 
@@ -167,6 +168,7 @@ HistFactory
    modifiers.HistoSysDataContents
    modifiers.Modifiers
    interpolations.Interpolation
+   kernel.ChannelKernel
 
 CMS
 ---

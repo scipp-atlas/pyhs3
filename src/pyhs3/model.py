@@ -427,7 +427,10 @@ class Model:
         positions of the analysis parameters of interest
         (:attr:`~pyhs3.compiled.CompiledNLL.poi_indices`).  Its Hessian
         (:meth:`~pyhs3.compiled.CompiledNLL.hessian`) is compiled at the
-        first call, with the same backend, mode and cache.
+        first call, with the same backend, mode and cache.  The C backend
+        compiles them with ``-O1`` unless PyTensor's ``gcc__cxxflags``
+        already sets an optimization level; see
+        :func:`~pyhs3.compiled.nll_cxxflags`.
 
         This is the recommended way to evaluate a likelihood repeatedly; see
         :doc:`/howto/fit_model`.

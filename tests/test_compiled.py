@@ -201,6 +201,61 @@ class TestDefaultNLLMode:
         assert "numba" not in query.include
 
 
+class TestCompilerOptimization:
+    """The C backend compiles the likelihood's modules with ``-O1``."""
+
+    @pytest.mark.parametrize(
+        ("cxxflags", "expected"),
+        [
+            ("", "-O1"),
+            ("-fbracket-depth=4096", "-fbracket-depth=4096 -O1"),
+            ("-O3", "-O3"),
+            ("-g -O0", "-g -O0"),
+            ("-Os", "-Os"),
+        ],
+    )
+    def test_appends_o1_unless_an_optimization_level_is_set(self, cxxflags, expected):
+        assert compiled_module.nll_cxxflags(cxxflags) == expected
+
+    @pytest.fixture
+    def flags_seen(self, monkeypatch):
+        """The ``gcc__cxxflags`` in effect at each compile and cache load."""
+        seen = []
+        compile_function = compiled_module.function
+        load = compiled_module.pickle.loads
+
+        def recording_function(*args, **kwargs):
+            seen.append(pytensor.config.gcc__cxxflags)
+            return compile_function(*args, **kwargs)
+
+        def recording_load(data):
+            seen.append(pytensor.config.gcc__cxxflags)
+            return load(data)
+
+        monkeypatch.setattr(compiled_module, "function", recording_function)
+        monkeypatch.setattr(compiled_module.pickle, "loads", recording_load)
+        return seen
+
+    def test_compile_cache_load_and_hessian_use_o1(self, flags_seen, tmp_path):
+        ws = _workspace()
+        nll = ws.model("A", progress=False).compile_nll(cache=tmp_path)
+        nll.hessian(nll.initial)
+        ws.model("A", progress=False).compile_nll(cache=tmp_path)
+        assert len(flags_seen) == 3
+        assert all(flags.split()[-1] == "-O1" for flags in flags_seen)
+
+    def test_global_flags_are_unchanged(self, flags_seen):
+        before = pytensor.config.gcc__cxxflags
+        _workspace().model("A", progress=False).compile_nll()
+        assert flags_seen == [compiled_module.nll_cxxflags(before)]
+        assert pytensor.config.gcc__cxxflags == before
+
+    def test_a_user_optimization_level_wins(self, flags_seen):
+        with pytensor.config.change_flags(gcc__cxxflags="-O2"):
+            _workspace().model("A", progress=False).compile_nll()
+        assert flags_seen == ["-O2"]
+
+
 class TestCompiledNLLFuse:
     def test_fuse_gives_the_same_value_and_gradient(self, model):
         """Fusion changes how the graph is compiled, not what it computes."""

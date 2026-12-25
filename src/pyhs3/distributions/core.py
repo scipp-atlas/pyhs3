@@ -259,7 +259,11 @@ class Distribution(Evaluable, ABC):
         Returns:
             True if the observable's leaf is an ancestor of any of the fields.
         """
-        leaf = context.parameters[observable_name]
+        leaf = context.parameters.get(
+            observable_name, context.auxiliaries.get(observable_name)
+        )
+        if leaf is None:
+            return False
         return bool(
             self._upstream_among(context, [self._parameters[f] for f in fields], {leaf})
         )

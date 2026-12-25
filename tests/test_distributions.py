@@ -3433,11 +3433,11 @@ class TestBukinDist:
             ],
             "domains": [{"name": "test_domain", "type": "product_domain", "axes": []}],
             "functions": [],
-            "metadata": {"hs3_version": "0.2"},
+            "metadata": {"hs3_version": "0.3"},
         }
 
         ws = Workspace(**test_data)
-        model = ws.model(0, domain="test_domain", parameter_set="test_params")
+        model = ws.model(domain="test_domain", parameter_set="test_params")
 
         reference, _ = integrate.quad(
             lambda mass: math.exp(

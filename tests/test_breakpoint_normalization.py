@@ -239,7 +239,7 @@ def test_distribution_without_breakpoints_is_unchanged():
         parameters={"x": x},
         observables={"x": (pt.constant(0.0), pt.constant(3.0))},
     )
-    dist = GenericDist(name="g", expression="exp(-0.5*x**2)")
+    dist = GenericDist(name="g", expression="exp(-0.5*x^2)")
     raw = dist.likelihood(context)
     matching = dist._matching_observables(context)
     actual = dist._normalization_integral_for(raw, context, matching)
@@ -283,6 +283,34 @@ def test_vector_xp_override_uses_unsplit_normalization():
     value = fn(np.linspace(0.0, 10.0, 5), np.array([2.0, 4.0, 6.0]))
     assert value.shape == (3,)
     assert np.all(np.isfinite(value))
+
+
+def test_breakpoints_with_auxiliary_observable():
+    """An observable supplied only through auxiliaries does not fail the lookup."""
+    x = pt.vector("x")
+    context = Context(
+        parameters={
+            "Xp": pt.constant(91.0),
+            "sigp": pt.constant(2.5),
+            "xi": pt.constant(0.2),
+            "rho1": pt.constant(-0.1),
+            "rho2": pt.constant(0.1),
+        },
+        auxiliaries={"x": x},
+        observables={"x": (pt.constant(70.0), pt.constant(110.0))},
+        views={"x": x[:, None]},
+    )
+    dist = BukinDist(
+        name="bukin",
+        x="x",
+        Xp="Xp",
+        sigp="sigp",
+        xi="xi",
+        rho1="rho1",
+        rho2="rho2",
+    )
+    points = dist.breakpoints(context)
+    assert len(points) == 2
 
 
 def test_breakpoints_depending_on_observable_use_unsplit():

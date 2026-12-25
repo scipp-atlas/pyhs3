@@ -801,7 +801,6 @@ class BukinDist(Distribution):
         ln2 = np.log(2.0)
         hp = sigp * 2.0 * np.sqrt(2.0 * ln2)
         r4 = pt.sqrt(xi**2 + 1.0)
-        r1 = xi / r4
 
         # asinh(xi) is zero at xi = 0, where both r5 = xi / asinh(xi) and the
         # core's ratio of logs below divide by it. ROOT selects the xi -> 0
@@ -813,8 +812,7 @@ class BukinDist(Distribution):
         # the cancellation in r4 + xi for negative xi.
         r5 = pt.switch(small_xi, 1.0, safe_xi / pt.arcsinh(safe_xi))
 
-        x1 = Xp + (hp / 2.0) * (r1 - 1.0)
-        x2 = Xp + (hp / 2.0) * (r1 + 1.0)
+        x1, x2 = self._transition_points(context)
 
         # Xp - x1 = hp (1 - r1) / 2 and Xp - x2 = -hp (1 + r1) / 2 are nonzero
         # since |r1| < 1, and r4 -/+ xi > 0 for every real xi.
@@ -845,6 +843,51 @@ class BukinDist(Distribution):
         return cast(
             TensorVar,
             pt.switch(x < x1, left, pt.switch(x < x2, core, right)),
+        )
+
+    def breakpoints(self, context: Context) -> list[TensorVar]:
+        """
+        Return the two Bukin transition points ``x1`` and ``x2``.
+
+        The density changes formula at these points. Both are symbolic because
+        they depend on ``Xp``, ``sigp`` and ``xi``. When one of those parameters
+        is built from the integrated observable, the points would depend on it
+        too, so nothing is returned and the normalization keeps the unsplit
+        rule.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            ``[x1, x2]`` in increasing order, or ``[]``.
+        """
+        if self._depends_on_observable(context, self.x, ["Xp", "sigp", "xi"]):
+            return []
+        x1, x2 = self._transition_points(context)
+        return [x1, x2]
+
+    def _transition_points(self, context: Context) -> tuple[TensorVar, TensorVar]:
+        """
+        Return the transition points ``x1`` and ``x2`` of the Bukin density.
+
+        The density changes formula at these points, so :meth:`log_likelihood`
+        and :meth:`breakpoints` share this one formula.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            ``(x1, x2)`` with ``x1 < x2``.
+        """
+        Xp = context[self._parameters["Xp"]]
+        sigp = context[self._parameters["sigp"]]
+        xi = context[self._parameters["xi"]]
+        hp = sigp * 2.0 * np.sqrt(2.0 * np.log(2.0))
+        r4 = pt.sqrt(xi**2 + 1.0)
+        r1 = xi / r4
+        return (
+            Xp + (hp / 2.0) * (r1 - 1.0),
+            Xp + (hp / 2.0) * (r1 + 1.0),
         )
 
 

@@ -6,6 +6,7 @@ Provides Gauss-Legendre quadrature for computing normalization integrals symboli
 
 from __future__ import annotations
 
+import functools
 from typing import Any, cast
 
 import numpy as np
@@ -17,11 +18,20 @@ from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.typing.aliases import TensorVar
 
-# Precompute 64-point Gauss-Legendre nodes and weights (fixed, deterministic)
+# Default Gauss-Legendre order and the higher per-piece order used when a
+# distribution is split at breakpoints.  64 nodes per piece already reach
+# ~1e-14 on the #442 and clipping cases, where the split itself fixes the
+# accuracy; for the ~1e156..1e254 normalizations with nearly all the mass at
+# the domain edge, 64 nodes leave ~2.5e-6 while 96 reach ~2.7e-12.
 _GL_ORDER = 64
-_GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(_GL_ORDER)
-_GL_NODES_T = pt.constant(_GL_NODES)
-_GL_WEIGHTS_T = pt.constant(_GL_WEIGHTS)
+_BREAKPOINT_GL_ORDER = 96
+
+
+@functools.cache
+def _gl_rule(n: int) -> tuple[TensorVar, TensorVar]:
+    """Return the constant nodes and weights of the ``n``-point rule."""
+    nodes, weights = np.polynomial.legendre.leggauss(n)
+    return pt.constant(nodes), pt.constant(weights)
 
 
 def require_finite_bounds(
@@ -106,14 +116,15 @@ def gauss_legendre_integral(
     variable: TensorVar,  # note: variable must be the 1-D leaf tensor, not an ExpandDims view
     lower: TensorVar,
     upper: TensorVar,
+    n: int = _GL_ORDER,
 ) -> TensorVar:
     r"""
     Compute a definite integral symbolically via Gauss-Legendre quadrature.
 
     Gauss-Legendre quadrature approximates the integral over :math:`[a, b]` by
     evaluating the integrand at specific nodes and summing with weights. This
-    implementation uses 64-point quadrature, which integrates polynomials up to
-    degree 127 exactly.
+    implementation uses N-point quadrature (64 points by default), which
+    integrates polynomials up to degree 2N-1 exactly.
 
     The standard Gauss-Legendre formula is defined on :math:`[-1, 1]`:
 
@@ -154,25 +165,27 @@ def gauss_legendre_integral(
             any ExpandDims(variable) views present in the expression.
         lower: Lower bound :math:`a` (PyTensor expression)
         upper: Upper bound :math:`b` (PyTensor expression)
+        n: Number of quadrature nodes (default 64).
 
     Returns:
         Symbolic integral as a PyTensor expression
     """
     half_width = (upper - lower) / 2.0
     midpoint = (upper + lower) / 2.0
+    nodes_t, weights_t = _gl_rule(n)
 
-    # Quadrature nodes mapped to [lower, upper]: shape (64,)
-    x_points = half_width * _GL_NODES_T + midpoint
+    # Quadrature nodes mapped to [lower, upper]: shape (n,)
+    x_points = half_width * nodes_t + midpoint
 
-    # Substitute the leaf with the (64,) quadrature points.  Any ExpandDims(variable)
-    # views inside expression inherit the substitution and become (64, 1), so f_vals
-    # may be (64,) or (64, ...).  Use strict=False so that constant integrands
+    # Substitute the leaf with the (n,) quadrature points.  Any ExpandDims(variable)
+    # views inside expression inherit the substitution and become (n, 1), so f_vals
+    # may be (n,) or (n, ...).  Use strict=False so that constant integrands
     # (not depending on variable at all) are returned unchanged rather than raising.
     f_vals = cast(
         TensorVar,
         graph_replace(expression, replace=[(variable, x_points)], strict=False),
     )
-    weights = _GL_WEIGHTS_T.reshape((-1,) + (1,) * (f_vals.ndim - 1))  # type: ignore[no-untyped-call]
+    weights = weights_t.reshape((-1,) + (1,) * (f_vals.ndim - 1))  # type: ignore[no-untyped-call]
     integral = half_width * pt.sum(weights * f_vals, axis=0)  # type: ignore[no-untyped-call]
 
     return cast(TensorVar, integral)

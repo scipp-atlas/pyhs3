@@ -21,7 +21,7 @@ from pyhs3.base import Evaluable, HasDependencies, HasInternalNodes
 from pyhs3.context import Context
 from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.histfactory.interpolations import Interpolation
-from pyhs3.distributions.histfactory.kernel import ChannelKernel
+from pyhs3.distributions.histfactory.kernel import HistFactoryKernel
 from pyhs3.distributions.histfactory.modifiers import (
     InterpolatedModifier,
     Modifier,
@@ -91,7 +91,7 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
 
     **Evaluation:**
         The modifiers are held as data, index arrays and coefficient tables,
-        by a :class:`~pyhs3.distributions.histfactory.kernel.ChannelKernel`,
+        by a :class:`~pyhs3.distributions.histfactory.kernel.HistFactoryKernel`,
         so the graph of the yields does not grow with the number of modifier
         entries. When a parameter of the modifiers is not a scalar, each
         modifier entry is built as its own subgraph instead.
@@ -217,23 +217,21 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         :meth:`_compute_expected_rates_per_entry`: the kernel gathers the
         parameters into one vector, which a non-scalar parameter does not fit.
         """
-        if all(context[name].ndim == 0 for name in self.modifier_parameters):
-            return self._compute_expected_rates_vectorised(context, total_bins)
+        if self.vectorisable(context):
+            return self._compute_expected_rates_vectorised(context)
         return self._compute_expected_rates_per_entry(context, total_bins)
 
-    def _compute_expected_rates_vectorised(
-        self, context: Context, total_bins: int
-    ) -> TensorVar:
-        """Expected rates of all bins from the channel's modifiers held as data.
+    def vectorisable(self, context: Context) -> bool:
+        """Whether a :class:`~pyhs3.distributions.histfactory.kernel.HistFactoryKernel` can hold the channel.
 
-        Every modifier registers itself with a
-        :class:`~pyhs3.distributions.histfactory.kernel.ChannelKernel`, which
-        builds the rates with a graph that does not grow with the number of
-        modifier entries. Every parameter in ``context`` must be a scalar.
-
-        Returns:
-            PyTensor expression of shape ``(B,)``.
+        The kernel gathers the parameters into one vector, which a non-scalar
+        parameter does not fit.
         """
+        return all(context[name].ndim == 0 for name in self.modifier_parameters)
+
+    def add_to_kernel(self, kernel: HistFactoryKernel) -> None:
+        """Add the channel, its samples and their modifiers, to ``kernel``."""
+        total_bins = self._get_total_bins()
         labels = self.samples.labels()
         # (S, B) nominal yields.
         nominal = np.array(
@@ -243,10 +241,24 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
             ],
             dtype=np.float64,
         ).reshape((len(labels), total_bins))
-        kernel = ChannelKernel(nominal)
+        channel = kernel.add_channel(nominal)
         for index, sample in enumerate(self.samples):
             for modifier in sample.modifiers:
-                modifier.add_to_kernel(kernel, index)
+                modifier.add_to_kernel(channel, index)
+
+    def _compute_expected_rates_vectorised(self, context: Context) -> TensorVar:
+        """Expected rates of all bins from the channel's modifiers held as data.
+
+        Every modifier registers itself with a
+        :class:`~pyhs3.distributions.histfactory.kernel.HistFactoryKernel`, which
+        builds the rates with a graph that does not grow with the number of
+        modifier entries. Every parameter in ``context`` must be a scalar.
+
+        Returns:
+            PyTensor expression of shape ``(B,)``.
+        """
+        kernel = HistFactoryKernel()
+        self.add_to_kernel(kernel)
         return kernel.rates(context)
 
     def _compute_expected_rates_per_entry(
@@ -416,13 +428,18 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
     def _bin_log_probs(self, context: Context, expected_rates: TensorVar) -> TensorVar:
         r"""Per-bin Poisson log-probabilities for the observed bin counts.
 
-        Observed data must be provided in the context as '{name}_observed' where
-        name is the HistFactory distribution name. This is a required parameter
-        for likelihood evaluation.
-
         Returns:
             PyTensor expression for the per-bin Poisson log-probabilities,
             :math:`\log P(observed_i \mid expected_i)`.
+        """
+        return poisson_log_pmf(self.observed_counts(context), expected_rates)
+
+    def observed_counts(self, context: Context) -> TensorVar:
+        """The observed count of each bin, shape ``(B,)``.
+
+        Observed data must be provided in the context as '{name}_observed' where
+        name is the HistFactory distribution name. This is a required parameter
+        for likelihood evaluation.
         """
         # Observed data is required - no defensive programming needed
         observed_data_param = f"{self.name}_observed"
@@ -432,32 +449,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         # Flatten to 1-D here so element-wise Poisson matches the (N,) expected_rates.
         if observed_data.ndim == 2:
             observed_data = observed_data[:, 0]
-
-        # Per-bin Poisson log-probability:
-        # log P(observed_i | expected_i) = observed_i * log(expected_i) - expected_i - log(observed_i!)
-        #
-        # Guard against 0 * log(0) = NaN when observed_i == 0 and expected_i == 0.
-        # The Poisson log-pmf for k=0 is just -lambda (since log(0!) = 0), so when
-        # observed == 0 we only need -expected_rates; the full expression is only
-        # needed (and safe) when observed > 0.  When observed > 0 and expected == 0
-        # the result is correctly -inf (P(k>0 | lambda=0) = 0).
-        #
-        # The log's argument is guarded separately from the switch's output: PyTensor
-        # differentiates both branches of a switch, so the untaken `full` branch still
-        # contributes a gradient of observed/expected_rates = 0/0 = NaN at this point,
-        # and multiplying that NaN by the switch's zero mask does not clear it. Substituting
-        # a nonzero placeholder for expected_rates inside the log (only where observed == 0,
-        # where `full`'s value and gradient are discarded anyway) keeps both finite.
-        safe_rates = pt.switch(pt.eq(observed_data, 0), 1.0, expected_rates)
-        full = (
-            observed_data * pt.log(safe_rates)
-            - expected_rates
-            - pt.gammaln(observed_data + 1)
-        )
-        return cast(
-            TensorVar,
-            pt.switch(pt.eq(observed_data, 0), -expected_rates, full),
-        )
+        return observed_data
 
     def _build_main_model(
         self, context: Context, expected_rates: TensorVar
@@ -616,6 +608,64 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         return h
 
 
+def poisson_log_pmf(observed_data: TensorVar, expected_rates: TensorVar) -> TensorVar:
+    r"""Per-bin Poisson log-probability of ``observed_data`` given ``expected_rates``.
+
+    Both have the same shape; so does the result,
+    :math:`\log P(observed_i \mid expected_i)`.
+    """
+    # Per-bin Poisson log-probability:
+    # log P(observed_i | expected_i) = observed_i * log(expected_i) - expected_i - log(observed_i!)
+    #
+    # Guard against 0 * log(0) = NaN when observed_i == 0 and expected_i == 0.
+    # The Poisson log-pmf for k=0 is just -lambda (since log(0!) = 0), so when
+    # observed == 0 we only need -expected_rates; the full expression is only
+    # needed (and safe) when observed > 0.  When observed > 0 and expected == 0
+    # the result is correctly -inf (P(k>0 | lambda=0) = 0).
+    #
+    # The log's argument is guarded separately from the switch's output: PyTensor
+    # differentiates both branches of a switch, so the untaken `full` branch still
+    # contributes a gradient of observed/expected_rates = 0/0 = NaN at this point,
+    # and multiplying that NaN by the switch's zero mask does not clear it. Substituting
+    # a nonzero placeholder for expected_rates inside the log (only where observed == 0,
+    # where `full`'s value and gradient are discarded anyway) keeps both finite.
+    safe_rates = pt.switch(pt.eq(observed_data, 0), 1.0, expected_rates)
+    full = (
+        observed_data * pt.log(safe_rates)
+        - expected_rates
+        - pt.gammaln(observed_data + 1)
+    )
+    return cast(
+        TensorVar,
+        pt.switch(pt.eq(observed_data, 0), -expected_rates, full),
+    )
+
+
+def joint_log_likelihood(
+    channels: list[HistFactoryDistChannel], context: Context
+) -> TensorVar:
+    """The summed Poisson log-pmf of every bin of ``channels``, as one term.
+
+    The channels' yields come from one
+    :class:`~pyhs3.distributions.histfactory.kernel.HistFactoryKernel`, so the
+    graph has the same structure however many channels there are, and each
+    operation compiles once rather than once per channel's shape. The result
+    equals the sum of the channels' :meth:`HistFactoryDistChannel.log_likelihood`.
+    Each channel must be :meth:`~HistFactoryPrediction.vectorisable` in
+    ``context``; a channel listed twice enters twice.
+    """
+    kernel = HistFactoryKernel()
+    for channel in channels:
+        channel.add_to_kernel(kernel)
+    observed = pt.concatenate(  # type: ignore[no-untyped-call]
+        [channel.observed_counts(context) for channel in channels]
+    )  # (B,)
+    return cast(
+        TensorVar,
+        pt.sum(poisson_log_pmf(observed, kernel.rates(context))),  # type: ignore[no-untyped-call]
+    )
+
+
 # Registry of histfactory distributions
 distributions: dict[str, type[Distribution]] = {
     "histfactory_dist": HistFactoryDistChannel,
@@ -626,4 +676,6 @@ __all__ = [
     "HistFactoryDistChannel",
     "HistFactoryPrediction",
     "distributions",
+    "joint_log_likelihood",
+    "poisson_log_pmf",
 ]

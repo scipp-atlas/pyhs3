@@ -19,12 +19,14 @@ import pytensor.tensor as pt
 import pytest
 from pytensor.graph.basic import equal_computations
 from pytensor.graph.traversal import applys_between, explicit_graph_inputs
+from pytensor.tensor.subtensor import AdvancedIncSubtensor
 
 import pyhs3
 from pyhs3.compiled import default_nll_mode
 from pyhs3.context import Context
 from pyhs3.distributions import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.kernel import (
+    HistFactoryKernel,
     padded_index,
     row_products,
     stack_scalars,
@@ -152,7 +154,7 @@ def assert_paths_agree(dist: HistFactoryDistChannel, seed: int = 0) -> None:
     total_bins = dist.axes.get_total_bins()
     rng = np.random.default_rng(seed)
     points = boundary_points(names) + [random_point(names, rng) for _ in range(4)]
-    vectorised = dist._compute_expected_rates_vectorised(context, total_bins)
+    vectorised = dist._compute_expected_rates_vectorised(context)
     per_entry = dist._compute_expected_rates_per_entry(context, total_bins)
     got = rates_and_jacobian(vectorised, names, context, points)
     want = rates_and_jacobian(per_entry, names, context, points)
@@ -210,7 +212,7 @@ class TestKernelHelpers:
             nbins=300,
         )
         names, context = scalar_context(dist)
-        rates = dist._compute_expected_rates_vectorised(context, 300)
+        rates = dist._compute_expected_rates_vectorised(context)
         inputs = [context[name] for name in names]
         fn = pytensor.function(inputs, rates, mode=default_nll_mode())
         # names are sorted, gamma_0, gamma_1, gamma_10, ...: set gamma_b = b.
@@ -365,7 +367,7 @@ class TestVectorisedMatchesPerEntry:
             nbins=2,
         )
         names, context = scalar_context(dist)
-        vectorised = dist._compute_expected_rates_vectorised(context, 2)
+        vectorised = dist._compute_expected_rates_vectorised(context)
         per_entry = dist._compute_expected_rates_per_entry(context, 2)
         # Inside the polynomial region, where both are finite.
         points = [{"alpha_a": value} for value in (-0.7, -0.2, 0.0, 0.4, 1.5)]
@@ -384,7 +386,7 @@ class TestVectorisedMatchesPerEntry:
             nbins=2,
         )
         _, context = scalar_context(dist)
-        rates = dist._compute_expected_rates_vectorised(context, 2)
+        rates = dist._compute_expected_rates_vectorised(context)
         np.testing.assert_array_equal(rates.eval(), [4.0, 6.0])
 
     def test_histfactory_function_uses_the_same_yields(self):
@@ -426,7 +428,7 @@ class TestPathChoice:
         )
         _, context = scalar_context(dist)
         chosen = dist._compute_expected_rates(context, 2)
-        vectorised = dist._compute_expected_rates_vectorised(context, 2)
+        vectorised = dist._compute_expected_rates_vectorised(context)
         assert equal_computations([chosen], [vectorised])
 
     def test_non_scalar_parameter_takes_the_per_entry_path(self):
@@ -452,11 +454,11 @@ class TestPathChoice:
     def test_wrong_number_of_bins_is_an_error(self):
         dist = channel(
             [{"name": "a", "data": {"contents": [3.0, 4.0]}, "modifiers": []}],
-            nbins=2,
+            nbins=3,
         )
         _, context = scalar_context(dist)
         with pytest.raises(ValueError, match=r"Sample 'a' has 2 bins, expected 3"):
-            dist._compute_expected_rates_vectorised(context, 3)
+            dist._compute_expected_rates_vectorised(context)
 
 
 class TestGraphSize:
@@ -496,7 +498,7 @@ class TestGraphSize:
         for n in (4, 40, 400):
             dist = self.many_normsys(n)
             _, context = scalar_context(dist)
-            sizes[n] = count_nodes(dist._compute_expected_rates_vectorised(context, 4))
+            sizes[n] = count_nodes(dist._compute_expected_rates_vectorised(context))
         # Only the balanced product over a sample's factors deepens, by a few
         # nodes for each doubling of the number of factors.
         assert sizes[400] - sizes[4] <= 30
@@ -506,7 +508,7 @@ class TestGraphSize:
         dist = self.many_normsys(40)
         _, context = scalar_context(dist)
         per_entry = count_nodes(dist._compute_expected_rates_per_entry(context, 4))
-        vectorised = count_nodes(dist._compute_expected_rates_vectorised(context, 4))
+        vectorised = count_nodes(dist._compute_expected_rates_vectorised(context))
         assert per_entry > 10 * vectorised
 
 
@@ -583,7 +585,7 @@ class TestSecondDerivatives:
             nbins=2,
         )
         names, context = scalar_context(dist)
-        rates = dist._compute_expected_rates_vectorised(context, 2)
+        rates = dist._compute_expected_rates_vectorised(context)
         observed = np.array([6.0, 7.0])
         log_likelihood = pt.sum(observed * pt.log(rates) - rates)
         inputs = [context[name] for name in names]
@@ -593,3 +595,281 @@ class TestSecondDerivatives:
         fn = pytensor.function(inputs, hessian)
         nominal = [0.0 if name.startswith("alpha") else 1.0 for name in names]
         assert np.all(np.isfinite(np.array(fn(*nominal))))
+
+
+# One kernel for every channel of a likelihood (issue #523).
+
+
+def named_channel(
+    name: str, samples: list[dict[str, Any]], nbins: int
+) -> HistFactoryDistChannel:
+    return HistFactoryDistChannel(
+        name=name,
+        axes=[{"name": "x", "min": 0.0, "max": 1.0, "nbins": nbins}],
+        samples=samples,
+        default_interpolation=CODE5,
+    )
+
+
+def sample(name: str, contents: list[float], modifiers: list[dict[str, Any]]):
+    return {"name": name, "data": {"contents": contents}, "modifiers": modifiers}
+
+
+def three_channels() -> list[HistFactoryDistChannel]:
+    """Channels of 3, 5 and 2 bins, with different samples and modifiers.
+
+    ``mu`` and ``alpha_lumi`` are shared by every channel, ``alpha_jes`` by
+    two of them, with a different descriptor in each.
+    """
+    return [
+        named_channel(
+            "SR",
+            [
+                sample(
+                    "signal",
+                    [5.0, 8.0, 3.0],
+                    [
+                        normfactor("mu"),
+                        normsys("alpha_lumi", 1.02, 0.98),
+                        histosys(
+                            "alpha_jes",
+                            [5.5, 8.4, 3.1],
+                            [4.6, 7.5, 2.8],
+                            DESCRIPTORS["code4"],
+                        ),
+                    ],
+                ),
+                sample(
+                    "background",
+                    [50.0, 40.0, 30.0],
+                    [
+                        normsys("alpha_lumi", 1.02, 0.98),
+                        normsys("alpha_xs", 1.1, 0.85, DESCRIPTORS["code1"]),
+                        per_bin("staterror", "gamma_SR", 3),
+                    ],
+                ),
+            ],
+            3,
+        ),
+        named_channel(
+            "CR",
+            [
+                sample(
+                    "background",
+                    [100.0, 90.0, 80.0, 70.0, 60.0],
+                    [
+                        normfactor("mu_bkg"),
+                        normsys("alpha_lumi", 1.02, 0.98),
+                        histosys(
+                            "alpha_jes",
+                            [101.0, 92.0, 79.0, 71.0, 62.0],
+                            [98.0, 89.0, 81.0, 69.0, 59.0],
+                            DESCRIPTORS["code2"],
+                        ),
+                        per_bin("shapefactor", "shape_CR", 5),
+                    ],
+                ),
+            ],
+            5,
+        ),
+        named_channel(
+            "VR",
+            [
+                sample("signal", [1.0, 2.0], [normfactor("mu")]),
+                sample("other", [7.0, 9.0], []),
+                sample(
+                    "background",
+                    [20.0, 25.0],
+                    [normsys("alpha_lumi", 1.02, 0.98), normfactor("mu_bkg")],
+                ),
+            ],
+            2,
+        ),
+    ]
+
+
+def joint_context(channels):
+    """One float64 scalar input per parameter of any of ``channels``."""
+    names = sorted({name for dist in channels for name in scalar_context(dist)[0]})
+    return names, Context(parameters={name: pt.dscalar(name) for name in names})
+
+
+class TestJointYieldsMatchPerChannel:
+    def test_joint_yields_are_the_channels_yields_concatenated(self):
+        channels = three_channels()
+        names, context = joint_context(channels)
+        kernel = HistFactoryKernel()
+        for dist in channels:
+            dist.add_to_kernel(kernel)
+        joint = kernel.rates(context)
+        per_channel = pt.concatenate(
+            [
+                dist._compute_expected_rates_per_entry(
+                    context, dist.axes.get_total_bins()
+                )
+                for dist in channels
+            ]
+        )
+        rng = np.random.default_rng(3)
+        points = boundary_points(names) + [random_point(names, rng) for _ in range(4)]
+        got = rates_and_jacobian(joint, names, context, points)
+        want = rates_and_jacobian(per_channel, names, context, points)
+        for (value, jacobian), (ref_value, ref_jacobian) in zip(got, want, strict=True):
+            assert value.shape == (10,)
+            np.testing.assert_allclose(value, ref_value, rtol=1e-12, atol=1e-14)
+            np.testing.assert_allclose(jacobian, ref_jacobian, rtol=1e-12, atol=1e-14)
+
+    def test_a_channel_listed_twice_enters_twice(self):
+        channels = three_channels()
+        names, context = joint_context(channels)
+        kernel = HistFactoryKernel()
+        for dist in (channels[2], channels[2]):
+            dist.add_to_kernel(kernel)
+        fn = pytensor.function(
+            [context[n] for n in names], kernel.rates(context), on_unused_input="ignore"
+        )
+        # Factors at 1 and interpolation parameters at 0 give the nominal yields.
+        values = fn(*(0.0 if n.startswith("alpha") else 1.0 for n in names))
+        np.testing.assert_allclose(values, [28.0, 36.0, 28.0, 36.0])
+
+    def test_kernel_without_channels_is_empty(self):
+        _, context = joint_context(three_channels())
+        assert HistFactoryKernel().rates(context).eval().shape == (0,)
+
+
+def hifa_spec(nbins: list[int]) -> dict[str, Any]:
+    """A pyhf workspace with one channel per entry of ``nbins``.
+
+    Every channel has a signal scaled by ``mu`` with a normsys and a
+    histosys, and a background with a staterror; the normsys and ``mu`` are
+    shared by all channels.
+    """
+    channels, observations = [], []
+    for c, n in enumerate(nbins):
+        signal = [2.0 + b for b in range(n)]
+        background = [30.0 + 3 * b for b in range(n)]
+        channels.append(
+            {
+                "name": f"ch{c}",
+                "samples": [
+                    {
+                        "name": "signal",
+                        "data": signal,
+                        "modifiers": [
+                            {"name": "mu", "type": "normfactor", "data": None},
+                            {
+                                "name": "lumi_sys",
+                                "type": "normsys",
+                                "data": {"hi": 1.05, "lo": 0.95},
+                            },
+                            {
+                                "name": f"shape_{c}",
+                                "type": "histosys",
+                                "data": {
+                                    "hi_data": [1.1 * v for v in signal],
+                                    "lo_data": [0.9 * v for v in signal],
+                                },
+                            },
+                        ],
+                    },
+                    {
+                        "name": "background",
+                        "data": background,
+                        "modifiers": [
+                            {
+                                "name": f"stat_{c}",
+                                "type": "staterror",
+                                "data": [0.1 * v for v in background],
+                            },
+                        ],
+                    },
+                ],
+            }
+        )
+        observations.append(
+            {
+                "name": f"ch{c}",
+                "data": [s + b + 1.0 for s, b in zip(signal, background, strict=True)],
+            }
+        )
+    return {
+        "channels": channels,
+        "observations": observations,
+        "measurements": [{"name": "meas", "config": {"poi": "mu", "parameters": []}}],
+        "version": "1.0.0",
+    }
+
+
+def hifa_model(nbins: list[int]) -> pyhs3.Model:
+    return pyhs3.from_hifa(hifa_spec(nbins)).model("meas", progress=False)
+
+
+class TestJointLikelihood:
+    def test_log_prob_is_the_sum_of_the_channel_and_constraint_terms(self):
+        model = hifa_model([3, 5, 2])
+        reference = sum(model._hfdc_log_poisson.values()) + sum(
+            model.log_distributions[aux.name]
+            for aux in model._likelihood.aux_distributions
+        )
+        inputs = list(explicit_graph_inputs([model.log_prob, reference]))
+        fn = pytensor.function(inputs, [model.log_prob, reference])
+        rng = np.random.default_rng(11)
+        for _ in range(3):
+            values = [
+                rng.uniform(0.8, 1.2, size=v.type.shape).astype(v.dtype)
+                if v.ndim
+                else np.asarray(rng.uniform(0.8, 1.2), dtype=v.dtype)
+                for v in inputs
+            ]
+            got, want = fn(*values)
+            assert got == pytest.approx(want, rel=1e-12)
+
+    def test_compiled_nll_matches_the_sum_of_channel_terms(self):
+        model = hifa_model([3, 5, 2])
+        nll = model.compile_nll()
+        reference = -(
+            sum(model._hfdc_log_poisson.values())
+            + sum(
+                model.log_distributions[aux.name]
+                for aux in model._likelihood.aux_distributions
+            )
+        )
+        inputs = list(explicit_graph_inputs([reference]))
+        fn = pytensor.function(inputs, reference)
+        x = np.asarray(nll.initial) * 1.03
+        point = dict(zip(nll.parameter_names, x, strict=True))
+        assert nll.value(x) == pytest.approx(
+            float(fn(*(point[v.name] for v in inputs))), rel=1e-12
+        )
+
+    def test_observed_data_can_still_be_replaced(self):
+        """compile_nll(data_inputs=True) replaces each channel's counts."""
+        model = hifa_model([3, 5])
+        nll = model.compile_nll(data_inputs=True)
+        spec = hifa_spec([3, 5])
+        for observation in spec["observations"]:
+            observation["data"] = [v + 2.0 for v in observation["data"]]
+        shifted = pyhs3.from_hifa(spec).model("meas", progress=False).compile_nll()
+        data = {
+            f"model_{o['name']}": np.asarray(o["data"]) for o in spec["observations"]
+        }
+        x = np.asarray(nll.initial) * 1.02
+        assert nll.value(x, data=data) == pytest.approx(shifted.value(x), rel=1e-12)
+
+
+def compiled_ops(model, op_type):
+    nll = model.compile_nll()
+    return [
+        node
+        for node in nll._fn.maker.fgraph.apply_nodes
+        if isinstance(node.op, op_type)
+    ]
+
+
+class TestJointGraph:
+    def test_scatters_do_not_grow_with_the_number_of_channels(self):
+        """The histosys deltas and the cell yields are each scattered once
+        for the whole likelihood, whatever the channels' shapes."""
+        one = compiled_ops(hifa_model([4]), AdvancedIncSubtensor)
+        four = compiled_ops(hifa_model([4, 7, 2, 5]), AdvancedIncSubtensor)
+        assert len(four) == len(one)

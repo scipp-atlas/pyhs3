@@ -1,20 +1,29 @@
 """
-The expected yields of a HistFactory channel, built from arrays.
+The expected yields of HistFactory channels, built from arrays.
 
-:class:`ChannelKernel` holds a channel's samples and modifiers as data: the
-nominal yields, one index array per kind of modifier, and the interpolation
-variations grouped by interpolation descriptor. Its graph has the same few
-dozen nodes however many modifier entries the channel has, where building
-each entry as its own subgraph (:meth:`Modifier.apply
+A :class:`HistFactoryKernel` holds the samples and modifiers of any number of
+channels as data: the nominal yields of every cell (a bin of a sample of a
+channel), one index array per kind of modifier, and the interpolation
+variations grouped by interpolation descriptor. Each channel registers
+through its :class:`ChannelKernel`. The graph has the same few dozen nodes
+however many modifier entries and channels there are: each operation appears
+once for all channels, whatever their numbers of samples and bins, where
+building each entry as its own subgraph (:meth:`Modifier.apply
 <pyhs3.distributions.histfactory.modifiers.ParameterModifier.apply>`) grows
-the graph, and the time to compile it, with the number of entries.
+the graph, and the time to compile it, with the number of entries. As in
+pyhf, each kind of modifier is evaluated once for the whole model, and the
+results combine the same way whichever modifiers each channel has.
 
 Shapes used throughout:
 
-- ``S``: samples of the channel; ``B``: bins of the channel (all axes).
-- ``P``: distinct parameters of the channel's modifiers.
+- ``S_c``, ``B_c``: samples and bins (all axes) of channel ``c``.
+- ``G``: samples of all channels, ``sum_c S_c``.
+- ``N``: cells of all channels, ``sum_c S_c * B_c``, channel by channel,
+  then sample by sample, then bin by bin.
+- ``B``: bins of all channels, ``sum_c B_c``, channel by channel.
+- ``P``: distinct parameters of the modifiers.
 - ``E``: ``normsys`` entries of one interpolation descriptor.
-- ``H``: ``histosys`` entries of one interpolation descriptor.
+- ``K``: bins of all ``histosys`` entries of one interpolation descriptor.
 - ``F``: length of the factor table, ``P`` parameters, then every
   ``normsys`` factor, then one constant 1 that pads the index arrays.
 
@@ -128,102 +137,133 @@ def row_products(table: TensorVar, index: IntArray) -> TensorVar:
     return cast(TensorVar, factors[:, 0])
 
 
-class ChannelKernel:
-    """The modifiers of one channel's samples as index arrays and tables.
+class HistFactoryKernel:
+    """The modifiers of the samples of any number of channels as index arrays and tables.
 
-    Each modifier registers itself with :meth:`add_normfactor`,
-    :meth:`add_normsys`, :meth:`add_histosys` or :meth:`add_bin_factors`
-    (see :meth:`Modifier.add_to_kernel
-    <pyhs3.distributions.histfactory.modifiers.Modifier.add_to_kernel>`);
-    :meth:`rates` then builds the channel's expected yields.
+    Each channel is added with :meth:`add_channel`, and its modifiers
+    register with the :class:`ChannelKernel` it returns; :meth:`rates` then
+    builds the expected yields of every channel at once.
     """
 
-    def __init__(self, nominal: FloatArray) -> None:
-        """Start an empty kernel for one channel.
-
-        Args:
-            nominal: The samples' nominal yields, shape ``(S, B)``.
-        """
-        self.nominal = nominal  # (S, B)
+    def __init__(self) -> None:
+        """Start a kernel without channels."""
         #: Index of each parameter in the parameter vector, in order of first use.
         self.parameters: dict[str, int] = {}
-        # Sample factors that are parameters: (sample, parameter index) pairs.
+        # Per channel, in order: the (S_c * B_c,) nominal yields of its cells,
+        # and the sample row (in 0..G) and bin (in 0..B) of each cell.
+        self._nominal: list[FloatArray] = []
+        self._sample_of_cell: list[IntArray] = []
+        self._bin_of_cell: list[IntArray] = []
+        self.n_samples = 0  # G
+        self.n_cells = 0  # N
+        self.n_bins = 0  # B
+        # Sample factors that are parameters: (sample row, parameter index) pairs.
         self._sample_parameters: list[tuple[int, int]] = []
-        # normsys entries by descriptor: (sample, parameter index, hi, lo).
+        # normsys entries by descriptor: (sample row, parameter index, hi, lo).
         self._normsys: dict[Interpolation, list[tuple[int, int, float, float]]] = (
             defaultdict(list)
         )
-        # histosys entries by descriptor: (sample, parameter index, hi, lo),
-        # hi and lo of shape (B,).
+        # histosys entries by descriptor: (cells, parameter index, nominal,
+        # hi, lo), the cells, nominal, hi and lo of shape (B_c,).
         self._histosys: dict[
-            Interpolation, list[tuple[int, int, FloatArray, FloatArray]]
+            Interpolation,
+            list[tuple[IntArray, int, FloatArray, FloatArray, FloatArray]],
         ] = defaultdict(list)
-        # Bin factors: (flat cell s * B + b, parameter index) pairs.
+        # Bin factors: (cell, parameter index) pairs.
         self._bin_parameters: list[tuple[int, int]] = []
+
+    def add_channel(self, nominal: FloatArray) -> ChannelKernel:
+        """Add a channel whose samples have the nominal yields ``nominal``, shape ``(S_c, B_c)``.
+
+        A channel added twice enters the yields twice.
+        """
+        n_samples, n_bins = nominal.shape
+        channel = ChannelKernel(self, nominal, self.n_samples, self.n_cells)
+        self._nominal.append(nominal.reshape(-1))
+        # (S_c, B_c) sample rows and bins of the channel's cells, flattened.
+        self._sample_of_cell.append(
+            np.repeat(np.arange(self.n_samples, self.n_samples + n_samples), n_bins)
+        )
+        self._bin_of_cell.append(
+            np.tile(np.arange(self.n_bins, self.n_bins + n_bins), n_samples)
+        )
+        self.n_samples += n_samples
+        self.n_cells += n_samples * n_bins
+        self.n_bins += n_bins
+        return channel
 
     def _parameter(self, name: str) -> int:
         return self.parameters.setdefault(name, len(self.parameters))
 
-    def add_normfactor(self, sample: int, parameter: str) -> None:
-        """Scale sample ``sample`` by ``parameter``."""
-        self._sample_parameters.append((sample, self._parameter(parameter)))
+    def add_sample_factor(self, row: int, parameter: str) -> None:
+        """Scale the sample of row ``row`` (in ``0..G``) by ``parameter``."""
+        self._sample_parameters.append((row, self._parameter(parameter)))
 
     def add_normsys(
         self,
-        sample: int,
+        row: int,
         parameter: str,
         interpolation: Interpolation,
         hi: float,
         lo: float,
     ) -> None:
-        """Scale sample ``sample`` by the factor of the triplet ``(lo, 1, hi)``."""
-        self._normsys[interpolation].append(
-            (sample, self._parameter(parameter), hi, lo)
-        )
+        """Scale the sample of row ``row`` by the factor of the triplet ``(lo, 1, hi)``."""
+        self._normsys[interpolation].append((row, self._parameter(parameter), hi, lo))
 
     def add_histosys(
         self,
-        sample: int,
+        cells: IntArray,
         parameter: str,
         interpolation: Interpolation,
-        hi: FloatArray,
-        lo: FloatArray,
+        variations: tuple[FloatArray, FloatArray, FloatArray],
     ) -> None:
-        """Add the response of ``(lo, nominal, hi)`` to sample ``sample``, bin by bin.
+        """Add the response of ``(lo, nominal, hi)`` to ``cells``, element by element.
 
-        ``interpolation`` must have type ``add``.
+        ``variations`` is ``(nominal, hi, lo)``, each of the shape of
+        ``cells``; ``interpolation`` must have type ``add``.
         """
         self._histosys[interpolation].append(
-            (sample, self._parameter(parameter), hi, lo)
+            (cells, self._parameter(parameter), *variations)
         )
 
-    def add_bin_factors(self, sample: int, parameters: Sequence[str]) -> None:
-        """Scale bin ``b`` of sample ``sample`` by ``parameters[b]``."""
-        n_bins = self.nominal.shape[1]
+    def add_bin_factors(self, cells: IntArray, parameters: Sequence[str]) -> None:
+        """Scale cell ``cells[i]`` by ``parameters[i]``."""
         self._bin_parameters.extend(
-            (sample * n_bins + b, self._parameter(name))
-            for b, name in enumerate(parameters)
+            (int(cell), self._parameter(name))
+            for cell, name in zip(cells, parameters, strict=True)
         )
 
     def rates(self, context: Context) -> TensorVar:
-        """The channel's expected yields, shape ``(B,)``.
+        """The expected yields of every bin of every channel, shape ``(B,)``.
 
         Every parameter in ``context`` must be a scalar.
         """
-        n_samples, n_bins = self.nominal.shape
+        nominal = (
+            np.concatenate(self._nominal) if self._nominal else np.zeros(0)
+        )  # (N,)
+        bin_of_cell = (
+            np.concatenate(self._bin_of_cell)
+            if self._bin_of_cell
+            else np.zeros(0, dtype=np.int64)
+        )  # (N,)
         if not self.parameters:
-            return cast(TensorVar, pt.as_tensor_variable(self.nominal.sum(axis=0)))
+            return cast(
+                TensorVar,
+                pt.as_tensor_variable(
+                    np.bincount(bin_of_cell, weights=nominal, minlength=self.n_bins)
+                ),
+            )
         names = list(self.parameters)
         theta = stack_scalars([context[name] for name in names])  # (P,)
 
         # The factor table, shape (F,): theta, the normsys factors of each
         # descriptor in turn, and a 1 for the padding slots.
         pieces = [theta]
-        sample_rows = [s for s, _ in self._sample_parameters]
+        sample_rows = [g for g, _ in self._sample_parameters]
         sample_columns = [p for _, p in self._sample_parameters]
         offset = len(names)
         for interpolation, entries in self._normsys.items():
-            samples = np.array([e[0] for e in entries])  # (E,)
+            rows = np.array([e[0] for e in entries])  # (E,)
             parameters = np.array([e[1] for e in entries])  # (E,)
             # Each response is evaluated for the triplet (lo, 1, hi): the
             # nominal of a normsys factor is 1. With constant variations,
@@ -239,55 +279,145 @@ class ChannelKernel:
                 ),
             )
             pieces.append(1.0 + response if interpolation.is_additive else response)
-            sample_rows.extend(samples.tolist())
+            sample_rows.extend(rows.tolist())
             sample_columns.extend(range(offset, offset + len(entries)))
             offset += len(entries)
         pad = offset
         pieces.append(pt.ones((1,)))
         table = cast(TensorVar, pt.concatenate(pieces))  # type: ignore[no-untyped-call]  # (F,)
 
-        rates: TensorVar = cast(TensorVar, pt.as_tensor_variable(self.nominal))
+        rates: TensorVar = cast(TensorVar, pt.as_tensor_variable(nominal))  # (N,)
         if self._histosys:
             deltas = []
-            delta_samples = []
+            delta_cells = []
             for interpolation, histo_entries in self._histosys.items():
-                samples = np.array([e[0] for e in histo_entries])  # (H,)
-                parameters = np.array([e[1] for e in histo_entries])  # (H,)
-                hi = np.stack([e[2] for e in histo_entries])  # (H, B)
-                lo = np.stack([e[3] for e in histo_entries])  # (H, B)
-                # alpha (H, 1) broadcasts over the bins of hi and lo, (H, B).
+                # Every bin of every entry is one element, (K,).
+                cells = np.concatenate([e[0] for e in histo_entries])
+                parameters = np.concatenate(
+                    [np.full(len(e[0]), e[1]) for e in histo_entries]
+                )
                 deltas.append(
                     interpolation.response(
-                        theta[parameters][:, None],
-                        pt.as_tensor_variable(self.nominal[samples]),
-                        pt.as_tensor_variable(hi),
-                        pt.as_tensor_variable(lo),
+                        theta[parameters],
+                        pt.as_tensor_variable(
+                            np.concatenate([e[2] for e in histo_entries])
+                        ),
+                        pt.as_tensor_variable(
+                            np.concatenate([e[3] for e in histo_entries])
+                        ),
+                        pt.as_tensor_variable(
+                            np.concatenate([e[4] for e in histo_entries])
+                        ),
                     )
                 )
-                delta_samples.append(samples)
-            # Each (B,) row of the (H_total, B) deltas adds to its sample's row
-            # of the (S, B) nominal; rows of one sample accumulate.
+                delta_cells.append(cells)
+            # Each element adds to its cell; elements of one cell accumulate.
             rates = cast(
                 TensorVar,
                 pt.inc_subtensor(  # type: ignore[no-untyped-call]
-                    rates[np.concatenate(delta_samples)],
+                    rates[np.concatenate(delta_cells)],
                     deltas[0] if len(deltas) == 1 else pt.concatenate(deltas),  # type: ignore[no-untyped-call]
                 ),
             )
 
-        sample_index = padded_index(sample_rows, sample_columns, n_samples, pad)
+        sample_index = padded_index(sample_rows, sample_columns, self.n_samples, pad)
         if sample_index is not None:
-            # (S,) products broadcast over the bins as (S, 1).
-            rates = rates * row_products(table, sample_index)[:, None]
+            # (G,) products, one per sample row, gathered to the (N,) cells.
+            rates = (
+                rates
+                * row_products(table, sample_index)[
+                    np.concatenate(self._sample_of_cell)
+                ]
+            )
         bin_index = padded_index(
             [c for c, _ in self._bin_parameters],
             [p for _, p in self._bin_parameters],
-            n_samples * n_bins,
+            self.n_cells,
             pad,
         )
         if bin_index is not None:
-            # (S * B,) products reshaped to the (S, B) cells.
-            rates = rates * row_products(table, bin_index).reshape(  # type: ignore[no-untyped-call]
-                (n_samples, n_bins)
-            )
-        return cast(TensorVar, pt.sum(rates, axis=0))  # type: ignore[no-untyped-call]  # (B,)
+            rates = rates * row_products(table, bin_index)  # (N,)
+        # Each cell adds to its bin; the cells of a bin's samples accumulate.
+        return cast(
+            TensorVar,
+            pt.inc_subtensor(  # type: ignore[no-untyped-call]
+                pt.zeros(self.n_bins)[bin_of_cell], rates
+            ),
+        )
+
+
+class ChannelKernel:
+    """One channel's part of a :class:`HistFactoryKernel`.
+
+    Each modifier of the channel registers itself with :meth:`add_normfactor`,
+    :meth:`add_normsys`, :meth:`add_histosys` or :meth:`add_bin_factors`
+    (see :meth:`Modifier.add_to_kernel
+    <pyhs3.distributions.histfactory.modifiers.Modifier.add_to_kernel>`),
+    naming samples by their position in the channel.
+    """
+
+    def __init__(
+        self,
+        kernel: HistFactoryKernel,
+        nominal: FloatArray,
+        first_sample: int,
+        first_cell: int,
+    ) -> None:
+        """Hold the channel's place in ``kernel``.
+
+        Args:
+            kernel: The kernel the channel belongs to.
+            nominal: The samples' nominal yields, shape ``(S_c, B_c)``.
+            first_sample: Sample row of the channel's first sample.
+            first_cell: Cell of the channel's first sample's first bin.
+        """
+        self._kernel = kernel
+        self.nominal = nominal  # (S_c, B_c)
+        self._first_sample = first_sample
+        self._first_cell = first_cell
+
+    def _cells(self, sample: int) -> IntArray:
+        """The cells of the bins of sample ``sample``, shape ``(B_c,)``."""
+        n_bins = self.nominal.shape[1]
+        start = self._first_cell + sample * n_bins
+        return np.arange(start, start + n_bins)
+
+    def add_normfactor(self, sample: int, parameter: str) -> None:
+        """Scale sample ``sample`` by ``parameter``."""
+        self._kernel.add_sample_factor(self._first_sample + sample, parameter)
+
+    def add_normsys(
+        self,
+        sample: int,
+        parameter: str,
+        interpolation: Interpolation,
+        hi: float,
+        lo: float,
+    ) -> None:
+        """Scale sample ``sample`` by the factor of the triplet ``(lo, 1, hi)``."""
+        self._kernel.add_normsys(
+            self._first_sample + sample, parameter, interpolation, hi, lo
+        )
+
+    def add_histosys(
+        self,
+        sample: int,
+        parameter: str,
+        interpolation: Interpolation,
+        hi: FloatArray,
+        lo: FloatArray,
+    ) -> None:
+        """Add the response of ``(lo, nominal, hi)`` to sample ``sample``, bin by bin.
+
+        ``interpolation`` must have type ``add``.
+        """
+        self._kernel.add_histosys(
+            self._cells(sample),
+            parameter,
+            interpolation,
+            (self.nominal[sample], hi, lo),
+        )
+
+    def add_bin_factors(self, sample: int, parameters: Sequence[str]) -> None:
+        """Scale bin ``b`` of sample ``sample`` by ``parameters[b]``."""
+        self._kernel.add_bin_factors(self._cells(sample), parameters)

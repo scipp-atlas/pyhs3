@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 from pytensor.configdefaults import config
+from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.typing.aliases import TensorVar
 
@@ -298,40 +299,8 @@ def interpolate_code4(
     )
     coeffs = pt.tensordot(coefficient_matrix, b, axes=[[1], [0]])
 
-    # Evaluate a2*alpha**2 + ... + a6*alpha**6 as one tensor contraction and
-    # add a1*alpha separately: the second derivative of pt.power(alpha, 1)
-    # contains 0 * alpha**-1, which is NaN at alpha = 0, the nominal point
-    # where fits start and Asimov fits end. Pad immediately after the
-    # coefficient axis so alpha and coefficient batch dimensions retain
-    # standard right-aligned broadcasting semantics.
-    # linear_coeff: (*coeff_batch); coeffs: (5, *coeff_batch) for a2..a6.
-    linear_coeff = coeffs[0]
-    coeffs = coeffs[1:]
-    exponents = _code4_exponent_tensor(
-        alpha.dtype,
-        alpha.ndim,
-    )
-    alpha_powers_tensor = pt.power(  # type: ignore[no-untyped-call]
-        alpha,
-        exponents,
-    )
-
-    target_ndim = max(coeffs.ndim, alpha_powers_tensor.ndim)
-    if coeffs.ndim < target_ndim:
-        pattern = (
-            (0,) + ("x",) * (target_ndim - coeffs.ndim) + tuple(range(1, coeffs.ndim))
-        )
-        coeffs = coeffs.dimshuffle(pattern)
-    if alpha_powers_tensor.ndim < target_ndim:
-        pattern = (
-            (0,)
-            + ("x",) * (target_ndim - alpha_powers_tensor.ndim)
-            + tuple(range(1, alpha_powers_tensor.ndim))
-        )
-        alpha_powers_tensor = alpha_powers_tensor.dimshuffle(pattern)
-
-    higher_sum = pt.sum(coeffs * alpha_powers_tensor, axis=0)  # type: ignore[no-untyped-call]
-    poly_sum = linear_coeff * alpha + higher_sum
+    # linear_coeff: (*coeff_batch); coeffs[1:]: (5, *coeff_batch) for a2..a6.
+    poly_sum = _code4_poly_sum(alpha, coeffs[0], coeffs[1:])
     one = pt.constant(1.0, dtype=poly_sum.dtype)
     poly_result = nom * (one + poly_sum)
 
@@ -352,6 +321,256 @@ def interpolate_code4(
     )
 
     return cast(TensorVar, result)
+
+
+def _code4_poly_sum(
+    alpha: TensorVar, linear_coeff: TensorVar, coeffs: TensorVar
+) -> TensorVar:
+    r"""The code4 polynomial :math:`\sum_{i=1}^6 a_i \alpha^i`.
+
+    Args:
+        alpha: The parameter, shape ``(*alpha_batch)``.
+        linear_coeff: :math:`a_1`, shape ``(*coeff_batch)``.
+        coeffs: :math:`a_2, \dots, a_6` along a leading axis, shape
+            ``(5, *coeff_batch)``.
+
+    Returns:
+        The polynomial, of the broadcast shape of ``alpha`` and the
+        coefficient batch.
+    """
+    # Evaluate a2*alpha**2 + ... + a6*alpha**6 as one tensor contraction and
+    # add a1*alpha separately: the second derivative of pt.power(alpha, 1)
+    # contains 0 * alpha**-1, which is NaN at alpha = 0, the nominal point
+    # where fits start and Asimov fits end. Pad immediately after the
+    # coefficient axis so alpha and coefficient batch dimensions retain
+    # standard right-aligned broadcasting semantics.
+    exponents = _code4_exponent_tensor(
+        alpha.dtype,
+        alpha.ndim,
+    )
+    alpha_powers_tensor = pt.power(  # type: ignore[no-untyped-call]
+        alpha,
+        exponents,
+    )
+
+    target_ndim = max(coeffs.ndim, alpha_powers_tensor.ndim)
+    if coeffs.ndim < target_ndim:
+        pattern = (
+            (0,) + ("x",) * (target_ndim - coeffs.ndim) + tuple(range(1, coeffs.ndim))
+        )
+        coeffs = coeffs.dimshuffle(pattern)  # type: ignore[no-untyped-call]
+    if alpha_powers_tensor.ndim < target_ndim:
+        pattern = (
+            (0,)
+            + ("x",) * (target_ndim - alpha_powers_tensor.ndim)
+            + tuple(range(1, alpha_powers_tensor.ndim))
+        )
+        alpha_powers_tensor = alpha_powers_tensor.dimshuffle(pattern)
+
+    higher_sum = pt.sum(coeffs * alpha_powers_tensor, axis=0)  # type: ignore[no-untyped-call]
+    return cast(TensorVar, linear_coeff * alpha + higher_sum)
+
+
+# Precomputed responses.
+#
+# When the nominal and both variations are constants, every coefficient of a
+# response depends on them alone. The helpers below compute those
+# coefficients once in NumPy, in float64, and build only the part of the
+# response that depends on alpha, instead of building the coefficients into
+# the graph entry by entry. Each mirrors the symbolic helper of the same
+# shape (``_precomputed_lin`` mirrors :func:`interpolate_lin`, and so on): it
+# evaluates the same formulas, so the two agree to rounding, and the symbolic
+# helper stays the reference. The NumPy arithmetic is the arithmetic the graph
+# would do on the same float64 constants, so it introduces no cancellation the
+# symbolic path does not have. Arrays broadcast against alpha right-aligned,
+# as in NumPy.
+
+FloatArray = npt.NDArray[np.float64]
+
+
+def _align(alpha: TensorVar, *arrays: FloatArray) -> tuple[TensorVar, list[FloatArray]]:
+    """Give ``alpha`` and ``arrays`` a common number of dimensions.
+
+    Broadcastable axes are prepended to ``alpha`` once (one DimShuffle) and
+    to the arrays in NumPy, so the elementwise operations of a response
+    insert no DimShuffle of their own.
+    """
+    ndim = max(alpha.ndim, *(array.ndim for array in arrays))
+    if alpha.ndim < ndim:
+        pattern = ("x",) * (ndim - alpha.ndim) + tuple(range(alpha.ndim))
+        alpha = cast(TensorVar, alpha.dimshuffle(pattern))  # type: ignore[no-untyped-call]
+    return alpha, [
+        array.reshape((1,) * (ndim - array.ndim) + array.shape) for array in arrays
+    ]
+
+
+def _offset(nom: FloatArray, value: TensorVar) -> TensorVar:
+    """``nom + value``, with no node for an all-zero ``nom`` (an ``add`` response)."""
+    if not np.any(nom):
+        return value
+    return cast(TensorVar, value + nom)
+
+
+def _scale(nom: FloatArray, value: TensorVar) -> TensorVar:
+    """``nom * value``, with no node for an all-one ``nom`` (a ``mult`` response)."""
+    if np.all(nom == 1.0):
+        return value
+    return cast(TensorVar, value * nom)
+
+
+def _ratios(
+    nom: FloatArray, hi: FloatArray, lo: FloatArray
+) -> tuple[FloatArray, FloatArray]:
+    """``hi / nom`` and ``lo / nom``.
+
+    A zero ``nom`` gives non-finite ratios, and so a non-finite response, as
+    the symbolic path does; NumPy's warning for it is silenced so that the
+    build reports it no differently from the symbolic path.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return hi / nom, lo / nom
+
+
+def _log_or_zero_array(t: FloatArray) -> FloatArray:
+    """:func:`_log_or_zero` in NumPy: :math:`\\log t` for t > 0, else 0."""
+    positive = t > 0
+    return np.where(positive, np.log(np.where(positive, t, 1.0)), 0.0)
+
+
+def _precomputed_lin(
+    alpha: TensorVar, nom: FloatArray, hi: FloatArray, lo: FloatArray
+) -> TensorVar:
+    """:func:`interpolate_lin` for constant ``nom``, ``hi`` and ``lo``."""
+    alpha, (nom, hi, lo) = _align(alpha, nom, hi, lo)
+    slope = pt.where(alpha >= 0, hi - nom, nom - lo)  # type: ignore[no-untyped-call]
+    return _offset(nom, cast(TensorVar, alpha * slope))
+
+
+def _precomputed_exp(
+    alpha: TensorVar, nom: FloatArray, hi: FloatArray, lo: FloatArray
+) -> TensorVar:
+    """:func:`interpolate_exp` for constant ``nom``, ``hi`` and ``lo``."""
+    alpha, (nom, hi, lo) = _align(alpha, nom, hi, lo)
+    hi_ratio, lo_ratio = _ratios(nom, hi, lo)
+    response = pt.where(  # type: ignore[no-untyped-call]
+        alpha >= 0,
+        pt.power(hi_ratio, alpha),  # type: ignore[no-untyped-call]
+        pt.power(lo_ratio, -alpha),  # type: ignore[no-untyped-call]
+    )
+    return _scale(nom, response)
+
+
+def _precomputed_parabolic(
+    alpha: TensorVar, nom: FloatArray, hi: FloatArray, lo: FloatArray
+) -> TensorVar:
+    """:func:`interpolate_parabolic` for constant ``nom``, ``hi`` and ``lo``."""
+    alpha, (nom, hi, lo) = _align(alpha, nom, hi, lo)
+    s = 0.5 * (hi + lo) - nom
+    d = 0.5 * (hi - lo)
+    central = s * alpha**2 + d * alpha
+    high_ext = (2 * s + d) * (alpha - 1) + (hi - nom)
+    low_ext = (lo - nom) - (2 * s - d) * (alpha + 1)
+    response = pt.where(  # type: ignore[no-untyped-call]
+        alpha > 1,
+        high_ext,
+        pt.where(alpha < -1, low_ext, central),  # type: ignore[no-untyped-call]
+    )
+    return _offset(nom, response)
+
+
+def _precomputed_poly6(
+    alpha: TensorVar, nom: FloatArray, hi: FloatArray, lo: FloatArray
+) -> TensorVar:
+    """:func:`interpolate_poly6` for constant ``nom``, ``hi`` and ``lo``.
+
+    Every branch is ``nom + alpha * slope``, so alpha multiplies the selected
+    slope once.
+    """
+    alpha, (nom, hi, lo) = _align(alpha, nom, hi, lo)
+    S = 0.5 * (hi - lo)
+    A = (1.0 / 16.0) * (hi + lo - 2 * nom)
+    alpha_sq = alpha**2
+    poly_term = S + alpha * A * (15 + alpha_sq * (3 * alpha_sq - 10))
+    slope = pt.where(  # type: ignore[no-untyped-call]
+        alpha > 1,
+        hi - nom,
+        pt.where(alpha < -1, nom - lo, poly_term),  # type: ignore[no-untyped-call]
+    )
+    return _offset(nom, cast(TensorVar, alpha * slope))
+
+
+def _precomputed_code4(
+    alpha: TensorVar, nom: FloatArray, hi: FloatArray, lo: FloatArray
+) -> TensorVar:
+    """:func:`interpolate_code4` (with ``alpha0 = 1``) for constant ``nom``, ``hi`` and ``lo``.
+
+    The six polynomial coefficients are solved in NumPy from the same
+    boundary conditions, with the same :math:`\\log t := 0` convention for a
+    ratio :math:`t \\leq 0`.
+    """
+    alpha, (nom, hi, lo) = _align(alpha, nom, hi, lo)
+    hi_ratio, lo_ratio = np.broadcast_arrays(*_ratios(nom, hi, lo))
+    log_hi_ratio = _log_or_zero_array(hi_ratio)
+    log_lo_ratio = _log_or_zero_array(lo_ratio)
+    # RHS vector b, shape (6, *batch). With alpha0 = 1 each ratio**alpha0 is
+    # the ratio itself.
+    b = np.stack(
+        [
+            hi_ratio - 1.0,
+            lo_ratio - 1.0,
+            log_hi_ratio * hi_ratio,
+            -log_lo_ratio * lo_ratio,
+            log_hi_ratio**2 * hi_ratio,
+            log_lo_ratio**2 * lo_ratio,
+        ]
+    )
+    # (6, 6) x (6, *batch) -> (6, *batch): a1..a6.
+    coeffs = np.tensordot(_code4_coefficient_matrix(1.0), b, axes=([1], [0]))
+    poly_sum = _code4_poly_sum(
+        alpha,
+        pt.as_tensor_variable(coeffs[0]),
+        pt.as_tensor_variable(coeffs[1:]),
+    )
+    one = pt.constant(1.0, dtype=poly_sum.dtype)
+    # As in interpolate_code4, each exponential branch sees alpha only where
+    # it is selected, so the unselected one cannot leak a NaN gradient.
+    upper = alpha >= 1.0
+    lower = alpha <= -1.0
+    alpha_hi = pt.where(upper, alpha, 1.0)  # type: ignore[no-untyped-call]
+    alpha_lo = pt.where(lower, alpha, -1.0)  # type: ignore[no-untyped-call]
+    response = pt.where(  # type: ignore[no-untyped-call]
+        upper,
+        pt.power(hi_ratio, alpha_hi),  # type: ignore[no-untyped-call]
+        pt.where(  # type: ignore[no-untyped-call]
+            lower,
+            pt.power(lo_ratio, -alpha_lo),  # type: ignore[no-untyped-call]
+            one + poly_sum,
+        ),
+    )
+    return _scale(nom, response)
+
+
+#: The precomputed counterpart of each symbolic helper.
+_PRECOMPUTED: dict[
+    Callable[[TensorVar, TensorVar, TensorVar, TensorVar], TensorVar],
+    Callable[[TensorVar, FloatArray, FloatArray, FloatArray], TensorVar],
+] = {
+    interpolate_lin: _precomputed_lin,
+    interpolate_exp: _precomputed_exp,
+    interpolate_parabolic: _precomputed_parabolic,
+    interpolate_poly6: _precomputed_poly6,
+    interpolate_code4: _precomputed_code4,
+}
+
+
+def _constant_values(*tensors: TensorVar) -> list[FloatArray] | None:
+    """The float64 values of ``tensors`` if every one is a constant, else None."""
+    if not all(isinstance(t, TensorConstant) for t in tensors):
+        return None
+    return [
+        np.asarray(cast("TensorConstant[Any]", t).data, dtype=np.float64)
+        for t in tensors
+    ]
 
 
 InterpolationShape = Literal["poly1", "poly2", "poly6", "exp"]
@@ -476,8 +695,24 @@ class Interpolation(BaseModel):
 
         Returns:
             :math:`I`, of the broadcast shape of the inputs.
+
+        When ``nom``, ``hi`` and ``lo`` are all constants, the coefficients
+        of :math:`I` are computed in NumPy when the graph is built, and only
+        the dependence on :math:`\alpha` enters the graph; otherwise the
+        coefficients are part of the graph.
         """
         shape = _RESPONSES[(self.type, self.in_, self.out)]
+        constants = _constant_values(nom, hi, lo)
+        if constants is not None:
+            nom_value, hi_value, lo_value = constants
+            precomputed = _PRECOMPUTED[shape]
+            if self.is_additive:
+                return precomputed(
+                    alpha, np.zeros(()), hi_value - nom_value, lo_value - nom_value
+                )
+            return precomputed(
+                alpha, np.ones(()), *_ratios(nom_value, hi_value, lo_value)
+            )
         if self.is_additive:
             hi_delta, lo_delta = hi - nom, lo - nom
             zero = pt.constant(0.0, dtype=hi_delta.dtype)

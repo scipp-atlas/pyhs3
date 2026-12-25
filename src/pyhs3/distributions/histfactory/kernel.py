@@ -347,7 +347,7 @@ class HistFactoryKernel:
 
 
 class ChannelKernel:
-    """One channel's part of a :class:`HistFactoryKernel`.
+    """One channel's part of a :class:`~.HistFactoryKernel`.
 
     Each modifier of the channel registers itself with :meth:`add_normfactor`,
     :meth:`add_normsys`, :meth:`add_histosys` or :meth:`add_bin_factors`

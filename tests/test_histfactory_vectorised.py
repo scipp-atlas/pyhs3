@@ -842,6 +842,30 @@ class TestJointLikelihood:
             float(fn(*(point[v.name] for v in inputs))), rel=1e-12
         )
 
+    @pytest.mark.parametrize(("kind", "joint"), [(None, 2), (pt.vector, 0)])
+    def test_only_channels_with_scalar_parameters_are_joined(
+        self, monkeypatch, kind, joint
+    ):
+        """A channel whose parameter is a vector stays out of the joint
+        kernel and keeps its own Poisson term."""
+        joined = []
+        build = pyhs3.model.joint_log_likelihood
+
+        def recording(channels, context):
+            joined.extend(channels)
+            return build(channels, context)
+
+        monkeypatch.setattr(pyhs3.model, "joint_log_likelihood", recording)
+        ws = pyhs3.from_hifa(hifa_spec([3, 2]))
+        if kind is None:
+            model = ws.model("meas", progress=False)
+        else:
+            ws.parameter_points[0]["mu"].kind = kind
+            with pytest.warns(UserWarning, match="kind override vector"):
+                model = ws.model("meas", progress=False)
+        assert model.log_prob is not None
+        assert len(joined) == joint
+
     def test_observed_data_can_still_be_replaced(self):
         """compile_nll(data_inputs=True) replaces each channel's counts."""
         model = hifa_model([3, 5])

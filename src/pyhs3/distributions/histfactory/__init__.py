@@ -629,7 +629,10 @@ def poisson_log_pmf(observed_data: TensorVar, expected_rates: TensorVar) -> Tens
     # and multiplying that NaN by the switch's zero mask does not clear it. Substituting
     # a nonzero placeholder for expected_rates inside the log (only where observed == 0,
     # where `full`'s value and gradient are discarded anyway) keeps both finite.
-    safe_rates = pt.switch(pt.eq(observed_data, 0), 1.0, expected_rates)
+    # The placeholder is a float64 constant: a bare 1.0 becomes a float32
+    # constant, and with one the JAX backend loses double precision in the log
+    # of the joint kernel's rates.
+    safe_rates = pt.switch(pt.eq(observed_data, 0), np.float64(1.0), expected_rates)
     full = (
         observed_data * pt.log(safe_rates)
         - expected_rates
@@ -650,7 +653,7 @@ def joint_log_likelihood(
     :class:`~pyhs3.distributions.histfactory.kernel.HistFactoryKernel`, so the
     graph has the same structure however many channels there are, and each
     operation compiles once rather than once per channel's shape. The result
-    equals the sum of the channels' :meth:`HistFactoryDistChannel.log_likelihood`.
+    equals the sum of the channels' own Poisson terms.
     Each channel must be :meth:`~HistFactoryPrediction.vectorisable` in
     ``context``; a channel listed twice enters twice.
     """

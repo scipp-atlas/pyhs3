@@ -242,6 +242,10 @@ class Model:
         # instead of log(exp(...)) so the joint NLL stays finite where the
         # probability-space product would underflow.
         self._hfdc_log_poisson: dict[str, TensorVar] = {}
+        # Copy of each HFDC channel a joint kernel can hold, as this Model
+        # built it: log_prob builds the joint kernel on first access, and the
+        # workspace's channel objects may have been edited by then.
+        self._hfdc_joint_channels: dict[str, HistFactoryDistChannel] = {}
         # Constant holding the observed bin counts, shape (B,), of each channel
         # paired with binned data, keyed by channel name.  log_prob keeps each
         # one distinct from equal constants, so that compile_nll(data_inputs=True)
@@ -1040,11 +1044,8 @@ class Model:
                 if dist_name in self._hfdc_log_poisson:
                     # Log-space Poisson term: sum of per-bin log-pmfs, finite even
                     # where the probability-space product underflows to 0.0.
-                    channel = cast(
-                        HistFactoryDistChannel, self._distribution_objects[dist_name]
-                    )
-                    if channel.vectorisable(self._build_context):
-                        joint_channels.append(channel)
+                    if dist_name in self._hfdc_joint_channels:
+                        joint_channels.append(self._hfdc_joint_channels[dist_name])
                     else:
                         terms.append(self._hfdc_log_poisson[dist_name])
                 elif isinstance(datum, BinnedData):
@@ -1367,6 +1368,8 @@ class Model:
             # therefore the complete model graph).
             dist._clear_expression_cache()  # pylint: disable=protected-access
         self._hfdc_log_poisson[node_name] = log_poisson
+        if dist.vectorisable(context):
+            self._hfdc_joint_channels[node_name] = dist.model_copy(deep=True)
         return self._register_log_expression(node_name, log_poisson)
 
     def _register_auxdata_term(

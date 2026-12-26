@@ -341,7 +341,7 @@ class HistFactoryKernel:
         return cast(
             TensorVar,
             pt.inc_subtensor(  # type: ignore[no-untyped-call]
-                pt.zeros(self.n_bins)[bin_of_cell], rates
+                pt.zeros(self.n_bins, dtype=rates.dtype)[bin_of_cell], rates
             ),
         )
 

@@ -25,6 +25,7 @@ import pyhs3
 from pyhs3.compiled import default_nll_mode
 from pyhs3.context import Context
 from pyhs3.distributions import HistFactoryDistChannel
+from pyhs3.distributions.histfactory import joint_log_likelihood
 from pyhs3.distributions.histfactory.kernel import (
     HistFactoryKernel,
     padded_index,
@@ -736,6 +737,29 @@ class TestJointYieldsMatchPerChannel:
         _, context = joint_context(three_channels())
         assert HistFactoryKernel().rates(context).eval().shape == (0,)
 
+    def test_rates_stay_float64_when_floatx_is_float32(self):
+        channels = three_channels()
+        _, context = joint_context(channels)
+        kernel = HistFactoryKernel()
+        for dist in channels:
+            dist.add_to_kernel(kernel)
+        with pytensor.config.change_flags(floatX="float32"):
+            rates = kernel.rates(context)
+        assert rates.dtype == "float64"
+
+    def test_observed_counts_must_match_each_channels_bins(self):
+        """SR (3 bins) with 4 counts and VR (2 bins) with 1 count: the totals
+        agree, but the counts of one channel would meet the other's rates."""
+        sr, _, vr = three_channels()
+        names, context = joint_context([sr, vr])
+        observed = {
+            f"{sr.name}_observed": pt.constant(np.ones(4)),
+            f"{vr.name}_observed": pt.constant(np.ones(1)),
+        }
+        context = Context(parameters={**{n: context[n] for n in names}, **observed})
+        with pytest.raises(ValueError, match=f"{sr.name}.*3 bins.*4"):
+            joint_log_likelihood([sr, vr], context)
+
 
 def hifa_spec(nbins: list[int]) -> dict[str, Any]:
     """A pyhf workspace with one channel per entry of ``nbins``.
@@ -805,6 +829,24 @@ def hifa_model(nbins: list[int]) -> pyhs3.Model:
 
 
 class TestJointLikelihood:
+    def test_log_prob_ignores_workspace_edits_after_the_model_is_built(self):
+        """log_prob, like expected_data, describes the channels as they were
+        when the model was built, even if it is first read after an edit."""
+        ws = pyhs3.from_hifa(hifa_spec([3, 2]))
+        model = ws.model("meas", progress=False)
+        untouched = hifa_model([3, 2])
+        ws.distributions["model_ch0"].samples[0].data.contents = [20.0, 30.0, 40.0]
+        inputs = list(explicit_graph_inputs([model.log_prob]))
+        reference = untouched.log_prob
+        reference_inputs = {v.name: v for v in explicit_graph_inputs([reference])}
+        # Away from 1, where a histosys gives its hi_data whatever the nominal.
+        values = [np.asarray(0.5, dtype=v.dtype) for v in inputs]
+        got = pytensor.function(inputs, model.log_prob)(*values)
+        want = pytensor.function([reference_inputs[v.name] for v in inputs], reference)(
+            *values
+        )
+        assert got == pytest.approx(want, rel=1e-12)
+
     def test_log_prob_is_the_sum_of_the_channel_and_constraint_terms(self):
         model = hifa_model([3, 5, 2])
         reference = sum(model._hfdc_log_poisson.values()) + sum(

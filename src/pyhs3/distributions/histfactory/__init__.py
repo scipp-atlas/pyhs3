@@ -449,6 +449,17 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         # Flatten to 1-D here so element-wise Poisson matches the (N,) expected_rates.
         if observed_data.ndim == 2:
             observed_data = observed_data[:, 0]
+        # The joint likelihood concatenates the counts of several channels, so
+        # a channel with too many counts and one with too few would otherwise
+        # pair counts of one channel with rates of the other.
+        total_bins = self._get_total_bins()
+        n_counts = observed_data.type.shape[0]
+        if n_counts is not None and n_counts != total_bins:
+            msg = (
+                f"Channel {self.name!r} has {total_bins} bins, but its observed "
+                f"data has {n_counts} counts"
+            )
+            raise ValueError(msg)
         return observed_data
 
     def _build_main_model(

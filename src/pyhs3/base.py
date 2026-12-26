@@ -9,6 +9,7 @@ from __future__ import annotations
 import inspect
 import types
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import Any, cast, get_args, get_origin
 
 import pytensor.tensor as pt
@@ -33,6 +34,33 @@ def balanced_sum(terms: list[TensorVar], default: TensorVar) -> TensorVar:
     if len(terms) == 1:
         return terms[0]
     return cast(TensorVar, pt.add(*terms))
+
+
+#: Most scalars one ``MakeVector`` gathers. Its generated C code opens one
+#: nested block for each input, and clang refuses more than 256 nested
+#: brackets, so a channel with a few hundred parameters would not compile.
+_STACK_CHUNK = 128
+
+
+def stack_scalars(scalars: Sequence[TensorVar]) -> TensorVar:
+    """Stack 0-d tensors into a vector of shape ``(len(scalars),)``.
+
+    More than :data:`_STACK_CHUNK` scalars are stacked as the rows of a
+    ``(rows, _STACK_CHUNK)`` matrix (the last row padded with zeros) and
+    flattened. Concatenating chunked vectors instead would not help:
+    PyTensor rewrites a ``Join`` of ``MakeVector`` into a single
+    ``MakeVector``, but leaves a stack of rows (a 2-d ``Join``) alone.
+    """
+    n = len(scalars)
+    if n <= _STACK_CHUNK:
+        return cast(TensorVar, pt.stack(list(scalars)))
+    zero = pt.constant(0.0, dtype=scalars[0].dtype)
+    padded = [*scalars, *([zero] * (-n % _STACK_CHUNK))]
+    rows = [
+        pt.stack(padded[i : i + _STACK_CHUNK])
+        for i in range(0, len(padded), _STACK_CHUNK)
+    ]
+    return cast(TensorVar, pt.stack(rows).reshape((-1,))[:n])
 
 
 def find_field_definition_line(cls: type, field_name: str) -> str | None:

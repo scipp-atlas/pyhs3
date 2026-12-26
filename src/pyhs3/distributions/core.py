@@ -21,7 +21,7 @@ from pydantic import PrivateAttr
 from pytensor.graph.traversal import ancestors
 from pytensor.tensor.shape import specify_shape
 
-from pyhs3.base import Evaluable
+from pyhs3.base import Evaluable, stack_scalars
 from pyhs3.context import Context
 from pyhs3.normalization import (
     gauss_legendre_integral,
@@ -93,6 +93,12 @@ class Distribution(Evaluable, ABC):
     #: the first object's tensors and never builds, so its own state would be
     #: missing.
     share_identical_expressions: ClassVar[bool] = True
+
+    #: Whether :meth:`log_likelihood` is elementwise in every field: given a
+    #: stack of several instances' scalar inputs in place of each field, it
+    #: returns their log-likelihoods stacked the same way.  Instances of such a
+    #: type can be summed from one evaluation (see :meth:`stacked_log_likelihood`).
+    elementwise: ClassVar[bool] = False
 
     def structural_key(self) -> str:
         """Identity of this distribution's expression, independent of its name.
@@ -455,6 +461,49 @@ class Distribution(Evaluable, ABC):
                 log_raw = log_raw - pt.log(integral)
 
         return log_raw
+
+    def stackable(self, context: Context) -> bool:
+        """Whether :meth:`stacked_log_likelihood` can evaluate this distribution in ``context``.
+
+        That needs an :attr:`elementwise` type, a scalar input for every field
+        (no list-valued fields, no batched parameters), and no observable of
+        ``context`` that normalizes the distribution, so that its
+        :meth:`log_expression` is its :meth:`log_likelihood`.
+        """
+        if not self.elementwise:
+            return False
+        names = self._parameters.values()
+        if any(context[name].ndim != 0 for name in names):
+            return False
+        return not (self._normalizable and self._matching_observables(context))
+
+    @classmethod
+    def stacked_log_likelihood(
+        cls, members: Sequence[Self], context: Context
+    ) -> TensorVar:
+        """The sum of the members' log-likelihoods, from one evaluation on stacked inputs.
+
+        Each field is replaced by the ``(K,)`` stack of the ``K`` members'
+        inputs for it, and one :meth:`log_likelihood` of the class, which is
+        elementwise, gives the ``(K,)`` log-likelihoods, summed to a scalar.
+        The graph holds one evaluation of the class's math whatever ``K`` is.
+        Every member must be :meth:`stackable` in ``context``.
+        """
+        first = members[0]
+        stacked_context = context.copy()
+        fields = first.model_dump()
+        for key in first._parameters:  # pylint: disable=protected-access
+            placeholder = f"__stack__{first.name}__{key}"
+            stacked_context.add_parameter(
+                placeholder,
+                stack_scalars(
+                    [context[m._parameters[key]] for m in members]  # pylint: disable=protected-access
+                ),
+            )
+            fields[key] = placeholder
+        fields["name"] = f"__stack__{first.name}"
+        stand_in = cls.model_validate(fields)
+        return cast(TensorVar, pt.sum(stand_in.log_likelihood(stacked_context)))  # type: ignore[no-untyped-call]
 
     def log_prob_terms(
         self,

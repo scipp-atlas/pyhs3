@@ -22,6 +22,7 @@ from pytensor.graph.traversal import applys_between, explicit_graph_inputs
 from pytensor.tensor.subtensor import AdvancedIncSubtensor
 
 import pyhs3
+from pyhs3.base import stack_scalars
 from pyhs3.compiled import default_nll_mode
 from pyhs3.context import Context
 from pyhs3.distributions import HistFactoryDistChannel
@@ -30,7 +31,6 @@ from pyhs3.distributions.histfactory.kernel import (
     HistFactoryKernel,
     padded_index,
     row_products,
-    stack_scalars,
 )
 from pyhs3.functions import HistFactoryFunction
 

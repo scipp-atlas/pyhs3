@@ -123,6 +123,13 @@ class Model:
     constraint term: HS3 v0.3 has the likelihood list the constraint
     distributions its modifiers name, e.g. in ``aux_distributions``.
 
+    **Constraint terms.** ``log_prob`` sums the auxiliary distributions of
+    one :attr:`~pyhs3.distributions.Distribution.elementwise` type whose
+    inputs are all scalars as one term, from a single evaluation on their
+    stacked inputs (see
+    :meth:`~pyhs3.distributions.Distribution.stacked_log_likelihood`); it
+    equals the sum of their ``self.log_distributions`` entries.
+
     HS3 Reference:
         Models are computational representations of :external+hs3:ref:`HS3 workspaces <hs3.file-format>`.
     """
@@ -1143,12 +1150,36 @@ class Model:
         # take values from the parameter point or fixed axes, never from data
         # (see Workspace._check_aux_distributions_use_no_data).  They broadcast
         # onto the parameter-scan axis when non-scalar params are present.
-        for aux in self._likelihood.aux_distributions or []:
-            aux_name = aux if isinstance(aux, str) else aux.name
-            terms.append(self.log_distributions[aux_name])
-            self._register_workspace_auxdata_term(
-                aux_name, self.log_distributions[aux_name]
-            )
+        # Terms of one elementwise type whose inputs are all scalars (see
+        # Distribution.stackable) are summed from one evaluation on stacks of
+        # their inputs, so that the graph holds one Gaussian, one Poisson, ...
+        # evaluation rather than one per constraint.
+        aux_names = [
+            aux if isinstance(aux, str) else aux.name
+            for aux in self._likelihood.aux_distributions or []
+        ]
+        stacks: dict[type[Distribution], list[Distribution]] = {}
+        for aux_name in aux_names:
+            dist = self._distribution_objects[aux_name]
+            if dist.stackable(self._build_context):
+                stacks.setdefault(type(dist), []).append(dist)
+        stacked_terms: dict[str, TensorVar] = {}
+        for kind, members in stacks.items():
+            if len(members) > 1:
+                stacked = kind.stacked_log_likelihood(members, self._build_context)
+                stacked_terms.update(dict.fromkeys((m.name for m in members), stacked))
+        added: list[TensorVar] = []
+        for aux_name in aux_names:
+            term = stacked_terms.get(aux_name)
+            if term is None:
+                term = self.log_distributions[aux_name]
+                terms.append(term)
+            elif not any(term is other for other in added):
+                # One stacked term holds every listed member, a member listed
+                # twice included twice, so it enters once.
+                terms.append(term)
+                added.append(term)
+            self._register_workspace_auxdata_term(aux_name, term)
 
         if not terms:
             return pt.constant(np.float64(0.0))

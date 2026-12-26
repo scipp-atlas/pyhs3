@@ -600,6 +600,7 @@ def compile_nll(
         x,
         free,
         fixed,
+        keep=[var for var, _ in (data or {}).values()],
     )
     # The gradient with respect to x is a (P,) vector; with no free
     # parameters it is an empty (0,) vector.

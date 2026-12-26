@@ -48,6 +48,8 @@ class GaussianDist(SampleableDistribution):
         x (str): Input variable name.
     """
 
+    elementwise: ClassVar[bool] = True
+
     hs3_since = "0.2"
     hs3_ref = "hs3.gaussiannormal-distribution"
 
@@ -394,6 +396,8 @@ class PoissonDist(SampleableDistribution):
         x (str): Input variable name (count).
     """
 
+    elementwise: ClassVar[bool] = True
+
     hs3_since = "0.2"
     hs3_ref = "hs3.dist:poisson"
 
@@ -684,6 +688,8 @@ class LogNormalDist(SampleableDistribution):
         in log-space. ROOT handles parameter transformations automatically for
         compatibility with median/shape parametrization.
     """
+
+    elementwise: ClassVar[bool] = True
 
     hs3_since = "0.2"
     hs3_ref = "hs3.log-normal-distribution"

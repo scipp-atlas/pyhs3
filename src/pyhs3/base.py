@@ -63,6 +63,29 @@ def stack_scalars(scalars: Sequence[TensorVar]) -> TensorVar:
     return cast(TensorVar, pt.stack(rows).reshape((-1,))[:n])
 
 
+def stack_columns(columns: Sequence[TensorVar]) -> TensorVar:
+    """Stack ``(P,)`` vectors as the columns of a ``(P, len(columns))`` matrix.
+
+    Chunked like :func:`stack_scalars`: more than :data:`_STACK_CHUNK`
+    columns are stacked as ``(P, _STACK_CHUNK)`` blocks (the last one padded
+    with zeros), and the ``(blocks, P, _STACK_CHUNK)`` stack of blocks is
+    reshaped to ``(P, blocks * _STACK_CHUNK)`` and sliced.
+    """
+    n = len(columns)
+    if n <= _STACK_CHUNK:
+        return cast(TensorVar, pt.stack(list(columns), axis=1))
+    zero = pt.zeros_like(columns[0])  # type: ignore[no-untyped-call]
+    padded = [*columns, *([zero] * (-n % _STACK_CHUNK))]
+    blocks = [
+        pt.stack(padded[i : i + _STACK_CHUNK], axis=1)
+        for i in range(0, len(padded), _STACK_CHUNK)
+    ]
+    # (blocks, P, C) -> (P, blocks, C) -> (P, blocks * C): column b * C + c
+    # is entry c of block b.
+    stacked = pt.stack(blocks).dimshuffle(1, 0, 2)
+    return cast(TensorVar, stacked.reshape((columns[0].shape[0], -1))[:, :n])
+
+
 def find_field_definition_line(cls: type, field_name: str) -> str | None:
     """Find the source file and line number where a field is defined.
 

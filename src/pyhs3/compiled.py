@@ -15,7 +15,7 @@ import logging
 import os
 import pickle
 import tempfile
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any, Literal, cast
 
@@ -128,19 +128,22 @@ def nll_cxxflags(cxxflags: str) -> str:
 
 def _graph_fingerprint(
     outputs: Sequence[Variable[Any, Any]],
-    as_inputs: Collection[Variable[Any, Any]] = (),
+    as_inputs: Mapping[Variable[Any, Any], str] | None = None,
 ) -> str:
     """Structural hash of a graph, independent of object identity.
 
-    Each variable is identified by how it is computed: graph inputs, and the
-    variables in ``as_inputs`` (constants that the compiled function takes
-    as inputs instead), by name and type, other constants by type, shape and
-    value, and apply nodes by their ``Op`` (class and properties) and the
-    identities of their inputs.  Two graphs with the same fingerprint
-    compute the same outputs from inputs of the same names and types.
+    Each variable is identified by how it is computed: graph inputs by name
+    and type, the keys of ``as_inputs`` (constants that the compiled
+    function takes as inputs instead) by the input name they map to and
+    type, other constants by type, shape and value, and apply nodes by
+    their ``Op`` (class and properties) and the identities of their inputs.
+    Two graphs with the same fingerprint compute the same outputs from
+    inputs of the same names and types.  A constant in ``as_inputs`` is
+    named by its input rather than by itself because it may be unnamed:
+    two such constants swapped between inputs would otherwise hash alike.
     """
     ids: dict[Variable[Any, Any], str] = {}
-    replaced = set(as_inputs)
+    replaced = as_inputs or {}
 
     def ident(var: Variable[Any, Any]) -> str:
         if var not in ids:
@@ -149,7 +152,7 @@ def _graph_fingerprint(
                 digest = hashlib.sha256(data.tobytes()).hexdigest()
                 ids[var] = f"const:{var.type}:{data.shape}:{digest}"
             else:
-                ids[var] = f"input:{var.name}:{var.type}"
+                ids[var] = f"input:{replaced.get(var, var.name)}:{var.type}"
         return ids[var]
 
     hasher = hashlib.sha256()
@@ -667,7 +670,7 @@ def compile_nll(
                     backend,
                     _graph_fingerprint(
                         [*graph, *(new for _, new in graph_givens)],
-                        as_inputs=[var for var, _ in data.values()],
+                        as_inputs={var: name for name, (var, _) in data.items()},
                     ),
                     repr(names),
                     _mode_key(mode, fuse=fuse),

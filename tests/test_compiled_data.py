@@ -6,11 +6,13 @@ import copy
 from typing import Any
 
 import numpy as np
+import pytensor.tensor as pt
 import pytest
 from numpy.testing import assert_allclose
 from test_compiled import _workspace as _unbinned_workspace
 
 import pyhs3
+from pyhs3.compiled import compile_nll
 
 # CR's observed counts equal its only sample's contents, so the graph holds
 # two equal constants that must stay distinct when the data are swapped.
@@ -250,3 +252,21 @@ class TestSwappedDataErrors:
         model = ws.model("A", progress=False)
         with pytest.raises(ValueError, match="binned"):
             model.compile_nll(data_inputs=True)
+
+
+def test_cache_key_binds_each_data_constant_to_its_name(tmp_path):
+    """Two unnamed data constants bound to swapped names compile different
+    functions; the cache key distinguishes them."""
+    m = pt.dscalar("m")
+    a = pt.constant(np.float64(1.0))
+    b = pt.constant(np.float64(2.0))
+    log_prob = -(((pt.stack([a, b]) - pt.stack([m, 2 * m])) ** 2).sum())
+
+    def nll_at_one(data):
+        nll = compile_nll(
+            log_prob, [m], {}, [1.0], [(None, None)], cache=tmp_path, data=data
+        )
+        return nll.value(np.array([1.0]))
+
+    assert nll_at_one({"A": (a, 1.0), "B": (b, 2.0)}) == pytest.approx(0.0)
+    assert nll_at_one({"A": (b, 2.0), "B": (a, 1.0)}) == pytest.approx(0.0)

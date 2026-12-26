@@ -16,6 +16,7 @@ import pytensor.tensor as pt
 from pytensor.compile.maker import function
 from pytensor.compile.mode import Mode
 from pytensor.configdefaults import config
+from pytensor.graph.basic import Variable
 from pytensor.graph.traversal import ancestors, applys_between, explicit_graph_inputs
 from pytensor.tensor.variable import TensorConstant
 from rich.progress import (
@@ -1169,6 +1170,9 @@ class Model:
                 stacked = kind.stacked_log_likelihood(members, self._build_context)
                 stacked_terms.update(dict.fromkeys((m.name for m in members), stacked))
         added: list[TensorVar] = []
+        # The ancestors of each term, shared by the members of a stack, so
+        # that registering K members walks the stacked graph once, not K times.
+        term_graphs: dict[int, set[Variable[Any, Any]]] = {}
         for aux_name in aux_names:
             term = stacked_terms.get(aux_name)
             if term is None:
@@ -1179,7 +1183,9 @@ class Model:
                 # twice included twice, so it enters once.
                 terms.append(term)
                 added.append(term)
-            self._register_workspace_auxdata_term(aux_name, term)
+            if id(term) not in term_graphs:
+                term_graphs[id(term)] = set(ancestors([term]))
+            self._register_workspace_auxdata_term(aux_name, term_graphs[id(term)])
 
         if not terms:
             return pt.constant(np.float64(0.0))
@@ -1208,11 +1214,13 @@ class Model:
             ],
         )
 
-    def _register_workspace_auxdata_term(self, name: str, log_term: TensorVar) -> None:
+    def _register_workspace_auxdata_term(
+        self, name: str, graph: set[Variable[Any, Any]]
+    ) -> None:
         """Record the global observable of a workspace distribution used as a constraint."""
         assert self._build_context is not None
         self._register_auxdata_term(
-            name, self._distribution_objects[name], self._build_context, log_term
+            name, self._distribution_objects[name], self._build_context, graph
         )
 
     def _try_bake_hfdc_observed(self, node_name: str) -> TensorVar | None:
@@ -1404,19 +1412,23 @@ class Model:
         return self._register_log_expression(node_name, log_poisson)
 
     def _register_auxdata_term(
-        self, name: str, dist: Distribution, context: Context, log_term: TensorVar
+        self,
+        name: str,
+        dist: Distribution,
+        context: Context,
+        graph: set[Variable[Any, Any]],
     ) -> None:
-        """Record the global observable of the constraint term ``log_term``.
+        """Record the global observable of a constraint term.
 
-        The global observable is the first of the distribution's
+        ``graph`` is the set of ancestors of the term's log-density.  The
+        global observable is the first of the distribution's
         :attr:`~pyhs3.distributions.SampleableDistribution.sampled_fields`
-        that is a constant ``log_term`` depends on; for a Gaussian written as
+        that is a constant in ``graph``; for a Gaussian written as
         Gauss(alpha | nom_alpha, sigma), as ROOT does, that is its ``mean``.
         A term without one, or whose observable an earlier term already
         holds, is recorded as unsampleable.
         """
         if isinstance(dist, SampleableDistribution):
-            graph = set(ancestors([log_term]))
             for field_name in dist.sampled_fields:
                 tensor = dist.field_tensor(context, field_name)
                 if not isinstance(tensor, TensorConstant) or tensor not in graph:

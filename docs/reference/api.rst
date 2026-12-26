@@ -150,6 +150,8 @@ HistFactory
    :nosignatures:
 
    HistFactoryPrediction
+   joint_log_likelihood
+   poisson_log_pmf
    samples.Sample
    samples.Samples
    data.SampleData
@@ -168,6 +170,7 @@ HistFactory
    modifiers.HistoSysDataContents
    modifiers.Modifiers
    interpolations.Interpolation
+   kernel.HistFactoryKernel
    kernel.ChannelKernel
 
 CMS

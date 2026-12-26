@@ -606,7 +606,7 @@ def test_vectorised_rates_match_the_per_entry_rates(models, seed):
         total_bins = dist.axes.get_total_bins()
         outputs = []
         for rates in (
-            dist._compute_expected_rates_vectorised(context, total_bins),
+            dist._compute_expected_rates_vectorised(context),
             dist._compute_expected_rates_per_entry(context, total_bins),
         ):
             # (B,) rates and P Jacobian columns of shape (B,).

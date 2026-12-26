@@ -34,6 +34,7 @@ from pyhs3.context import Context
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions, HistFactoryDistChannel
 from pyhs3.distributions.core import BatchableDistribution, SampleableDistribution
+from pyhs3.distributions.histfactory import joint_log_likelihood
 from pyhs3.functions import Functions
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.graph_viz import (
@@ -114,7 +115,11 @@ class Model:
     **HistFactory channels.** For ``HistFactoryDistChannel`` distributions,
     ``self.log_distributions[name]`` stores the summed per-bin Poisson
     log-pmf, and ``self._hfdc_log_poisson[name]`` the same term, which
-    ``log_prob`` pairs with the channel's binned data.  A channel adds no
+    ``log_prob`` pairs with the channel's binned data.  ``log_prob`` builds
+    the channels whose modifier parameters are all scalars as one term
+    instead, from one kernel for their yields (see
+    :func:`~pyhs3.distributions.histfactory.joint_log_likelihood`), which
+    equals the sum of their terms.  A channel adds no
     constraint term: HS3 v0.3 has the likelihood list the constraint
     distributions its modifiers name, e.g. in ``aux_distributions``.
 
@@ -237,6 +242,10 @@ class Model:
         # instead of log(exp(...)) so the joint NLL stays finite where the
         # probability-space product would underflow.
         self._hfdc_log_poisson: dict[str, TensorVar] = {}
+        # Copy of each HFDC channel a joint kernel can hold, as this Model
+        # built it: log_prob builds the joint kernel on first access, and the
+        # workspace's channel objects may have been edited by then.
+        self._hfdc_joint_channels: dict[str, HistFactoryDistChannel] = {}
         # Constant holding the observed bin counts, shape (B,), of each channel
         # paired with binned data, keyed by channel name.  log_prob keeps each
         # one distinct from equal constants, so that compile_nll(data_inputs=True)
@@ -992,6 +1001,10 @@ class Model:
         # than a left-deep chain of binary Adds.  Summing over axis 0 (events)
         # yields shape (M,) per term — the parameter batch size.
         terms: list[TensorVar] = []
+        # HistFactory channels whose yields one kernel can hold; their Poisson
+        # terms enter as one joint term (see joint_log_likelihood).
+        assert self._build_context is not None
+        joint_channels: list[HistFactoryDistChannel] = []
 
         for dist_obj, datum in zip(
             self._likelihood.distributions, self._likelihood.data, strict=True
@@ -1031,7 +1044,10 @@ class Model:
                 if dist_name in self._hfdc_log_poisson:
                     # Log-space Poisson term: sum of per-bin log-pmfs, finite even
                     # where the probability-space product underflows to 0.0.
-                    terms.append(self._hfdc_log_poisson[dist_name])
+                    if dist_name in self._hfdc_joint_channels:
+                        joint_channels.append(self._hfdc_joint_channels[dist_name])
+                    else:
+                        terms.append(self._hfdc_log_poisson[dist_name])
                 elif isinstance(datum, BinnedData):
                     msg = (
                         f"Distribution '{dist_name}' is paired with binned data "
@@ -1116,6 +1132,12 @@ class Model:
             # Once-per-channel scalar terms (e.g. the -nu yield term of an
             # extended mixture).
             terms.extend(contrib.channel)
+
+        if joint_channels:
+            # One kernel for all the channels: each operation of their yields
+            # appears once in the graph, whatever the channels' shapes, so
+            # the C backend compiles it once rather than once per channel.
+            terms.append(joint_log_likelihood(joint_channels, self._build_context))
 
         # Auxiliary distributions (constraint terms) are scalars: their names
         # take values from the parameter point or fixed axes, never from data
@@ -1346,6 +1368,8 @@ class Model:
             # therefore the complete model graph).
             dist._clear_expression_cache()  # pylint: disable=protected-access
         self._hfdc_log_poisson[node_name] = log_poisson
+        if dist.vectorisable(context):
+            self._hfdc_joint_channels[node_name] = dist.model_copy(deep=True)
         return self._register_log_expression(node_name, log_poisson)
 
     def _register_auxdata_term(

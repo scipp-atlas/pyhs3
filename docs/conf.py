@@ -173,6 +173,7 @@ _documented_targets = {
     "pytensor.tensor.type.TensorType": ("pytensor.tensor.TensorType", None),
     "numpy.float64": ("numpy.double", None),
     "np.float64": ("numpy.double", None),
+    "numpy.int64": ("numpy.int64", "attr"),
     "npt.NDArray": ("numpy.typing.NDArray", "data"),
     "Mode": ("pytensor.compile.mode.Mode", None),
     "pyhs3.transpile.jaxify": ("pyhs3.jaxify", None),

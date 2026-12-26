@@ -34,6 +34,7 @@ from pytensor.graph.traversal import io_toposort
 from pytensor.link.c.basic import OpWiseCLinker
 
 from pyhs3._version import version as pyhs3_version
+from pyhs3.base import stack_columns
 from pyhs3.nll_graph import SPLIT_WIDE_ELEMWISE, on_parameter_vector
 from pyhs3.transpile import jaxify
 from pyhs3.typing.aliases import TensorVar
@@ -845,7 +846,8 @@ class _CBuilder:
                 # all P columns in one batched backward pass rather than a
                 # scan over rows.
                 columns = jacobian(outputs[0], wrt, vectorize=True)  # type: ignore[no-untyped-call]
-                hessian = pt.stack(cast(list[TensorVar], columns), axis=1)
+                # Chunked, since clang refuses one Join of more than 256 inputs.
+                hessian = stack_columns(cast(list[TensorVar], columns))
             outputs = [hessian]
         with config.change_flags(gcc__cxxflags=nll_cxxflags(config.gcc__cxxflags)):
             self._fn = cast(

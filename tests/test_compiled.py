@@ -12,8 +12,10 @@ from pytensor.graph.traversal import explicit_graph_inputs
 from scipy.optimize import minimize
 from scipy.stats import truncnorm
 
+import pyhs3
 from pyhs3 import Workspace
 from pyhs3 import compiled as compiled_module
+from pyhs3.base import stack_columns
 from pyhs3.compiled import CompiledNLL, default_nll_mode
 
 _EVENTS = [0.4, 1.1, 1.9, 2.3, 2.8, 3.6]
@@ -737,3 +739,54 @@ class TestCompiledNLLHessian:
         monkeypatch.setattr(compiled_module, "jacobian", None)
 
         np.testing.assert_array_equal(second.hessian(x), expected)
+
+
+def test_hessian_with_more_parameters_than_one_stack_holds():
+    """The Hessian stacks the gradient of every free parameter; clang refuses
+    one stack of more than 256 entries, so 300 parameters need several."""
+    n = 300
+    spec = {
+        "channels": [
+            {
+                "name": "SR",
+                "samples": [
+                    {
+                        "name": "signal",
+                        "data": [10.0],
+                        "modifiers": [
+                            {"name": "mu", "type": "normfactor", "data": None},
+                            *(
+                                {
+                                    "name": f"np_{k}",
+                                    "type": "normsys",
+                                    "data": {"hi": 1.01, "lo": 0.99},
+                                }
+                                for k in range(n - 1)
+                            ),
+                        ],
+                    }
+                ],
+            }
+        ],
+        "observations": [{"name": "SR", "data": [12.0]}],
+        "measurements": [{"name": "meas", "config": {"poi": "mu", "parameters": []}}],
+        "version": "1.0.0",
+    }
+    nll = pyhs3.from_hifa(spec).model("meas", progress=False).compile_nll()
+    assert len(nll.parameter_names) == n
+
+    hessian = nll.hessian(nll.initial)
+
+    assert hessian.shape == (n, n)
+    np.testing.assert_allclose(hessian, hessian.T, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("n", [1, 128, 129, 300])
+def test_stack_columns(n):
+    """(P,) vectors become the columns of a (P, n) matrix, in order."""
+    v = pt.dvector("v")
+    columns = [v * k for k in range(n)]
+    matrix = stack_columns(columns)
+    values = np.array([1.0, 2.0, 3.0])
+    got = pytensor.function([v], matrix, mode=default_nll_mode())(values)
+    np.testing.assert_array_equal(got, np.outer(values, np.arange(n)))

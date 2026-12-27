@@ -75,6 +75,11 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
       on disk).
     - The in-place rewrites add compile time without speeding up evaluation
       of a likelihood.
+    - ``pre_local_IncSubtensor_serialize`` chains the gradient's
+      ``IncSubtensor`` nodes so that the in-place rewrites can apply to
+      them.  With those excluded it has no effect on evaluation, and its
+      cost grows faster than linearly with the number of parameters read
+      as separate scalars.
     - An elementwise sum or product of more than eight inputs is split into
       a tree of narrower ones.  The C compiler builds one module per number
       of inputs, so a likelihood summing hundreds of terms would otherwise
@@ -86,7 +91,9 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
     Returns:
         Mode: The PyTensor compile mode.
     """
-    excluded = ["inplace"] if fuse else ["inplace", "fusion"]
+    excluded = ["inplace", "pre_local_IncSubtensor_serialize"]
+    if not fuse:
+        excluded.append("fusion")
     mode = Mode(
         linker=OpWiseCLinker(),  # type: ignore[no-untyped-call]
         optimizer=get_mode("CVM")  # type: ignore[no-untyped-call]

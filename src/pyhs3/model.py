@@ -1169,23 +1169,25 @@ class Model:
             if len(members) > 1:
                 stacked = kind.stacked_log_likelihood(members, self._build_context)
                 stacked_terms.update(dict.fromkeys((m.name for m in members), stacked))
-        added: list[TensorVar] = []
-        # The ancestors of each term, shared by the members of a stack, so
-        # that registering K members walks the stacked graph once, not K times.
-        term_graphs: dict[int, set[Variable[Any, Any]]] = {}
+        # The ancestors of each stacked term, shared by the members of its
+        # stack, so that registering K members walks the stacked graph once,
+        # not K times.  Unstacked terms are walked once each and not kept.
+        # The ids are stable: stacked_terms holds every stacked term.
+        stack_graphs: dict[int, set[Variable[Any, Any]]] = {}
         for aux_name in aux_names:
             term = stacked_terms.get(aux_name)
             if term is None:
                 term = self.log_distributions[aux_name]
                 terms.append(term)
-            elif not any(term is other for other in added):
-                # One stacked term holds every listed member, a member listed
-                # twice included twice, so it enters once.
-                terms.append(term)
-                added.append(term)
-            if id(term) not in term_graphs:
-                term_graphs[id(term)] = set(ancestors([term]))
-            self._register_workspace_auxdata_term(aux_name, term_graphs[id(term)])
+                graph = set(ancestors([term]))
+            else:
+                if id(term) not in stack_graphs:
+                    # One stacked term holds every listed member, a member
+                    # listed twice included twice, so it enters once.
+                    terms.append(term)
+                    stack_graphs[id(term)] = set(ancestors([term]))
+                graph = stack_graphs[id(term)]
+            self._register_workspace_auxdata_term(aux_name, graph)
 
         if not terms:
             return pt.constant(np.float64(0.0))

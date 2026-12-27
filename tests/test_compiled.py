@@ -200,6 +200,11 @@ class TestDefaultNLLMode:
         assert "fast_run" in query.include
         assert "numba" not in query.include
 
+    @pytest.mark.parametrize("fuse", [False, True])
+    def test_excludes_the_incsubtensor_serialize_rewrite(self, fuse):
+        query = default_nll_mode(fuse=fuse).provided_optimizer
+        assert "pre_local_IncSubtensor_serialize" in query.exclude
+
 
 class TestCompilerOptimization:
     """The C backend compiles the likelihood's modules with ``-O1``."""

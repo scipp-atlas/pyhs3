@@ -1,6 +1,10 @@
 """
 Shape of the graph :func:`pyhs3.compiled.compile_nll` compiles.
 
+Before differentiation, ``vectorize_stacks`` moves matching operations
+outside stacks of scalar expressions so that ``on_parameter_vector`` can
+gather the underlying parameters together.
+
 The C backend compiles one module per distinct operation, and a variadic
 operation (a ``MakeVector``, an elementwise sum or product) is distinct for
 each number of inputs.  On a large workspace those modules dominate the cold
@@ -13,6 +17,7 @@ serve the whole graph.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from itertools import batched
 from typing import Any, cast
 
 import numpy as np
@@ -22,15 +27,19 @@ import pytensor.tensor as pt
 from pytensor.graph.basic import Apply, Constant, Variable
 from pytensor.graph.fg import FunctionGraph
 from pytensor.graph.replace import graph_replace
-from pytensor.graph.rewriting.basic import node_rewriter
+from pytensor.graph.rewriting.basic import node_rewriter, out2in
 from pytensor.graph.traversal import io_toposort
 from pytensor.tensor.basic import MakeVector
 from pytensor.tensor.elemwise import Elemwise
+from pytensor.tensor.special import XLogY
 
 from pyhs3.typing.aliases import TensorVar
 
 #: Most inputs of an elementwise sum or product in a compiled NLL.
 MAX_ELEMWISE_INPUTS = 8
+
+#: Clang limits bracket nesting to 256. MakeVector opens a block per input.
+MAX_VECTOR_INPUTS = 128
 
 
 def split_wide_elemwise(
@@ -58,9 +67,91 @@ def split_wide_elemwise(
     return [node.op(*terms)]
 
 
+def split_wide_make_vector(
+    _fgraph: FunctionGraph, node: Apply[Any]
+) -> list[TensorVar] | None:
+    """Split a wide MakeVector into a Join of shorter vectors for Clang.
+
+    Run after canonicalization, which would otherwise merge the chunks.
+    """
+    if len(node.inputs) <= MAX_VECTOR_INPUTS:
+        return None
+    chunks = [node.op(*args) for args in batched(node.inputs, MAX_VECTOR_INPUTS)]
+    return [pt.concatenate(chunks)]
+
+
 # The compiled function pickles its mode, so the rewriter wraps the function
 # rather than replacing it under its name, which pickle looks it up by.
 SPLIT_WIDE_ELEMWISE = node_rewriter([Elemwise])(split_wide_elemwise)
+SPLIT_WIDE_MAKE_VECTOR = node_rewriter([MakeVector])(split_wide_make_vector)
+
+
+def _stack_group(values: list[TensorVar]) -> TensorVar:
+    """Apply one common Op to the stacked operands, preserving shared inputs."""
+    columns = list(zip(*(v.owner.inputs for v in values), strict=True))
+    stacked = {column: pt.stack(column) for column in dict.fromkeys(columns)}
+    return values[0].owner_op(*(stacked[column] for column in columns))
+
+
+@node_rewriter([MakeVector])
+def local_make_vector_elemwise(
+    _fgraph: FunctionGraph, node: Apply[Any]
+) -> list[TensorVar] | None:
+    """Lift matching elementwise operations out of a stack of scalars.
+
+    ``stack([f(a, b), f(c, d)]) -> f(stack([a, c]), stack([b, d]))``
+
+    Group matching calls even when they are interleaved with other values::
+
+        stack([a * b, x, c * d])
+        -> concatenate([stack([a, c]) * stack([b, d]), stack([x])])[[0, 2, 1]]
+
+    The argument types in each group must agree so stacking cannot promote
+    inputs before applying the Op. The traversal revisits the new stacks.
+    """
+    groups: dict[tuple[Any, ...], list[int]] = {}
+    for i, value in enumerate(node.inputs):
+        op = value.owner_op
+        # Poisson uses XLogY, an elementwise symbolic Op with a custom gradient.
+        if not isinstance(op, Elemwise | XLogY):
+            continue
+        row = value.owner
+        if op.destroy_map or row.nout != 1 or not row.nin:
+            continue
+        key = op, tuple(arg.type for arg in row.inputs)
+        groups.setdefault(key, []).append(i)
+
+    batches = [indices for indices in groups.values() if len(indices) > 1]
+    if not batches:
+        return None
+    if len(batches[0]) == len(node.inputs):
+        return [_stack_group(node.inputs)]
+
+    # Leave unmatched scalars in one stack. Join in first-appearance order
+    # so only interleaved groups require an extra gather.
+    parts = [
+        (indices, _stack_group([node.inputs[i] for i in indices]))
+        for indices in batches
+    ]
+    used = {i for indices in batches for i in indices}
+    rest = [i for i in range(len(node.inputs)) if i not in used]
+    if rest:
+        parts.append((rest, pt.stack([node.inputs[i] for i in rest])))
+    parts.sort(key=lambda part: part[0][0])
+    joined = pt.concatenate([part for _, part in parts])
+    order = [i for indices, _ in parts for i in indices]
+    if order != list(range(len(order))):
+        joined = joined[np.argsort(order)]
+    return [joined]
+
+
+def vectorize_stacks(output: TensorVar) -> TensorVar:
+    """Batch matching scalar operations before packing parameters and autodiff."""
+    # Clone apply nodes only. Individual model expressions must be unchanged,
+    # and later substitutions need the original parameters and data constants.
+    graph = FunctionGraph(outputs=[output], copy_inputs=False)
+    out2in(local_make_vector_elemwise).rewrite(graph)
+    return cast(TensorVar, graph.outputs[0])
 
 
 def on_parameter_vector(
@@ -77,8 +168,9 @@ def on_parameter_vector(
     constant vector: ``ext = concatenate([x, constants])``.  Each
     ``MakeVector`` whose entries are all parameters or scalar constants (a
     stack of parameters, such as a HistFactory channel's) becomes one
-    gather ``ext[index]``.  The C backend compiles one module per number of
-    entries of a ``MakeVector``, but one module serves every gather.
+    gather ``ext[index]``. A stack of constants alone stays constant.
+    The C backend compiles one module per ``MakeVector`` width, but one
+    module serves every gather.
     Differentiating with respect to ``x`` likewise gives the gradient as a
     vector, rather than as a ``MakeVector`` of the ``P`` scalar derivatives.
     A ``MakeVector`` with an entry in ``keep`` stays as it is, so that the
@@ -104,6 +196,7 @@ def on_parameter_vector(
         return constant_slots[value]
 
     kept = set(keep)
+    replace: dict[Variable[Any, Any], Variable[Any, Any]] = {}
     stacks: dict[Variable[Any, Any], list[int]] = {}
     for node in io_toposort([], [nll]):
         if (
@@ -112,7 +205,15 @@ def on_parameter_vector(
             and all(var in slots or isinstance(var, Constant) for var in node.inputs)
             and not any(var in kept for var in node.inputs)
         ):
-            stacks[node.outputs[0]] = [slot(var) for var in node.inputs]
+            if all(isinstance(var, Constant) for var in node.inputs):
+                # A constant column has no gradient. Gathering it from ext
+                # would make it depend on x and introduce a spurious scatter.
+                replace[node.outputs[0]] = pt.constant(
+                    [cast(Constant[Any], var).data for var in node.inputs],
+                    dtype=x.dtype,
+                )
+            else:
+                stacks[node.outputs[0]] = [slot(var) for var in node.inputs]
 
     ext = x
     if constants:
@@ -120,10 +221,10 @@ def on_parameter_vector(
             TensorVar,
             pt.concatenate([x, pt.constant(np.asarray(constants, dtype=x.dtype))]),  # type: ignore[no-untyped-call]
         )
-    replace: dict[Variable[Any, Any], Variable[Any, Any]] = {
-        var: ext[index]  # pylint: disable=unsubscriptable-object
+    replace.update(
+        (var, ext[index])  # pylint: disable=unsubscriptable-object
         for var, index in slots.items()
-    }
+    )
     replace.update(
         (out, ext[np.asarray(index, dtype=np.int64)])  # pylint: disable=unsubscriptable-object
         for out, index in stacks.items()

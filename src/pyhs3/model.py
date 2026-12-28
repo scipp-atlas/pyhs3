@@ -44,6 +44,7 @@ from pyhs3.graph_viz import (
     render_graph,
 )
 from pyhs3.networks import Family, build_dependency_graph, plan_families
+from pyhs3.nll_graph import vectorize_stacks
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.tensorutils import (
     ensure_array,
@@ -1147,12 +1148,20 @@ class Model:
         # take values from the parameter point or fixed axes, never from data
         # (see Workspace._check_aux_distributions_use_no_data).  They broadcast
         # onto the parameter-scan axis when non-scalar params are present.
+        # Stack the existing log densities by type. The rewrite below can
+        # then batch common operations all the way to their scalar inputs.
+        stacks: dict[type[Distribution], list[TensorVar]] = {}
         for aux in self._likelihood.aux_distributions or []:
-            aux_name = aux if isinstance(aux, str) else aux.name
-            terms.append(self.log_distributions[aux_name])
-            self._register_workspace_auxdata_term(
-                aux_name, self.log_distributions[aux_name]
-            )
+            name = aux if isinstance(aux, str) else aux.name
+            dist = self._distribution_objects[name]
+            term = self.log_distributions[name]
+            self._register_workspace_auxdata_term(name, term)
+            if dist.stackable(self._build_context):
+                stacks.setdefault(type(dist), []).append(term)
+            else:
+                terms.append(term)
+        for group in stacks.values():
+            terms.append(group[0] if len(group) == 1 else pt.stack(group).sum())
 
         if not terms:
             return pt.constant(np.float64(0.0))
@@ -1174,7 +1183,7 @@ class Model:
         # sample with the same contents, say, or the many 0s and 1s of the
         # graph) so that compile_nll can replace them alone.
         return merge_duplicate_nodes(
-            joint,
+            vectorize_stacks(joint),
             keep=[
                 *self._observed_constants.values(),
                 *(term.observable for term in self._auxdata_terms.values()),

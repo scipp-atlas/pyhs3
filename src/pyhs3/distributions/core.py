@@ -21,8 +21,9 @@ from pydantic import PrivateAttr
 from pytensor.graph.traversal import ancestors
 from pytensor.tensor.shape import specify_shape
 
-from pyhs3.base import Evaluable, stack_scalars
+from pyhs3.base import Evaluable
 from pyhs3.context import Context
+from pyhs3.nll_graph import vectorize_stacks
 from pyhs3.normalization import (
     gauss_legendre_integral,
     require_finite_bounds,
@@ -485,7 +486,7 @@ class Distribution(Evaluable, ABC):
         Every member must be :meth:`stackable` in ``context``.
         """
         terms = [member.log_likelihood(context) for member in members]
-        return cast(TensorVar, stack_scalars(terms).sum())
+        return vectorize_stacks(pt.stack(terms).sum())
 
     def log_prob_terms(
         self,

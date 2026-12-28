@@ -8,7 +8,11 @@ import numpy as np
 import pytensor
 import pytensor.tensor as pt
 import pytest
-from pytensor.graph.traversal import ancestors, explicit_graph_inputs
+from pytensor.graph.basic import equal_computations
+from pytensor.graph.traversal import ancestors, applys_between, explicit_graph_inputs
+from pytensor.scalar.basic import Log
+from pytensor.scalar.math import GammaLn
+from pytensor.tensor.elemwise import Elemwise
 
 import pyhs3
 from pyhs3.context import Context
@@ -19,7 +23,48 @@ from pyhs3.distributions import (
     PoissonContinuousDist,
     PoissonDist,
 )
-from pyhs3.nll_graph import on_parameter_vector
+from pyhs3.nll_graph import on_parameter_vector, vectorize_stacks
+
+
+def test_vectorize_matching_expressions():
+    a, b, c, d = pt.dscalars("a", "b", "c", "d")
+    original = pt.stack([pt.exp(a * b), pt.exp(c * d)])
+    expected = pt.exp(pt.stack([a, c]) * pt.stack([b, d]))
+    assert equal_computations([vectorize_stacks(original)], [expected])
+
+
+def test_vectorize_interleaved_groups():
+    a, b, c, d = inputs = pt.dscalars("a", "b", "c", "d")
+    # Two groups, shared parameters and an unmatched scalar. The
+    # permutation is not its own inverse, and the weights make order matter.
+    original = pt.stack([pt.exp(a), b * c, a, pt.exp(d), pt.exp(b), a * b])
+    result = vectorize_stacks(original)
+    assert result.type == original.type
+    weights = np.arange(1.0, 7.0)
+    reference = pt.grad((original * weights).sum(), inputs)
+    gradient = pt.grad((result * weights).sum(), inputs)
+    fn = pytensor.function(
+        inputs, [original, result, *reference, *gradient], mode="FAST_COMPILE"
+    )
+    expected, actual, *grads = fn(0.3, 0.6, 0.7, -0.5)
+    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(grads[4:], grads[:4])
+
+
+def test_parameter_vector_keeps_data_constants_in_a_stack():
+    """A stack holding a constant to replace later keeps that constant."""
+    mu = pt.dscalar("mu")
+    observed = pt.constant(np.float64(2.0))
+    nll = pt.sum(
+        (pt.stack([mu, mu]) - pt.stack([observed, pt.constant(np.float64(3.0))])) ** 2
+    )
+    x = pt.tensor("x", shape=(1,), dtype="float64")
+    kept = on_parameter_vector(nll, x, [mu], {}, keep=[observed])
+    absorbed = on_parameter_vector(nll, x, [mu], {})
+    assert observed in set(ancestors([kept]))
+    assert observed not in set(ancestors([absorbed]))
+    np.testing.assert_allclose(kept.eval({x: [1.0]}), absorbed.eval({x: [1.0]}))
+
 
 #: Each elementwise constraint type, with a value range per field that keeps
 #: its log-density finite.
@@ -151,6 +196,14 @@ def hifa_model(n_normsys: int) -> pyhs3.Model:
     return pyhs3.from_hifa(hifa_spec(n_normsys)).model("meas", progress=False)
 
 
+def elemwise_nodes(output, scalar_op: type) -> int:
+    """Number of elementwise ``scalar_op`` operations in ``output``'s graph."""
+    return sum(
+        isinstance(node.op, Elemwise) and isinstance(node.op.scalar_op, scalar_op)
+        for node in applys_between(list(explicit_graph_inputs([output])), [output])
+    )
+
+
 class TestModelStacksConstraints:
     def test_log_prob_is_the_sum_of_the_terms(self):
         model = hifa_model(6)
@@ -170,17 +223,16 @@ class TestModelStacksConstraints:
             got, want = fn(*values)
             assert got == pytest.approx(want, rel=1e-12)
 
-
-def test_parameter_vector_keeps_data_constants_in_a_stack():
-    """A stack holding a constant to replace later keeps that constant."""
-    mu = pt.dscalar("mu")
-    observed = pt.constant(np.float64(2.0))
-    nll = pt.sum(
-        (pt.stack([mu, mu]) - pt.stack([observed, pt.constant(np.float64(3.0))])) ** 2
-    )
-    x = pt.tensor("x", shape=(1,), dtype="float64")
-    kept = on_parameter_vector(nll, x, [mu], {}, keep=[observed])
-    absorbed = on_parameter_vector(nll, x, [mu], {})
-    assert observed in set(ancestors([kept]))
-    assert observed not in set(ancestors([absorbed]))
-    np.testing.assert_allclose(kept.eval({x: [1.0]}), absorbed.eval({x: [1.0]}))
+    def test_constraint_graph_does_not_grow_with_the_number_of_constraints(self):
+        """The shapesys constraints of 4 bins are one Poisson evaluation, as
+        are the Gaussian constraints of 2 or 20 normsys: the graph keeps its
+        number of operations of each kind."""
+        small, large = hifa_model(2), hifa_model(20)
+        # One gammaln in the channel's Poisson term, one for the shapesys
+        # constraints.
+        assert elemwise_nodes(small.log_prob, GammaLn) == 2
+        assert elemwise_nodes(large.log_prob, GammaLn) == 2
+        # Each Gaussian evaluation takes one log of its width.
+        assert elemwise_nodes(small.log_prob, Log) == elemwise_nodes(
+            large.log_prob, Log
+        )

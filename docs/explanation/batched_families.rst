@@ -186,6 +186,18 @@ Gaussian constraints are a handful of cheap scalar operations each, so
 stacking and splitting them costs more evaluation time on C than it saves,
 with no gain on JAX.
 
+Constraint terms only contribute their sum. For each
+:attr:`~pyhs3.distributions.Distribution.elementwise` type,
+:attr:`~pyhs3.Model.log_prob` stacks the existing scalar log densities and
+sums the stack. Before differentiation, a PyTensor rewrite moves matching
+elementwise operations outside each stack. For example, two Poisson means
+``stack([gamma0 * tau0, gamma1 * tau1])`` become
+``stack([gamma0, gamma1]) * stack([tau0, tau1])``. The compiler can then
+gather both parameters at once. When only some entries match, the rewrite
+groups calls with the same operation and argument types, joins their results
+with the remaining entries and restores the original order. Individual
+distributions keep their original expressions.
+
 A distribution type of your own can still opt in (see
 :doc:`/defining_components`); measure the cold compile and the evaluation
 time on both backends for your workspaces before you do.

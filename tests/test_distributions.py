@@ -20,7 +20,7 @@ from numpy.polynomial import chebyshev
 from pydantic import ValidationError
 from pytensor import function
 from scipy import integrate
-from scipy.special import logsumexp
+from scipy.special import erf, logsumexp
 from scipy.stats import gennorm, landau, laplace, norm
 
 from pyhs3 import Workspace
@@ -34,6 +34,7 @@ from pyhs3.distributions import (
     CrystalBallDist,
     Distribution,
     Distributions,
+    EfficiencyProductDist,
     ExponentialDist,
     FastVerticalInterpHistPdf2D2Dist,
     FastVerticalInterpHistPdf2Dist,
@@ -236,6 +237,144 @@ class TestProductDist:
 
         np.testing.assert_allclose(result_val, expected_val)
         assert result_val == 1.0
+
+
+class TestEfficiencyProductDist:
+    """Test ``efficiency_product_pdf_dist``, a PDF times an efficiency, renormalized."""
+
+    config: ClassVar[dict[str, str]] = {
+        "type": "efficiency_product_pdf_dist",
+        "name": "modelEff",
+        "pdf": "model",
+        "eff": "eff",
+    }
+
+    @staticmethod
+    def _efficiency(x):
+        """The turn-on efficiency of RooFit's rf703 tutorial."""
+        return 0.5 * (erf((x - 1.0) / 0.5) + 1.0)
+
+    @staticmethod
+    def _context(pdf_scale):
+        """Context on observable ``x`` in [0, 5] with an exponential PDF and a turn-on.
+
+        ``pdf_scale`` multiplies the PDF, so a value other than one stands for
+        a PDF that enters unnormalized.  ``x`` is a 1-D vector of events and
+        every entry built from it has the same ``(N,)`` shape.
+        """
+        x = pt.vector("x", dtype="float64")
+        context = Context(
+            parameters={
+                "x": x,
+                "model": pdf_scale * pt.exp(-x),
+                "eff": 0.5 * (pt.erf((x - 1.0) / 0.5) + 1.0),
+            },
+            observables={"x": (pt.constant(0.0), pt.constant(5.0))},
+        )
+        return x, context
+
+    def _expected(self, x):
+        """exp(-x)·eff(x) divided by its integral over [0, 5], from SciPy."""
+        integral, _ = integrate.quad(
+            lambda t: np.exp(-t) * self._efficiency(t), 0.0, 5.0
+        )
+        return np.exp(-x) * self._efficiency(x) / integral
+
+    def test_from_collection_round_trip(self):
+        """``efficiency_product_pdf_dist`` loads as EfficiencyProductDist and dumps unchanged."""
+        dist = Distributions([self.config])["modelEff"]
+
+        assert isinstance(dist, EfficiencyProductDist)
+        assert EfficiencyProductDist.hs3_since == "0.3"
+        assert dist.model_dump() == self.config
+        assert dist.parameters == {"model", "eff"}
+
+    @pytest.mark.parametrize("pdf_scale", [1.0, 7.5])
+    def test_expression_renormalizes_product(self, pdf_scale):
+        """The density is pdf·eff over its integral, whatever constant scales the PDF."""
+        dist = EfficiencyProductDist(name="modelEff", pdf="model", eff="eff")
+        x, context = self._context(pdf_scale)
+        f = function([x], dist.expression(context))
+
+        points = np.array([0.2, 1.0, 2.5, 4.9])
+        np.testing.assert_allclose(f(points), self._expected(points), rtol=1e-10)
+
+    def test_log_expression_is_log_of_expression(self):
+        """The log-density is the log of the renormalized product."""
+        dist = EfficiencyProductDist(name="modelEff", pdf="model", eff="eff")
+        x, context = self._context(1.0)
+        f = function([x], dist.log_expression(context))
+
+        points = np.array([0.2, 1.0, 2.5, 4.9])
+        np.testing.assert_allclose(
+            f(points), np.log(self._expected(points)), rtol=1e-10
+        )
+
+    def test_without_observables_is_plain_product(self):
+        """A model without observable bounds keeps the product unnormalized."""
+        dist = EfficiencyProductDist(name="modelEff", pdf="model", eff="eff")
+        x = pt.vector("x", dtype="float64")
+        context = Context(
+            parameters={"x": x, "model": pt.exp(-x), "eff": x / 5.0},
+        )
+        f = function([x], dist.expression(context))
+
+        points = np.array([0.5, 2.0])
+        np.testing.assert_allclose(f(points), np.exp(-points) * points / 5.0)
+
+    def test_workspace_pdf_matches_scipy(self):
+        """Through a workspace, the rf703 model evaluates to the renormalized product."""
+        test_data = {
+            "metadata": {"hs3_version": "0.3"},
+            "distributions": [
+                self.config,
+                {"name": "model", "type": "exponential_dist", "x": "t", "c": "c"},
+            ],
+            "functions": [
+                {
+                    "name": "eff",
+                    "type": "generic",
+                    "expression": "0.5*(erf((t-1)/0.5)+1)",
+                },
+            ],
+            "data": [
+                {
+                    "name": "events",
+                    "type": "unbinned",
+                    "axes": [{"name": "t", "min": 0.0, "max": 5.0}],
+                    "entries": [[0.5], [1.5], [3.0]],
+                }
+            ],
+            "likelihoods": [
+                {"name": "nll", "distributions": ["modelEff"], "data": ["events"]}
+            ],
+            "parameter_points": [
+                {
+                    "name": "default_values",
+                    "parameters": [
+                        {"name": "t", "value": 2.5},
+                        {"name": "c", "value": 1.0},
+                    ],
+                }
+            ],
+            "domains": [
+                {
+                    "name": "default_domain",
+                    "type": "product_domain",
+                    "axes": [{"name": "c", "min": 0.1, "max": 4.0}],
+                }
+            ],
+        }
+        model = Workspace(**test_data).model(
+            domain="default_domain", parameter_set="default_values"
+        )
+
+        points = np.array([0.5, 1.5, 3.0])
+        # ExponentialDist is exp(-c·t); with c = 1 the product matches _expected.
+        pdf_value = model.pdf("modelEff", t=points, c=np.array(1.0))
+        np.testing.assert_allclose(
+            np.ravel(pdf_value), self._expected(points), rtol=1e-8
+        )
 
 
 class TestCrystalBallDist:

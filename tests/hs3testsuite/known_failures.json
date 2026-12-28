@@ -23,6 +23,5 @@
   "rf308_normintegration2d::structure_import": "pyhs3 does not implement the integral function of HS3 v0.3.",
   "rf308_normintegration2d::twice_delta_nll_scan": "The likelihood cannot be built without the integral function.",
   "rf309_ndimplot::twice_delta_nll_scan": "Building the model raises NotImplementedError: the Gaussian mean depends on y through fy(y), so the PDF needs normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396).",
-  "rf703_effpdfprod::structure_import": "pyhs3 does not implement efficiency_product_pdf_dist of HS3 v0.3.",
-  "rf703_effpdfprod::twice_delta_nll_scan": "The likelihood cannot be built without efficiency_product_pdf_dist."
+  "rf703_effpdfprod::twice_delta_nll_scan": "pyhs3 matches 2*delta NLL computed with an exact integral of pdf*eff (SciPy quad) to 1e-11, but the reference differs from both by up to 7e-4. That is a relative error of about 2e-7 in the normalization integral, which is consistent with RooEffProd being integrated numerically in ROOT; 2000 events amplify it beyond the check's tolerance (atol 1e-7, rtol 1e-8)."
 }

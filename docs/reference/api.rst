@@ -96,6 +96,7 @@ Functions
    InterpolationFunction
    PolynomialFunction
    HistFactoryFunction
+   DerivativeFunction
    HistogramFunction
    RooRecursiveFractionFunction
 

@@ -30,6 +30,7 @@ CMSAsymPowFunction = standard.CMSAsymPowFunction
 HistogramFunction = standard.HistogramFunction
 RooRecursiveFractionFunction = standard.RooRecursiveFractionFunction
 HistFactoryFunction = standard.HistFactoryFunction
+DerivativeFunction = standard.DerivativeFunction
 
 
 # Combine all function registries

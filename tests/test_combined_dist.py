@@ -23,6 +23,7 @@ from pyhs3.distributions import (
     PoissonContinuousDist,
     PoissonDist,
     PolynomialDist,
+    composite,
 )
 
 
@@ -288,7 +289,10 @@ class TestArrayDist:
         with pytest.raises(ValidationError, match="component_type"):
             ArrayDist(**_array_dist(component_type="crystalball_dist"))
 
-    def test_rejects_a_listed_type_pyhs3_does_not_implement(self):
+    def test_rejects_a_listed_type_pyhs3_does_not_implement(self, monkeypatch):
+        # pyhs3 implements every listed type, so one is taken out to stand in
+        # for a type it lacks.
+        monkeypatch.delitem(composite._FUNDAMENTAL_DISTRIBUTIONS, "chebychev_dist")
         with pytest.raises(
             ValidationError, match="does not implement 'chebychev_dist'"
         ):

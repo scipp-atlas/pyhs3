@@ -58,6 +58,7 @@ HistFactoryDistChannel = histfactory.HistFactoryDistChannel
 # Mathematical distributions
 GenericDist = mathematical.GenericDist
 PolynomialDist = mathematical.PolynomialDist
+ChebychevDist = mathematical.ChebychevDist
 BernsteinPolyDist = mathematical.BernsteinPolyDist
 
 # Physics distributions
@@ -81,6 +82,7 @@ __all__ = [
     "BatchableDistribution",
     "BernsteinPolyDist",
     "BukinDist",
+    "ChebychevDist",
     "CombinedDist",
     "CrystalBallDist",
     "Distribution",

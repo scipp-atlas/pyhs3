@@ -16,6 +16,7 @@ import numpy as np
 import pytensor
 import pytensor.tensor as pt
 import pytest
+from numpy.polynomial import chebyshev
 from pydantic import ValidationError
 from pytensor import function
 from scipy import integrate
@@ -29,6 +30,7 @@ from pyhs3.distributions import (
     AsymmetricCrystalBallDist,
     BernsteinPolyDist,
     BukinDist,
+    ChebychevDist,
     CrystalBallDist,
     Distribution,
     Distributions,
@@ -2865,6 +2867,153 @@ class TestPolynomialDist:
         assert pdf_value is not None
         expected = 3.0
         np.testing.assert_allclose(pdf_value, expected, rtol=1e-6)
+
+
+class TestChebychevDist:
+    """ChebychevDist (HS3 v0.3).
+
+    See https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.1_fundamental_distributions.md
+    """
+
+    LOWER = 2.0
+    UPPER = 7.0
+
+    @staticmethod
+    def _context(coefficients, lower=LOWER, upper=UPPER, observables=True):
+        """Context with an (N,) observable ``x``, its (N, 1) view and the coefficients."""
+        x = pt.dvector("x")
+        params = {"x": x} | {
+            f"a{i + 1}": pt.constant(value, dtype="float64")
+            for i, value in enumerate(coefficients)
+        }
+        bounds = {"x": (pt.constant(lower), pt.constant(upper))}
+        return x, Context(
+            params,
+            observables=bounds if observables else None,
+            views={"x": x[:, None]},
+        )
+
+    @staticmethod
+    def _dist(n_coefficients):
+        return ChebychevDist(
+            name="cheb",
+            x="x",
+            coefficients=[f"a{i + 1}" for i in range(n_coefficients)],
+        )
+
+    def test_round_trips(self):
+        config = {
+            "type": "chebychev_dist",
+            "name": "bkg1",
+            "x": "x",
+            "coefficients": ["a0", 0.5, 2],
+        }
+        dist = Distributions([config])["bkg1"]
+        assert isinstance(dist, ChebychevDist)
+        assert dist.model_dump() == config
+        assert dist.parameters == {"x", "a0"} | set(dist.constants)
+
+    def test_is_registered(self):
+        assert registered_distributions["chebychev_dist"] is ChebychevDist
+
+    @pytest.mark.parametrize(
+        "coefficients",
+        [[], [0.3], [0.5, 0.2], [-0.4, 0.3, 0.1], [0.2, -0.1, 0.3, -0.05]],
+        ids=["T0", "T1", "T2", "T3", "T4"],
+    )
+    def test_likelihood_matches_numpy_chebval(self, coefficients):
+        """The raw density is T_0(z) + sum_i a_i T_i(z), z mapped from [lower, upper] onto [-1, 1]."""
+        x, context = self._context(coefficients)
+        dist = self._dist(len(coefficients))
+        f = function([x], dist.likelihood(context))
+
+        xs = np.linspace(self.LOWER, self.UPPER, 11)  # shape (11,)
+        z = 2.0 * (xs - self.LOWER) / (self.UPPER - self.LOWER) - 1.0
+        expected = chebyshev.chebval(z, [1.0, *coefficients])
+        # The (11, 1) view gives an (11, 1) density.
+        np.testing.assert_allclose(f(xs)[:, 0], expected, rtol=1e-12)
+
+    @pytest.mark.parametrize(
+        "coefficients",
+        [[], [0.3], [0.5, 0.2], [-0.4, 0.3, 0.1], [0.2, -0.1, 0.3, -0.05]],
+        ids=["T0", "T1", "T2", "T3", "T4"],
+    )
+    @pytest.mark.parametrize(
+        ("lower", "upper"), [(2.0, 7.0), (3.0, 5.5)], ids=["domain", "subrange"]
+    )
+    def test_analytic_integral_matches_quad(self, coefficients, lower, upper):
+        """The closed-form integral equals scipy's quadrature of the raw density.
+
+        The subrange integrates over part of the domain [2, 7] that maps x
+        onto [-1, 1], so z at the bounds is not +-1.
+        """
+        x, context = self._context(coefficients)
+        dist = self._dist(len(coefficients))
+        integral = dist._normalization_integral(
+            context, "x", pt.constant(lower), pt.constant(upper)
+        )
+        assert integral is not None
+        raw = function([x], dist.likelihood(context))
+
+        expected, _ = integrate.quad(lambda v: raw(np.array([v]))[0, 0], lower, upper)
+        np.testing.assert_allclose(
+            function([], integral)(), expected, rtol=1e-12, atol=0.0
+        )
+
+    def test_normalized_density_integrates_to_one(self):
+        x, context = self._context([0.5, 0.2])
+        f = function([x], self._dist(2).expression(context))
+        total, _ = integrate.quad(
+            lambda v: f(np.array([v]))[0, 0], self.LOWER, self.UPPER
+        )
+        np.testing.assert_allclose(total, 1.0, rtol=1e-12)
+
+    def test_no_analytic_integral_over_another_observable(self):
+        _, context = self._context([0.5])
+        y = pt.dvector("y")
+        context.add_parameter("y", y)
+        integral = self._dist(1)._normalization_integral(
+            context, "y", pt.constant(0.0), pt.constant(1.0)
+        )
+        assert integral is None
+
+    def test_no_analytic_integral_when_a_coefficient_depends_on_x(self):
+        """A coefficient built from x is not constant in x: fall back to quadrature."""
+        x, context = self._context([0.5])
+        context.add_parameter("a2", 0.1 * x[:, None])
+        dist = self._dist(2)
+        assert (
+            dist._normalization_integral(
+                context, "x", pt.constant(self.LOWER), pt.constant(self.UPPER)
+            )
+            is None
+        )
+        f = function([x], dist.expression(context))
+        total, _ = integrate.quad(
+            lambda v: f(np.array([v]))[0, 0], self.LOWER, self.UPPER
+        )
+        np.testing.assert_allclose(total, 1.0, rtol=1e-10)
+
+    def test_requires_bounds(self):
+        """Without a domain for x there is no [x_min, x_max] to map onto [-1, 1]."""
+        _, context = self._context([0.5], observables=False)
+        with pytest.raises(ValueError, match=r"requires domain/observable bounds"):
+            self._dist(1).likelihood(context)
+
+    def test_in_array_dist(self):
+        """chebychev_dist is one of the univariate types an array_dist may hold."""
+        dist = Distributions(
+            [
+                {
+                    "type": "array_dist",
+                    "name": "arr",
+                    "component_type": "chebychev_dist",
+                    "default_parameters": {"coefficients": ["a1"]},
+                    "components": [{"x": "x"}],
+                }
+            ]
+        )["arr"]
+        assert isinstance(dist.factors[0], ChebychevDist)
 
 
 class TestArgusDist:

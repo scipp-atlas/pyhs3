@@ -1,7 +1,5 @@
 {
   "rf103_interprfuncs::twice_delta_nll_scan": "The generic_dist integrand has cusps from abs() and sqrt(abs()), and pyhs3 normalizes it with fixed 64-point Gauss-Legendre quadrature, which is inaccurate there. The frozen RooFit values also differ from the exact normalization integral by more than the fixture tolerance.",
-  "rf110_normintegration::structure_import": "pyhs3 does not implement the integral function of HS3 v0.3.",
-  "rf110_normintegration::twice_delta_nll_scan": "The likelihood cannot be built without the integral function.",
   "rf111_derivatives::structure_import": "pyhs3 does not implement the derivative function of HS3 v0.3.",
   "rf111_derivatives::twice_delta_nll_scan": "The likelihood cannot be built without the derivative function.",
   "rf207_comptools::structure_import": "pyhs3 does not implement chebychev_dist of HS3 v0.3.",
@@ -20,8 +18,6 @@
   "rf303_conditional::twice_delta_nll_scan": "The likelihood cannot be built without the polynomial function.",
   "rf305_condcorrprod::structure_import": "pyhs3 does not implement the polynomial function of HS3 v0.3.",
   "rf305_condcorrprod::twice_delta_nll_scan": "The likelihood cannot be built without the polynomial function.",
-  "rf308_normintegration2d::structure_import": "pyhs3 does not implement the integral function of HS3 v0.3.",
-  "rf308_normintegration2d::twice_delta_nll_scan": "The likelihood cannot be built without the integral function.",
   "rf309_ndimplot::twice_delta_nll_scan": "Building the model raises NotImplementedError: the Gaussian mean depends on y through fy(y), so the PDF needs normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396).",
   "rf703_effpdfprod::structure_import": "pyhs3 does not implement efficiency_product_pdf_dist of HS3 v0.3.",
   "rf703_effpdfprod::twice_delta_nll_scan": "The likelihood cannot be built without efficiency_product_pdf_dist."

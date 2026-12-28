@@ -96,6 +96,7 @@ Functions
    InterpolationFunction
    HistFactoryFunction
    HistogramFunction
+   IntegralFunction
    RooRecursiveFractionFunction
 
 Distributions

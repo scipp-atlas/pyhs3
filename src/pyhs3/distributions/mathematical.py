@@ -242,8 +242,8 @@ class ChebychevDist(Distribution):
         polynomials = self._polynomials(z, len(coefficients))
 
         result = polynomials[0]
-        for coef, polynomial in zip(coefficients, polynomials[1:], strict=True):
-            result = result + coef * polynomial
+        for coef, t_k in zip(coefficients, polynomials[1:], strict=True):
+            result = result + coef * t_k
         return result
 
     def _normalization_integral(

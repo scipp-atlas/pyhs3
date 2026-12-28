@@ -12,7 +12,7 @@ serve the whole graph.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, cast
 
 import numpy as np
@@ -68,6 +68,7 @@ def on_parameter_vector(
     x: TensorVar,
     free: Sequence[TensorVar],
     fixed: Mapping[TensorVar, npt.ArrayLike],
+    keep: Collection[Variable[Any, Any]] = (),
 ) -> TensorVar:
     """``nll`` as a function of the ``(P,)`` parameter vector ``x``.
 
@@ -80,6 +81,8 @@ def on_parameter_vector(
     entries of a ``MakeVector``, but one module serves every gather.
     Differentiating with respect to ``x`` likewise gives the gradient as a
     vector, rather than as a ``MakeVector`` of the ``P`` scalar derivatives.
+    A ``MakeVector`` with an entry in ``keep`` stays as it is, so that the
+    caller can still replace those constants (observed data, say).
     """
     slots: dict[Variable[Any, Any], int] = {
         var: index for index, var in enumerate(free)
@@ -100,12 +103,14 @@ def on_parameter_vector(
             constants.append(value)
         return constant_slots[value]
 
+    kept = set(keep)
     stacks: dict[Variable[Any, Any], list[int]] = {}
     for node in io_toposort([], [nll]):
         if (
             isinstance(node.op, MakeVector)
             and cast(TensorVar, node.outputs[0]).dtype == x.dtype
             and all(var in slots or isinstance(var, Constant) for var in node.inputs)
+            and not any(var in kept for var in node.inputs)
         ):
             stacks[node.outputs[0]] = [slot(var) for var in node.inputs]
 

@@ -15,7 +15,7 @@ import logging
 import os
 import pickle
 import tempfile
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any, Literal, cast
 
@@ -34,6 +34,7 @@ from pytensor.graph.traversal import io_toposort
 from pytensor.link.c.basic import OpWiseCLinker
 
 from pyhs3._version import version as pyhs3_version
+from pyhs3.base import stack_columns
 from pyhs3.nll_graph import SPLIT_WIDE_ELEMWISE, on_parameter_vector
 from pyhs3.transpile import jaxify
 from pyhs3.typing.aliases import TensorVar
@@ -134,19 +135,22 @@ def nll_cxxflags(cxxflags: str) -> str:
 
 def _graph_fingerprint(
     outputs: Sequence[Variable[Any, Any]],
-    as_inputs: Collection[Variable[Any, Any]] = (),
+    as_inputs: Mapping[Variable[Any, Any], str] | None = None,
 ) -> str:
     """Structural hash of a graph, independent of object identity.
 
-    Each variable is identified by how it is computed: graph inputs, and the
-    variables in ``as_inputs`` (constants that the compiled function takes
-    as inputs instead), by name and type, other constants by type, shape and
-    value, and apply nodes by their ``Op`` (class and properties) and the
-    identities of their inputs.  Two graphs with the same fingerprint
-    compute the same outputs from inputs of the same names and types.
+    Each variable is identified by how it is computed: graph inputs by name
+    and type, the keys of ``as_inputs`` (constants that the compiled
+    function takes as inputs instead) by the input name they map to and
+    type, other constants by type, shape and value, and apply nodes by
+    their ``Op`` (class and properties) and the identities of their inputs.
+    Two graphs with the same fingerprint compute the same outputs from
+    inputs of the same names and types.  A constant in ``as_inputs`` is
+    named by its input rather than by itself because it may be unnamed:
+    two such constants swapped between inputs would otherwise hash alike.
     """
     ids: dict[Variable[Any, Any], str] = {}
-    replaced = set(as_inputs)
+    replaced = as_inputs or {}
 
     def ident(var: Variable[Any, Any]) -> str:
         if var not in ids:
@@ -155,7 +159,7 @@ def _graph_fingerprint(
                 digest = hashlib.sha256(data.tobytes()).hexdigest()
                 ids[var] = f"const:{var.type}:{data.shape}:{digest}"
             else:
-                ids[var] = f"input:{var.name}:{var.type}"
+                ids[var] = f"input:{replaced.get(var, var.name)}:{var.type}"
         return ids[var]
 
     hasher = hashlib.sha256()
@@ -607,6 +611,7 @@ def compile_nll(
         x,
         free,
         fixed,
+        keep=[var for var, _ in (data or {}).values()],
     )
     # The gradient with respect to x is a (P,) vector; with no free
     # parameters it is an empty (0,) vector.
@@ -672,7 +677,7 @@ def compile_nll(
                     backend,
                     _graph_fingerprint(
                         [*graph, *(new for _, new in graph_givens)],
-                        as_inputs=[var for var, _ in data.values()],
+                        as_inputs={var: name for name, (var, _) in data.items()},
                     ),
                     repr(names),
                     _mode_key(mode, fuse=fuse),
@@ -851,7 +856,8 @@ class _CBuilder:
                 # all P columns in one batched backward pass rather than a
                 # scan over rows.
                 columns = jacobian(outputs[0], wrt, vectorize=True)  # type: ignore[no-untyped-call]
-                hessian = pt.stack(cast(list[TensorVar], columns), axis=1)
+                # Chunked, since clang refuses one Join of more than 256 inputs.
+                hessian = stack_columns(cast(list[TensorVar], columns))
             outputs = [hessian]
         with config.change_flags(gcc__cxxflags=nll_cxxflags(config.gcc__cxxflags)):
             self._fn = cast(

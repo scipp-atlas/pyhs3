@@ -50,38 +50,13 @@ import numpy as np
 import numpy.typing as npt
 import pytensor.tensor as pt
 
+from pyhs3.base import stack_scalars
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.typing.aliases import TensorVar
 
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
-
-#: Most scalars one ``MakeVector`` gathers. Its generated C code opens one
-#: nested block for each input, and clang refuses more than 256 nested
-#: brackets, so a channel with a few hundred parameters would not compile.
-_STACK_CHUNK = 128
-
-
-def stack_scalars(scalars: Sequence[TensorVar]) -> TensorVar:
-    """Stack 0-d tensors into a vector of shape ``(len(scalars),)``.
-
-    More than :data:`_STACK_CHUNK` scalars are stacked as the rows of a
-    ``(rows, _STACK_CHUNK)`` matrix (the last row padded with zeros) and
-    flattened. Concatenating chunked vectors instead would not help:
-    PyTensor rewrites a ``Join`` of ``MakeVector`` into a single
-    ``MakeVector``, but leaves a stack of rows (a 2-d ``Join``) alone.
-    """
-    n = len(scalars)
-    if n <= _STACK_CHUNK:
-        return cast(TensorVar, pt.stack(list(scalars)))
-    zero = pt.constant(0.0, dtype=scalars[0].dtype)
-    padded = [*scalars, *([zero] * (-n % _STACK_CHUNK))]
-    rows = [
-        pt.stack(padded[i : i + _STACK_CHUNK])
-        for i in range(0, len(padded), _STACK_CHUNK)
-    ]
-    return cast(TensorVar, pt.stack(rows).reshape((-1,))[:n])
 
 
 def padded_index(

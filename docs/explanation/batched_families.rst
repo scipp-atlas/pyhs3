@@ -186,6 +186,16 @@ Gaussian constraints are a handful of cheap scalar operations each, so
 stacking and splitting them costs more evaluation time on C than it saves,
 with no gain on JAX.
 
+The constraint terms of a likelihood need no split, since the likelihood only
+uses their sum. :class:`~pyhs3.Model` therefore evaluates the auxiliary
+distributions of one type whose inputs are all scalars, a likelihood's Gaussian
+constraints, say, as one term: the type's log-density on the stacked inputs,
+summed (see :attr:`Distribution.elementwise
+<pyhs3.distributions.Distribution.elementwise>` and
+:meth:`~pyhs3.distributions.Distribution.stacked_log_likelihood`). Without
+the split, the stacked term is a single expression whatever the number of
+constraints, and both the compile and the evaluation get faster.
+
 A distribution type of your own can still opt in (see
 :doc:`/defining_components`); measure the cold compile and the evaluation
 time on both backends for your workspaces before you do.

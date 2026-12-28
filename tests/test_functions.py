@@ -27,6 +27,7 @@ from pyhs3.functions import (
     GenericFunction,
     HistogramFunction,
     InterpolationFunction,
+    PolynomialFunction,
     ProcessNormalizationFunction,
     ProductFunction,
     SumFunction,
@@ -1315,11 +1316,65 @@ class TestRegisteredFunctions:
                 ProcessNormalizationFunction,
                 id="process_normalization_function",
             ),
+            pytest.param("polynomial", PolynomialFunction, id="polynomial_function"),
         ],
     )
     def test_registry_maps_to_correct_classes(self, func_type, expected_class):
         """Test that registry maps to correct function classes."""
         assert registered_functions[func_type] is expected_class
+
+
+class TestPolynomialFunction:
+    """Test PolynomialFunction, the HS3 v0.3 ``polynomial`` function."""
+
+    def test_round_trip(self):
+        """A function exported by ROOT dumps back to its input."""
+        config = {
+            "name": "fy",
+            "type": "polynomial",
+            "x": "y",
+            "coefficients": ["a0", "a1"],
+        }
+        func = Functions([config])["fy"]
+        assert isinstance(func, PolynomialFunction)
+        assert func.model_dump() == config
+        assert func.parameters == {"y", "a0", "a1"}
+
+    def test_spec_metadata(self):
+        """The type links to its section of the HS3 v0.3 standard."""
+        assert PolynomialFunction.hs3_since == "0.3"
+        assert PolynomialFunction.hs3_ref == "hs3.polynomial-function"
+
+    def test_matches_numpy_polyval(self):
+        """The value is sum_i a_i x^i, coefficients from a_0, without normalization."""
+        func = PolynomialFunction(
+            name="poly", x="x", coefficients=["a0", "a1", "a2", "a3"]
+        )
+        coefficients = np.array([0.5, -1.25, 2.0, 0.75])
+        # x has shape (5,); the coefficients are scalars broadcast over it.
+        x_values = np.array([-2.0, -0.5, 0.0, 1.0, 3.0])
+        x = pt.vector("x")
+        context = {"x": x} | {
+            f"a{i}": pt.constant(c) for i, c in enumerate(coefficients)
+        }
+        f = function([x], func.expression(context))
+        np.testing.assert_allclose(
+            f(x_values), np.polynomial.polynomial.polyval(x_values, coefficients)
+        )
+
+    def test_numeric_coefficients(self):
+        """Coefficients may be numbers as well as names."""
+        config = {
+            "name": "poly",
+            "type": "polynomial",
+            "x": "x",
+            "coefficients": [1.0, "a1", 3],
+        }
+        func = Functions([config])["poly"]
+        assert func.model_dump() == config
+        context = {"x": pt.constant(2.0), "a1": pt.constant(-0.5)} | func.constants
+        # 1 - 0.5 * 2 + 3 * 2**2 = 12
+        np.testing.assert_allclose(function([], func.expression(context))(), 12.0)
 
 
 class TestFunctions:

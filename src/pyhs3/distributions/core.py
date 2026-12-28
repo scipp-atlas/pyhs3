@@ -489,14 +489,24 @@ class Distribution(Evaluable, ABC):
         That needs an :attr:`elementwise` type, a scalar input for every field
         (no list-valued fields, no batched parameters), and no observable of
         ``context`` that normalizes the distribution, so that its
-        :meth:`log_expression` is its :meth:`log_likelihood`.
+        :meth:`log_expression` is its :meth:`log_likelihood` less, for a
+        variate with a range in ``context.normalization_ranges``, the log of
+        an analytic normalization integral (:meth:`_normalization_integral`).
         """
         if not self.elementwise:
             return False
         names = self._parameters.values()
         if any(context[name].ndim != 0 for name in names):
             return False
-        return not (self._normalizable and self._matching_observables(context))
+        # The range of a variate is a pair of scalars per member, which
+        # stacked_log_likelihood stacks like the fields; an observable is not.
+        ranges = context.normalization_ranges
+        return not self._normalizable or all(
+            name in ranges
+            and name not in context.observables
+            and self._normalization_integral(context, name, lower, upper) is not None
+            for name, lower, upper in self._matching_observables(context)
+        )
 
     @classmethod
     def stacked_log_likelihood(
@@ -509,12 +519,71 @@ class Distribution(Evaluable, ABC):
         elementwise, gives the ``(K,)`` log-likelihoods, summed to a scalar.
         The graph holds one evaluation of the class's math whatever ``K`` is.
         Every member must be :meth:`stackable` in ``context``.
+
+        The ``R`` members whose variate has a range in
+        ``context.normalization_ranges`` subtract the logs of their
+        normalization integrals, from one :meth:`_normalization_integral` of
+        the class on the ``(R,)`` stacks of their inputs and bounds.  Members
+        without a range take no part in it, so they subtract exactly 0.
+
+        Raises:
+            NotImplementedError: If a member's range is open on a side.
+        """
+        stand_in, stacked_context = cls._stand_in(members, context, "__stack__")
+        log_density = pt.sum(stand_in.log_likelihood(stacked_context))  # type: ignore[no-untyped-call]
+        # Ranged members grouped by the variate field their range is on.
+        # Members without a range are left out of the normalization rather
+        # than given the bounds (-inf, inf): their integral would be 1, but
+        # an infinite bound gives an infinite derivative of the standardized
+        # bound (e.g. in a Gaussian's sigma), and 0 * inf a NaN gradient.
+        ranged: dict[str, list[tuple[Self, TensorVar, TensorVar]]] = {}
+        for member in members:
+            matching = (
+                member._matching_observables(context)  # pylint: disable=protected-access
+                if member._normalizable  # pylint: disable=protected-access
+                else []
+            )
+            for name, lower, upper in matching:
+                require_finite_bounds(member.name, name, lower, upper)
+                field_name = next(
+                    f
+                    for f in member.variates
+                    if member._parameters[f] == name  # pylint: disable=protected-access
+                )
+                ranged.setdefault(field_name, []).append((member, lower, upper))
+        for field_name, entries in ranged.items():
+            norm_in, norm_context = cls._stand_in(
+                [member for member, _, _ in entries], context, "__stack_norm__"
+            )
+            # (1, R) for the (R,) stack of the ranged members' variates: the
+            # integral substitutes each bound into the variate as a list of one.
+            # stackable() made sure the integral is analytic, so not None.
+            integral = cast(
+                TensorVar,
+                norm_in._normalization_integral(  # pylint: disable=protected-access
+                    norm_context,
+                    norm_in._parameters[field_name],  # pylint: disable=protected-access
+                    stack_scalars([lower for _, lower, _ in entries]),
+                    stack_scalars([upper for _, _, upper in entries]),
+                ),
+            )
+            log_density = log_density - pt.sum(pt.log(integral))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, log_density)
+
+    @classmethod
+    def _stand_in(
+        cls, members: Sequence[Self], context: Context, prefix: str
+    ) -> tuple[Self, Context]:
+        """An instance whose every field names the ``(K,)`` stack of the members' inputs.
+
+        Returns the stand-in and a copy of ``context`` that holds the stacks
+        under names starting with ``prefix``.
         """
         first = members[0]
         stacked_context = context.copy()
         fields = first.model_dump()
         for key in first._parameters:  # pylint: disable=protected-access
-            placeholder = f"__stack__{first.name}__{key}"
+            placeholder = f"{prefix}{first.name}__{key}"
             stacked_context.add_parameter(
                 placeholder,
                 stack_scalars(
@@ -522,9 +591,8 @@ class Distribution(Evaluable, ABC):
                 ),
             )
             fields[key] = placeholder
-        fields["name"] = f"__stack__{first.name}"
-        stand_in = cls.model_validate(fields)
-        return cast(TensorVar, pt.sum(stand_in.log_likelihood(stacked_context)))  # type: ignore[no-untyped-call]
+        fields["name"] = f"{prefix}{first.name}"
+        return cls.model_validate(fields), stacked_context
 
     def log_prob_terms(
         self,

@@ -13,7 +13,9 @@ from typing import Any
 import numpy as np
 import pytensor
 import pytest
-from pytensor.graph.traversal import explicit_graph_inputs
+from pytensor.graph.traversal import applys_between, explicit_graph_inputs
+from pytensor.scalar.math import Erfc
+from pytensor.tensor.elemwise import Elemwise
 from scipy import stats
 
 from pyhs3 import Workspace
@@ -187,3 +189,121 @@ class TestNormalizationRangeFromAnalysisDomainsIssue495:
         assert model.normalization_ranges == {}
         got = model.logpdf_unsafe("aux", nom_a=0.1, a=0.3)
         np.testing.assert_allclose(got, stats.norm.logpdf(0.1, loc=0.3), rtol=1e-10)
+
+
+def _workspace_with_constraints(n: int) -> Workspace:
+    """A Gaussian channel in ``x_obs`` with ``n`` Gaussian constraints.
+
+    Constraint ``i`` is on ``alpha_i`` with the const global observable
+    ``nom_i``, whose analysis domain axis is [-5, 5], as for the Gaussian
+    constraints of a HistFactory workspace exported by ROOT.
+    """
+    return Workspace(
+        metadata={"hs3_version": "0.3"},
+        distributions=[
+            {
+                "name": "gauss1",
+                "type": "gaussian_dist",
+                "x": "x_obs",
+                "mean": "mean",
+                "sigma": 1.0,
+            },
+            *(
+                {
+                    "name": f"constraint_{i}",
+                    "type": "gaussian_dist",
+                    "x": f"nom_{i}",
+                    "mean": f"alpha_{i}",
+                    "sigma": 1.0,
+                }
+                for i in range(n)
+            ),
+        ],
+        domains=[
+            {
+                "name": "main",
+                "type": "product_domain",
+                "axes": [
+                    {"name": "mean", "min": -10.0, "max": 10.0},
+                    *(
+                        {"name": f"{prefix}_{i}", "min": -5.0, "max": 5.0}
+                        for i in range(n)
+                        for prefix in ("alpha", "nom")
+                    ),
+                ],
+            }
+        ],
+        data=[
+            {
+                "name": "data1",
+                "type": "unbinned",
+                "axes": [{"name": "x_obs", "min": -10.0, "max": 10.0}],
+                "entries": [[1.0], [2.0]],
+            }
+        ],
+        likelihoods=[
+            {
+                "name": "L",
+                "distributions": ["gauss1"],
+                "data": ["data1"],
+                "aux_distributions": [f"constraint_{i}" for i in range(n)],
+            }
+        ],
+        analyses=[{"name": "A", "likelihood": "L", "domains": ["main"], "init": "p"}],
+        parameter_points=[
+            {
+                "name": "p",
+                "parameters": [
+                    {"name": "mean", "value": 2.0},
+                    *(
+                        param
+                        for i in range(n)
+                        for param in (
+                            {"name": f"alpha_{i}", "value": 0.0},
+                            {"name": f"nom_{i}", "value": 0.0, "const": True},
+                        )
+                    ),
+                ],
+            }
+        ],
+    )
+
+
+def _erfc_nodes(output: Any) -> int:
+    """Number of elementwise ``erfc`` operations in ``output``'s graph."""
+    return sum(
+        isinstance(node.op, Elemwise) and isinstance(node.op.scalar_op, Erfc)
+        for node in applys_between(list(explicit_graph_inputs([output])), [output])
+    )
+
+
+class TestRangedConstraintsStackIssue495:
+    """Gaussian constraints truncated to their domain ranges sum from one evaluation."""
+
+    def test_constraint_graph_does_not_grow_with_the_number_of_constraints(self):
+        """2 or 148 ranged constraints hold the same number of erfc operations:
+        those of the channel's normalization and of one stacked normalization."""
+        small = _workspace_with_constraints(2).model("A", progress=False)
+        large = _workspace_with_constraints(148).model("A", progress=False)
+        assert _erfc_nodes(small.log_prob) == _erfc_nodes(large.log_prob)
+
+    def test_log_prob_includes_every_truncated_constraint(self):
+        n = 148
+        model = _workspace_with_constraints(n).model("A", progress=False)
+        rng = np.random.default_rng(495)
+        alphas = rng.uniform(-1.0, 1.0, size=n)
+        inputs = list(explicit_graph_inputs([model.log_prob]))
+        values = {
+            "mean": 2.0,
+            "x_obs": np.array([1.0, 2.0]),
+            **{f"alpha_{i}": alpha for i, alpha in enumerate(alphas)},
+        }
+        got = pytensor.function(inputs, model.log_prob)(
+            *(values[var.name] for var in inputs)
+        )
+        expected = (
+            stats.norm.logpdf([1.0, 2.0], loc=2.0).sum()
+            - np.log(stats.norm.cdf(10.0, loc=2.0) - stats.norm.cdf(-10.0, loc=2.0)) * 2
+            + sum(_truncnorm_logpdf(0.0, alpha, -5.0, 5.0) for alpha in alphas)
+        )
+        np.testing.assert_allclose(got, expected, rtol=1e-10)

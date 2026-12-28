@@ -79,6 +79,29 @@ class GenericDist(GenericExpressionMixin, Distribution):
         return self._eval_expression(context)
 
 
+def polynomial(x: TensorVar, coefficients: list[TensorVar]) -> TensorVar:
+    r"""
+    Build the polynomial :math:`\sum_{i=0}^n a_i x^i` of ``x``.
+
+    Shared by :class:`PolynomialDist` and
+    :class:`~pyhs3.functions.standard.PolynomialFunction`, which differ only in
+    whether the result is normalized.
+
+    Args:
+        x: The variable, of any shape; the scalar coefficients broadcast over it.
+        coefficients: The coefficients :math:`a_0, a_1, \ldots`, from :math:`a_0`.
+
+    Returns:
+        TensorVar: The polynomial, with the shape of ``x``.
+    """
+    # Build polynomial: sum(a_i * x^i)
+    result = pt.constant(0.0)
+    for i, coef in enumerate(coefficients):
+        result = result + coef if i == 0 else result + coef * x**i  # a_i * x^i
+
+    return cast(TensorVar, result)
+
+
 class PolynomialDist(Distribution):
     r"""
     Polynomial probability distribution.
@@ -132,14 +155,7 @@ class PolynomialDist(Distribution):
             pytensor.tensor.variable.TensorVariable: Symbolic representation of polynomial PDF.
         """
         x = context[self._parameters["x"]]
-
-        # Build polynomial: sum(a_i * x^i)
-        result = pt.constant(0.0)
-        processed_coefficients = self.get_parameter_list(context, "coefficients")
-        for i, coef in enumerate(processed_coefficients):
-            result = result + coef if i == 0 else result + coef * x**i  # a_i * x^i
-
-        return cast(TensorVar, result)
+        return polynomial(x, self.get_parameter_list(context, "coefficients"))
 
 
 class ChebychevDist(Distribution):

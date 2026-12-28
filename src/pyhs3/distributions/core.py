@@ -96,8 +96,7 @@ class Distribution(Evaluable, ABC):
 
     #: Whether :meth:`log_likelihood` is elementwise in every field: given a
     #: stack of several instances' scalar inputs in place of each field, it
-    #: returns their log-likelihoods stacked the same way.  Instances of such a
-    #: type can be summed from one evaluation (see :meth:`stacked_log_likelihood`).
+    #: returns their log-likelihoods stacked the same way.
     elementwise: ClassVar[bool] = False
 
     def structural_key(self) -> str:
@@ -481,29 +480,12 @@ class Distribution(Evaluable, ABC):
     def stacked_log_likelihood(
         cls, members: Sequence[Self], context: Context
     ) -> TensorVar:
-        """The sum of the members' log-likelihoods, from one evaluation on stacked inputs.
+        """Sum the members' scalar log-likelihoods.
 
-        Each field is replaced by the ``(K,)`` stack of the ``K`` members'
-        inputs for it, and one :meth:`log_likelihood` of the class, which is
-        elementwise, gives the ``(K,)`` log-likelihoods, summed to a scalar.
-        The graph holds one evaluation of the class's math whatever ``K`` is.
         Every member must be :meth:`stackable` in ``context``.
         """
-        first = members[0]
-        stacked_context = context.copy()
-        fields = first.model_dump()
-        for key in first._parameters:  # pylint: disable=protected-access
-            placeholder = f"__stack__{first.name}__{key}"
-            stacked_context.add_parameter(
-                placeholder,
-                stack_scalars(
-                    [context[m._parameters[key]] for m in members]  # pylint: disable=protected-access
-                ),
-            )
-            fields[key] = placeholder
-        fields["name"] = f"__stack__{first.name}"
-        stand_in = cls.model_validate(fields)
-        return cast(TensorVar, pt.sum(stand_in.log_likelihood(stacked_context)))  # type: ignore[no-untyped-call]
+        terms = [member.log_likelihood(context) for member in members]
+        return cast(TensorVar, stack_scalars(terms).sum())
 
     def log_prob_terms(
         self,

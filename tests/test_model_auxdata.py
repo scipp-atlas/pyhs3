@@ -890,3 +890,16 @@ class TestSampleErrors:
                 mu=1.0,
                 alpha=-0.5,
             )
+
+
+def test_equal_literal_observations_can_be_swapped_independently():
+    constraints = [
+        {"name": name, "type": "gaussian_dist", "x": 0.0, "mean": "alpha", "sigma": 1.0}
+        for name in ("first", "second")
+    ]
+    model = hs3_model([normsys()], aux=constraints, parameters={"alpha": 0.0})
+    assert set(model.auxdata) == {"first", "second"}
+    nll = model.compile_nll(auxdata_inputs=True)
+    x = nll.initial
+    swapped = nll.value(x, data={"first": np.asarray(1.0), "second": np.asarray(2.0)})
+    assert swapped - nll.value(x) == pytest.approx(2.5)

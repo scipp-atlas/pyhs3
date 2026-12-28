@@ -224,6 +224,35 @@ class Distribution(Evaluable, ABC):
         lower_val = substitute_variable(expr, leaf, lower_t)
         return cast(TensorVar, upper_val - lower_val)
 
+    def _resolved_bounds(self, context: Context) -> tuple[TensorVar, TensorVar]:
+        """
+        ``(lower, upper)`` domain bounds of ``x``.
+
+        Bounds come from the observable domain of ``x`` in the context, for
+        a distribution whose density is defined through the domain of its
+        variable ``x`` (e.g. ``uniform_dist``, ``chebychev_dist``).
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables).
+
+        Returns:
+            The ``(lower, upper)`` bounds of ``x``.
+
+        Raises:
+            ValueError: If ``x`` has no observable/domain bounds.
+        """
+        name = self._parameters["x"]
+        bounds = context.observables.get(name)
+        if bounds is None:
+            msg = (
+                f"{self.type} {self.name!r} requires domain/observable bounds "
+                f"for {name!r}, but none were found in the context. "
+                f"Provide the observable range via the model's domain "
+                f"(e.g. observables={{{name!r}: (lower, upper)}})."
+            )
+            raise ValueError(msg)
+        return bounds
+
     def _depends_on_observable(
         self, context: Context, observable_name: str, fields: Sequence[str]
     ) -> bool:

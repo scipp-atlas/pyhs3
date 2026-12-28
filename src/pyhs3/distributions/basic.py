@@ -49,6 +49,7 @@ class GaussianDist(SampleableDistribution):
     """
 
     elementwise: ClassVar[bool] = True
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     hs3_since = "0.2"
     hs3_ref = "hs3.gaussiannormal-distribution"

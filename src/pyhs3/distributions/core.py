@@ -100,6 +100,15 @@ class Distribution(Evaluable, ABC):
     #: type can be summed from one evaluation (see :meth:`stacked_log_likelihood`).
     elementwise: ClassVar[bool] = False
 
+    #: Names of the fields that hold the variates of the distribution, e.g.
+    #: ``("x",)`` for ``gaussian_dist``, whose ``mean`` and ``sigma`` are
+    #: parameters.  Empty when pyhs3 does not know them; such a distribution
+    #: is normalized over observables only.  A variate with no data axis is
+    #: normalized over the range
+    #: :attr:`~pyhs3.context.Context.normalization_ranges` gives it
+    #: (HS3 v0.3 section 2.1, "Normalization range").
+    variates: ClassVar[tuple[str, ...]] = ()
+
     def structural_key(self) -> str:
         """Identity of this distribution's expression, independent of its name.
 
@@ -287,6 +296,9 @@ class Distribution(Evaluable, ABC):
         that reaches the density only through a function still counts. The
         ancestors are collected once for all observables.
 
+        A variate of the distribution (see :attr:`variates`) that is not an
+        observable matches with its range in ``context.normalization_ranges``.
+
         Shared by _apply_normalization() and log_expression() so both agree on
         whether any normalization applies without duplicating the matching logic.
 
@@ -311,6 +323,15 @@ class Distribution(Evaluable, ABC):
         if indirect:
             found = self._upstream_among(context, self.parameters, set(indirect))
             direct += [indirect[leaf] for leaf in found]
+        # A variate with no data axis takes its range from the analysis
+        # domains; the ranges of names that are not variates do not enter.
+        ranges = context.normalization_ranges
+        matched = {name for name, _ in direct}
+        direct += [
+            (name, ranges[name])
+            for name in (self._parameters[field] for field in self.variates)
+            if name in ranges and name not in matched
+        ]
         return [(name, lower, upper) for name, (lower, upper) in direct]
 
     def _normalization_integral_for(
@@ -719,6 +740,13 @@ class BatchableDistribution(Distribution, ABC):
                     shared_ndim = max(shared_ndim, tensor.ndim)
                 else:
                     differing[key] = names
+        # A stacked variate has no name in context.normalization_ranges, so
+        # the stand-in would drop the members' ranges from their normalization.
+        ranges = context.normalization_ranges
+        if reason is None and any(
+            name in ranges for key in first.variates for name in differing.get(key, ())
+        ):
+            reason = "a variate has a normalization range from the domains"
         if reason is not None:
             for member in members:
                 log.debug(

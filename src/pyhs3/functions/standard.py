@@ -977,7 +977,7 @@ class DerivativeFunction(Function):
     entity referencing it receives; for a distribution this is its density,
     normalized over the observables of the model.
 
-    pyhs3 differentiates the graph exactly (:func:`pytensor.gradient.grad`,
+    pyhs3 differentiates the graph exactly (``pytensor.gradient.grad``,
     applied ``order`` times), so ``eps``, the finite-difference step of
     RooFit's numerical derivative, is kept for serialization only and does not
     enter the value.

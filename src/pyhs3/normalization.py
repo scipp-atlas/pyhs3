@@ -11,7 +11,7 @@ from typing import Any, cast
 import numpy as np
 import pytensor.tensor as pt
 from pytensor.graph.basic import Variable
-from pytensor.graph.replace import graph_replace
+from pytensor.graph.replace import graph_replace, vectorize_graph
 from pytensor.graph.traversal import io_toposort
 from pytensor.tensor.variable import TensorConstant
 
@@ -151,7 +151,9 @@ def gauss_legendre_integral(
         expression: The PyTensor expression to integrate
         variable: The 1-D leaf tensor to integrate over (not an ExpandDims view).
             Passing the leaf means graph_replace propagates the substitution through
-            any ExpandDims(variable) views present in the expression.
+            any ExpandDims(variable) views present in the expression.  A scalar
+            (0-D) variable is integrated out of an expression of any shape
+            ``S``, and the integral then has shape ``S``.
         lower: Lower bound :math:`a` (PyTensor expression)
         upper: Upper bound :math:`b` (PyTensor expression)
 
@@ -164,14 +166,30 @@ def gauss_legendre_integral(
     # Quadrature nodes mapped to [lower, upper]: shape (64,)
     x_points = half_width * _GL_NODES_T + midpoint
 
-    # Substitute the leaf with the (64,) quadrature points.  Any ExpandDims(variable)
-    # views inside expression inherit the substitution and become (64, 1), so f_vals
-    # may be (64,) or (64, ...).  Use strict=False so that constant integrands
-    # (not depending on variable at all) are returned unchanged rather than raising.
-    f_vals = cast(
-        TensorVar,
-        graph_replace(expression, replace=[(variable, x_points)], strict=False),
-    )
+    if variable.ndim == 0:
+        # Vectorize the graph over the (64,) points: the points become a new
+        # leading batch axis of every node that depends on the scalar, so for
+        # an expression of shape S, f_vals has shape (64, *S).  graph_replace
+        # would keep the scalar output types, and substitute_variable cannot
+        # rebuild ops fixed to a scalar input (the DimShuffle that broadcasts
+        # it against a vector).  An integrand without the variable is constant
+        # over the range and gets a length-1 leading axis instead, which
+        # broadcasts against the weights.
+        f_vals = cast(
+            TensorVar, vectorize_graph(expression, replace={variable: x_points})
+        )
+        if f_vals is expression:
+            f_vals = cast(TensorVar, pt.expand_dims(expression, 0))
+    else:
+        # Substitute the leaf with the (64,) quadrature points.  Any
+        # ExpandDims(variable) views inside expression inherit the substitution
+        # and become (64, 1), so f_vals may be (64,) or (64, ...).  Use
+        # strict=False so that constant integrands (not depending on variable at
+        # all) are returned unchanged rather than raising.
+        f_vals = cast(
+            TensorVar,
+            graph_replace(expression, replace=[(variable, x_points)], strict=False),
+        )
     weights = _GL_WEIGHTS_T.reshape((-1,) + (1,) * (f_vals.ndim - 1))  # type: ignore[no-untyped-call]
     integral = half_width * pt.sum(weights * f_vals, axis=0)  # type: ignore[no-untyped-call]
 

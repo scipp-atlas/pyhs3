@@ -122,6 +122,41 @@ class TestGaussLegendreIntegral:
         expected_c_neg2 = (1 - np.exp(-2.0)) / 2.0
         assert np.isclose(result_c_neg2, expected_c_neg2, rtol=1e-10)
 
+    def test_scalar_variable(self):
+        """∫exp(c*s) ds over [0,1] for a scalar s, = (exp(c) - 1)/c."""
+        s = pt.scalar("s")
+        c = pt.scalar("c")
+        integral = gauss_legendre_integral(
+            pt.exp(c * s), s, pt.constant(0.0), pt.constant(1.0)
+        )
+        assert integral.ndim == 0
+        result = function([c], integral)(-2.0)
+        np.testing.assert_allclose(result, (np.exp(-2.0) - 1.0) / -2.0, rtol=1e-12)
+
+    def test_scalar_variable_keeps_the_axes_of_the_integrand(self):
+        """Integrating a scalar out of a (N,) expression leaves shape (N,)."""
+        s = pt.scalar("s")
+        events = pt.vector("events")
+        # (N,): one integral over s per entry of events
+        expr = pt.exp(-0.5 * (events - s) ** 2)
+        integral = gauss_legendre_integral(expr, s, pt.constant(-1.0), pt.constant(2.0))
+        assert integral.ndim == 1
+
+        values = np.array([0.0, 0.5, 3.0])
+        result = function([events], integral)(values)
+        expected = np.sqrt(2 * np.pi) * (
+            stats.norm.cdf(2.0 - values) - stats.norm.cdf(-1.0 - values)
+        )
+        np.testing.assert_allclose(result, expected, rtol=1e-12)
+
+    def test_scalar_variable_absent_from_integrand(self):
+        """∫c ds over [1,4] for an integrand without s, = 3c."""
+        s = pt.scalar("s")
+        c = pt.scalar("c")
+        integral = gauss_legendre_integral(c, s, pt.constant(1.0), pt.constant(4.0))
+        assert integral.ndim == 0
+        np.testing.assert_allclose(function([c], integral)(2.5), 7.5, rtol=1e-12)
+
 
 class TestDistributionNormalization:
     """Tests for distribution normalization."""

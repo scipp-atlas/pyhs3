@@ -317,71 +317,101 @@ class NormSysModifier(InterpolatedModifier):
 
 
 class HistoSysModifier(InterpolatedModifier):
-    """Additive correlated shape systematic modifier.
+    r"""Correlated shape systematic modifier, with hi/lo interpolation bin by bin.
 
-    Its interpolation must have type ``add``: HS3 v0.3 also defines a
-    ``histosys`` of type ``mult``, a multiplicative modifier, which pyhs3 does
-    not implement.
+    HS3 v0.3, HistFactory
+    (https://hep-statistics-serialization-standard.github.io/chapters/3.3_histfactory/#sec:histfactory):
+    in each bin :math:`i` the modifier "is the response function :math:`I`
+    for the triplet :math:`(y_-, y_0, y_+) = (\texttt{lo}_i, y_{s,i},
+    \texttt{hi}_i)`", and "a response with ``type="add"`` on a ``histosys``
+    modifier is an additive modifier :math:`\delta = I` and a response with
+    ``type="mult"`` a multiplicative modifier :math:`\kappa = I`". Which of
+    the two it is follows the type of :attr:`effective_interpolation`.
+
+    For ``mult``, :math:`I` is anchored at :math:`I(\pm 1) = y_\pm / y_0`,
+    which is undefined in a bin with :math:`y_0 = 0`. The spec gives no rule
+    for such a bin, and ROOT's ``PiecewiseInterpolation`` evaluates it to NaN
+    away from :math:`\alpha = 0`; pyhs3 takes :math:`\kappa = 1` there (see
+    :meth:`response`).
     """
 
     hs3_since = "0.2"
 
     type: Literal["histosys"] = "histosys"
+    # Unused: is_additive and is_multiplicative follow the interpolation's type.
     application: Literal["additive"] = Field("additive", exclude=True)
     data: HistoSysData
+
+    @property
+    def is_multiplicative(self) -> bool:
+        """Whether the interpolation that applies has type ``mult`` (:math:`\\kappa = I`)."""
+        return not self.effective_interpolation.is_additive
+
+    @property
+    def is_additive(self) -> bool:
+        """Whether the interpolation that applies has type ``add`` (:math:`\\delta = I`)."""
+        return self.effective_interpolation.is_additive
 
     def expression(self, context: Context) -> TensorVar:
         """Return the histosys parameter value for dependency graph evaluation.
 
-        For histosys modifiers, the actual additive variation calculation happens in apply()
-        since it depends on the nominal rates. This method returns just the parameter value
-        for the dependency graph to track parameter dependencies correctly.
+        For histosys modifiers, the actual variation calculation happens in
+        response() since it depends on the nominal rates. This method returns
+        just the parameter value for the dependency graph to track parameter
+        dependencies correctly.
         """
         return context[self.parameter]
 
-    def resolve_interpolation(
-        self, default: interpolations.Interpolation | None
-    ) -> interpolations.Interpolation:
-        """Take the channel's default, refusing an interpolation of type ``mult``.
+    def response(self, context: Context, nominal: TensorVar) -> TensorVar:
+        r"""The response :math:`I` in each bin: :math:`\delta` for ``add``, :math:`\kappa` for ``mult``.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+            nominal: The sample's nominal contents :math:`y_{s,i}`, shape (B,).
 
         Returns:
-            The interpolation that applies, :attr:`effective_interpolation`.
+            :math:`I` for ``(lo_i, nominal_i, hi_i)``, shape (B,) (or the
+            broadcast shape with a non-scalar parameter).
 
-        Raises:
-            ValueError: If neither this modifier nor its channel gives an
-                interpolation.
-            NotImplementedError: If the interpolation that applies, its own or
-                the channel's, has type ``mult``.
-        """
-        interpolation = super().resolve_interpolation(default)
-        if not interpolation.is_additive:
-            msg = (
-                f"histosys modifier {self.label} has an interpolation of type "
-                "'mult', a multiplicative histosys, which pyhs3 does not implement"
-            )
-            raise NotImplementedError(msg)
-        return interpolation
-
-    def apply(self, context: Context, rates: TensorVar) -> TensorVar:
-        """Apply histosys (additive systematic) modifier.
-
-        ``rates`` is the sample's nominal, shape (B,); the variation in each
-        bin is the response :math:`I` for ``(lo_i, rates_i, hi_i)``.
+        In a bin with ``nominal_i = 0`` a ``mult`` response is 1: the ratios
+        ``hi_i / nominal_i`` and ``lo_i / nominal_i`` it is anchored at are
+        undefined there, and 1 leaves the bin's other modifiers as they are.
         """
         alpha = context[self.parameter]
+        interpolation = self.effective_interpolation
 
         # Get hi/lo absolute values, shape (B,)
         hi_absolute = pt.as_tensor_variable(self.data.hi.contents)
         lo_absolute = pt.as_tensor_variable(self.data.lo.contents)
 
-        variation = self.effective_interpolation.response(
-            alpha, rates, hi_absolute, lo_absolute
+        if interpolation.is_additive:
+            return interpolation.response(alpha, nominal, hi_absolute, lo_absolute)
+        # In a bin with y_0 = 0, the triplet (1, 1, 1) gives ratios 1, for
+        # which every mult response is 1. Replacing all three, not only the
+        # ratio, keeps hi / 0 out of the graph, so neither the value nor a
+        # gradient through the unselected branch of the switch is NaN.
+        empty = pt.eq(nominal, 0.0)
+        return interpolation.response(
+            alpha,
+            pt.switch(empty, 1.0, nominal),
+            pt.switch(empty, 1.0, hi_absolute),
+            pt.switch(empty, 1.0, lo_absolute),
         )
 
-        return cast("TensorVar", rates + variation)
+    def apply(self, context: Context, rates: TensorVar) -> TensorVar:
+        """Apply the histosys modifier to the sample's nominal.
+
+        ``rates`` is the sample's nominal, shape (B,): the result is
+        ``rates + I`` for ``add`` and ``rates * I`` for ``mult``, with
+        :math:`I` from :meth:`response`.
+        """
+        variation = self.response(context, rates)
+        if self.is_additive:
+            return cast("TensorVar", rates + variation)
+        return cast("TensorVar", rates * variation)
 
     def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
-        """Register the per-bin variation of the sample's nominal."""
+        """Register the per-bin response to the sample's nominal."""
         kernel.add_histosys(
             sample,
             self.parameter,

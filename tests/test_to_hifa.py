@@ -1334,6 +1334,12 @@ class TestModifierSettings:
                 {"type": "add", "in": "poly1", "out": "poly1"},
                 id="add-poly1-poly1",
             ),
+            # pyhf's histosys is additive only: no code gives a multiplicative one.
+            pytest.param(
+                HISTOSYS,
+                {"type": "mult", "in": "poly6", "out": "exp"},
+                id="histosys-mult",
+            ),
         ],
     )
     def test_interpolation_without_pyhf_code_raises(self, modifier, interpolation):

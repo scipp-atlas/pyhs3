@@ -65,3 +65,45 @@ def test_does_not_retry_a_missing_file(monkeypatch, calls):
         skhep_data.data_path("nope.json")
     assert len(attempts) == 1
     assert calls == []
+
+
+def test_download_all_fetches_every_file(monkeypatch):
+    monkeypatch.setattr(skhep_data, "data_path", lambda name: f"/cache/{name}")
+
+    assert skhep_data.download_all() == [f"/cache/{f}" for f in skhep_data.FILES]
+
+
+class Options:
+    """A stand-in for pytest.Config that answers getoption from a dict."""
+
+    def __init__(self, **options):
+        self.options = options
+
+    def getoption(self, name, default=None):
+        return self.options.get(name, default)
+
+
+@pytest.fixture
+def downloads(monkeypatch):
+    """Count download_all calls instead of downloading."""
+    count: list[None] = []
+    monkeypatch.setattr(skhep_data, "download_all", lambda: count.append(None))
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    return count
+
+
+def test_controller_downloads_before_starting_workers(downloads):
+    skhep_data.download_before_workers(Options(dist="worksteal"))
+    assert len(downloads) == 1
+
+
+def test_worker_does_not_download(monkeypatch, downloads):
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    skhep_data.download_before_workers(Options(dist="worksteal"))
+    assert downloads == []
+
+
+@pytest.mark.parametrize("options", [{}, {"dist": "no"}])
+def test_single_process_run_downloads_lazily(downloads, options):
+    skhep_data.download_before_workers(Options(**options))
+    assert downloads == []

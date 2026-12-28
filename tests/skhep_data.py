@@ -6,12 +6,18 @@ GitHub answers shared CI runners with HTTP 503 when it throttles them, so a
 single attempt fails a test for a reason unrelated to pyhs3.  Run as a
 script, this module downloads every file the tests use; CI does so before the
 tests start.
+
+Under pytest-xdist, workers that download the same file at once race on its
+rename into the cache, which fails on Windows.  ``download_before_workers``
+lets the controller download every file before any worker starts.
 """
 
 from __future__ import annotations
 
+import os
 import time
 
+import pytest
 import requests
 import skhep_testdata
 
@@ -40,6 +46,24 @@ def data_path(name: str) -> str:
     return str(skhep_testdata.data_path(name))
 
 
+def download_all() -> list[str]:
+    """Download every file the tests use and return their local paths."""
+    return [data_path(file) for file in FILES]
+
+
+def download_before_workers(config: pytest.Config) -> None:
+    """Download every file in the xdist controller, before workers start.
+
+    A single-process run, or an xdist worker, downloads lazily instead, so a
+    run that needs none of the files does not need the network.
+    """
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    if config.getoption("dist", "no") == "no":
+        return
+    download_all()
+
+
 if __name__ == "__main__":
-    for file in FILES:
-        print(data_path(file))
+    for path in download_all():
+        print(path)

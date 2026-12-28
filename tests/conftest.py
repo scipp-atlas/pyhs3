@@ -7,6 +7,7 @@ from functools import partial
 from shutil import copytree as _copytree
 
 import pytest
+import skhep_data
 
 # ignore specific files from being collected
 collect_ignore = ["test_pdf/rf501_simultaneouspdf.py"]
@@ -25,6 +26,11 @@ def pytest_addoption(parser):
         default=False,
         help="run tests requiring pydot",
     )
+
+
+def pytest_sessionstart(session):
+    """Download the scikit-hep-testdata files before xdist starts workers."""
+    skhep_data.download_before_workers(session.config)
 
 
 def pytest_collection_modifyitems(config, items):

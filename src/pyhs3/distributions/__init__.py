@@ -66,6 +66,7 @@ AsymmetricCrystalBallDist = physics.AsymmetricCrystalBallDist
 ArgusDist = physics.ArgusDist
 BukinDist = physics.BukinDist
 RelativisticBreitWignerDist = physics.RelativisticBreitWignerDist
+DecayDist = physics.DecayDist
 
 # CMS-specific distributions
 FastVerticalInterpHistPdf2Dist = cms.FastVerticalInterpHistPdf2Dist
@@ -83,6 +84,7 @@ __all__ = [
     "BukinDist",
     "CombinedDist",
     "CrystalBallDist",
+    "DecayDist",
     "Distribution",
     "Distributions",
     "ExponentialDist",

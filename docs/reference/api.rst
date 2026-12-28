@@ -125,6 +125,7 @@ Distributions
    LandauDist
    MixtureDist
    ProductDist
+   EfficiencyProductDist
    CombinedDist
    composite.CombinedDistComponent
    ArrayDist

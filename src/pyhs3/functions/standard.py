@@ -1031,7 +1031,7 @@ class GaussModelFunction(Function, ResolutionModel):
 
     the flipped basis gives :math:`(B_- * R)(u) = (B_+ * R)(-u)`, as
     :math:`R` is symmetric about :math:`\mu`, and the double-sided basis gives
-    their sum. This is twice what RooFit's ``RooGaussModel`` returns before
+    their sum. This is half what RooFit's ``RooGaussModel`` returns before
     normalization, a constant factor that the normalization of the
     ``decay_dist`` removes.
 

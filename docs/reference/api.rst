@@ -94,6 +94,7 @@ Functions
    SumFunction
    GenericFunction
    InterpolationFunction
+   PolynomialFunction
    HistFactoryFunction
    HistogramFunction
    IntegralFunction

@@ -28,6 +28,7 @@ from pyhs3.context import Context
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histogram import HistogramData
+from pyhs3.distributions.mathematical import polynomial
 from pyhs3.domains import ProductDomain
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.generic_parse import GenericExpressionMixin
@@ -220,6 +221,48 @@ class GenericFunction(GenericExpressionMixin, Function):
             TensorVar: PyTensor expression representing the parsed mathematical expression.
         """
         return self._eval_expression(context)
+
+
+class PolynomialFunction(Function):
+    r"""
+    Polynomial function.
+
+    Evaluates the polynomial of the HS3 ``polynomial`` function, the
+    :class:`~pyhs3.distributions.mathematical.PolynomialDist` formula without
+    normalization:
+
+    .. math::
+
+        f(x; a_0, a_1, \ldots, a_n) = \sum_{i=0}^n a_i x^i
+
+    Parameters:
+        x: Input variable name.
+        coefficients: Coefficients :math:`a_0, a_1, \ldots`, starting from
+            :math:`a_0`, each a parameter name or a number.
+
+    ROOT Reference:
+        :root:`RooPolyVar`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.polynomial-function"
+
+    type: Literal["polynomial"] = Field(default="polynomial", repr=False)
+    x: str | float | int = Field(..., repr=False)
+    coefficients: list[str | float | int] = Field(..., repr=False)
+
+    def _expression(self, context: Context) -> TensorVar:
+        """
+        Evaluate the polynomial function.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+
+        Returns:
+            TensorVar: PyTensor expression of the polynomial, with the shape of ``x``.
+        """
+        x = context[self._parameters["x"]]
+        return polynomial(x, self.get_parameter_list(context, "coefficients"))
 
 
 class InterpolationFunction(BatchableFunction):
@@ -1145,6 +1188,7 @@ functions: dict[str, type[Function]] = {
     "CMS::process_normalization": ProcessNormalizationFunction,
     "CMS::asympow": CMSAsymPowFunction,
     "roorecursivefraction_dist": RooRecursiveFractionFunction,
+    "polynomial": PolynomialFunction,
     "histfactory": HistFactoryFunction,
     "integral": IntegralFunction,
 }

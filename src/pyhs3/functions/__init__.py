@@ -24,6 +24,7 @@ SumFunction = standard.SumFunction
 ProductFunction = standard.ProductFunction
 GenericFunction = standard.GenericFunction
 InterpolationFunction = standard.InterpolationFunction
+PolynomialFunction = standard.PolynomialFunction
 ProcessNormalizationFunction = standard.ProcessNormalizationFunction
 CMSAsymPowFunction = standard.CMSAsymPowFunction
 HistogramFunction = standard.HistogramFunction

@@ -1939,15 +1939,28 @@ class TestChannelDefaultInterpolation:
         np.testing.assert_allclose(exp, np.array([10.0, 20.0]) * 1.2**2, rtol=1e-12)
         np.testing.assert_allclose(lin, np.array([10.0, 20.0]) * 1.4, rtol=1e-12)
 
-    def test_own_mult_interpolation_on_histosys_is_not_implemented(self):
-        """A multiplicative histosys is valid HS3 v0.3 that pyhs3 does not evaluate."""
-        with pytest.raises(NotImplementedError, match="multiplicative histosys"):
-            self._channel(histosys_interpolation=MULT_POLY6_EXP, default=ADD_POLY1)
+    def test_own_mult_interpolation_on_histosys(self):
+        """A histosys with its own mult interpolation is multiplicative, kappa = I."""
+        channel = self._channel(
+            histosys_interpolation=MULT_POLY6_EXP, default=ADD_POLY1
+        )
+        _, histosys = channel.samples[0].modifiers
+        assert histosys.is_multiplicative
+        rates = self._rates(channel, alpha_ns=2.0, alpha_hs=1.5)
+        # Outside |alpha| < 1: exponential kappa = (hi / nominal)**alpha.
+        nominal = np.array([10.0, 20.0])
+        kappa = (np.array([12.0, 21.0]) / nominal) ** 1.5
+        np.testing.assert_allclose(rates, nominal * kappa * (1 + 2.0 * 0.2), rtol=1e-12)
 
-    def test_mult_default_on_histosys_without_own_is_not_implemented(self):
+    def test_mult_default_on_histosys_without_own(self):
         """A mult default makes a histosys without its own multiplicative."""
-        with pytest.raises(NotImplementedError, match="multiplicative histosys"):
-            self._channel(default=MULT_POLY6_EXP)
+        channel = self._channel(default=MULT_POLY6_EXP)
+        _, histosys = channel.samples[0].modifiers
+        assert histosys.is_multiplicative
+        rates = self._rates(channel, alpha_ns=-1.5, alpha_hs=-1.5)
+        nominal = np.array([10.0, 20.0])
+        kappa = (np.array([9.0, 18.5]) / nominal) ** 1.5
+        np.testing.assert_allclose(rates, nominal * kappa * 0.7**1.5, rtol=1e-12)
 
     def test_default_interpolation_round_trips(self):
         """``default_interpolation`` is written back with the ``in`` key."""
@@ -1959,6 +1972,105 @@ class TestChannelDefaultInterpolation:
         assert "interpolation" not in dumped["samples"][0]["modifiers"][0]
         assert dumped["samples"][0]["modifiers"][1]["interpolation"] == ADD_POLY6_POLY1
         assert HistFactoryDistChannel(**dumped).model_dump() == dumped
+
+
+class TestMultiplicativeHistoSys:
+    """A histosys of type ``mult`` scales its sample, kappa = I (issue #491).
+
+    HS3 v0.3, HistFactory
+    (https://hep-statistics-serialization-standard.github.io/chapters/3.3_histfactory/#sec:histfactory):
+    lambda = sum_s (d_s + sum delta) * prod kappa, where a histosys response
+    for (lo_i, y_i, hi_i) "with the type ``mult``" is "a multiplicative
+    modifier kappa = I". Both the vectorised and the per-entry path are
+    checked against a closed form for code 0 and code 1 responses. Bin 0 has
+    a zero nominal, where kappa_hs = 1 and the additive variation remains.
+    """
+
+    NOMINAL = np.array([0.0, 10.0, 20.0])
+    ADD_HI = np.array([1.0, 11.0, 23.0])
+    ADD_LO = np.array([0.5, 9.5, 18.0])
+    MULT_HI = np.array([2.0, 12.0, 21.0])
+    MULT_LO = np.array([0.0, 9.0, 18.5])
+
+    @classmethod
+    def _channel(cls):
+        """One sample: additive histosys, multiplicative histosys, normsys."""
+        return HistFactoryDistChannel(
+            name="SR",
+            axes=[{"name": "x", "min": 0.0, "max": 3.0, "nbins": 3}],
+            samples=[
+                {
+                    "name": "bkg",
+                    "data": {"contents": list(cls.NOMINAL)},
+                    "modifiers": [
+                        {
+                            "name": "hs_mult",
+                            "type": "histosys",
+                            "parameters": ["alpha_mult"],
+                            "interpolation": {"type": "mult", "in": "exp", "out": None},
+                            "data": {
+                                "hi": {"contents": list(cls.MULT_HI)},
+                                "lo": {"contents": list(cls.MULT_LO)},
+                            },
+                        },
+                        {
+                            "name": "hs_add",
+                            "type": "histosys",
+                            "parameters": ["alpha_add"],
+                            "interpolation": ADD_POLY1,
+                            "data": {
+                                "hi": {"contents": list(cls.ADD_HI)},
+                                "lo": {"contents": list(cls.ADD_LO)},
+                            },
+                        },
+                        {
+                            "name": "ns",
+                            "type": "normsys",
+                            "parameters": ["alpha_ns"],
+                            "interpolation": {"type": "mult", "in": "exp", "out": None},
+                            "data": {"hi": 1.2, "lo": 0.7},
+                        },
+                    ],
+                }
+            ],
+        )
+
+    @classmethod
+    def _expected(cls, alpha_add, alpha_mult, alpha_ns):
+        """(y + delta) * kappa_hs * kappa_ns, with kappa_hs = 1 where y = 0."""
+        add_target = cls.ADD_HI if alpha_add >= 0 else cls.ADD_LO
+        delta = abs(alpha_add) * (add_target - cls.NOMINAL)
+        mult_target = cls.MULT_HI if alpha_mult >= 0 else cls.MULT_LO
+        ratio = np.divide(
+            mult_target,
+            cls.NOMINAL,
+            out=np.ones_like(cls.NOMINAL),
+            where=cls.NOMINAL != 0,
+        )
+        kappa_hs = ratio ** abs(alpha_mult)
+        kappa_ns = (1.2 if alpha_ns >= 0 else 0.7) ** abs(alpha_ns)
+        return (cls.NOMINAL + delta) * kappa_hs * kappa_ns
+
+    @pytest.mark.parametrize("path", ["vectorised", "per_entry"])
+    @pytest.mark.parametrize("alpha", [-1.5, -0.5, 0.0, 0.5, 1.5])
+    def test_rates_match_closed_form(self, path, alpha):
+        channel = self._channel()
+        names = ["alpha_add", "alpha_mult", "alpha_ns"]
+        inputs = [pt.dscalar(name) for name in names]
+        context = Context(dict(zip(names, inputs, strict=True)))
+        if path == "vectorised":
+            rates = channel._compute_expected_rates_vectorised(context)
+        else:
+            rates = channel._compute_expected_rates_per_entry(context, 3)
+        # (B,) rates and their (B,) gradients, one per parameter.
+        outputs = [rates, *(pt.grad(pt.sum(rates), x) for x in inputs)]
+        values = function(inputs, outputs)(-0.7 * alpha, alpha, 0.4 * alpha)
+        np.testing.assert_allclose(
+            values[0],
+            self._expected(-0.7 * alpha, alpha, 0.4 * alpha),
+            rtol=1e-12,
+        )
+        assert all(np.all(np.isfinite(v)) for v in values)
 
 
 #: Parameter values at which TestOptionalNames evaluates its channels.

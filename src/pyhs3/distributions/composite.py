@@ -781,6 +781,73 @@ class ProductDist(Distribution):
         return terms
 
 
+class EfficiencyProductDist(Distribution):
+    r"""
+    Efficiency product distribution implementation.
+
+    Multiplies a PDF by an efficiency function and normalizes the product over
+    the observable:
+
+    .. math::
+
+        f(x) = \frac{1}{\mathcal{M}} \, \text{PDF}(x) \, \epsilon(x),
+        \qquad \mathcal{M} = \int \text{PDF}(x) \, \epsilon(x) \, dx
+
+    The PDF enters normalized, as HS3 defines it; any constant factor in it
+    divides out of the ratio, so the density is the same as with the PDF's
+    raw shape. The efficiency is expected to be non-negative over the domain.
+
+    Parameters:
+        pdf: Name of the input distribution.
+        eff: Name of the efficiency function.
+
+    ROOT Reference:
+        :root:`RooEffProd`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.efficiency-product-distribution"
+
+    type: Literal["efficiency_product_pdf_dist"] = "efficiency_product_pdf_dist"
+    pdf: str
+    eff: str
+
+    def likelihood(self, context: Context) -> TensorVar:
+        """
+        The unnormalized product of the PDF and the efficiency.
+
+        The base class divides it by its integral over the observables it
+        depends on.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            Symbolic product PDF(x)·eff(x), with the PDF's shape
+        """
+        return cast(TensorVar, context[self.pdf] * context[self.eff])
+
+    def log_likelihood(self, context: Context) -> TensorVar:
+        """
+        Log of the unnormalized product, from the PDF's log-density.
+
+        Adds log eff(x) to the PDF's log-space tensor
+        (``context.log_density(pdf)``) rather than taking ``pt.log`` of the
+        probability-space product, so the result stays finite where the PDF
+        underflows to 0.0.
+
+        Args:
+            context: Mapping of names to pytensor variables, with the PDF's
+                log-space tensor registered by the model builder.
+
+        Returns:
+            TensorVar: log PDF(x) + log eff(x).
+        """
+        return cast(
+            TensorVar, context.log_density(self.pdf) + pt.log(context[self.eff])
+        )
+
+
 class CombinedDistComponent(BaseModel):
     """
     The distribution a combined distribution uses for one key.
@@ -1266,6 +1333,7 @@ distributions: dict[str, type[Distribution]] = {
     "mixture_dist": MixtureDist,
     "mixture_model": MixtureModel,
     "product_dist": ProductDist,
+    "efficiency_product_pdf_dist": EfficiencyProductDist,
     "combined_dist": CombinedDist,
     "array_dist": ArrayDist,
 }
@@ -1276,6 +1344,7 @@ __all__ = [
     "ArrayDistComponent",
     "CombinedDist",
     "CombinedDistComponent",
+    "EfficiencyProductDist",
     "MixtureDist",
     "MixtureModel",
     "ProductDist",

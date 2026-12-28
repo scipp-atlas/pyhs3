@@ -47,6 +47,7 @@ LandauDist = basic.LandauDist
 MixtureDist = composite.MixtureDist
 MixtureModel = composite.MixtureModel
 ProductDist = composite.ProductDist
+EfficiencyProductDist = composite.EfficiencyProductDist
 CombinedDist = composite.CombinedDist
 ArrayDist = composite.ArrayDist
 
@@ -88,6 +89,7 @@ __all__ = [
     "DecayDist",
     "Distribution",
     "Distributions",
+    "EfficiencyProductDist",
     "ExponentialDist",
     "FastVerticalInterpHistPdf2D2Dist",
     "FastVerticalInterpHistPdf2Dist",

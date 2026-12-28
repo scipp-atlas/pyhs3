@@ -122,6 +122,32 @@ jobs:
             ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           environments: ${{ matrix.pixi-environment }}
 
+      # Data files that the installed scikit-hep-testdata package does not
+      # ship are downloaded from raw.githubusercontent.com on first use, which
+      # throttles shared runners (HTTP 503). They are cached per package
+      # version and fetched, with retries, before the tests start.
+      - name: Find the cache keys
+        id: cache-keys
+        shell: bash
+        env:
+          PIXI_ENVIRONMENT: ${{ matrix.pixi-environment }}
+        run:
+          pixi run -e "$PIXI_ENVIRONMENT" python .github/scripts/cache_keys.py
+
+      - name: Restore the scikit-hep-testdata downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/skhepdata
+          key:
+            skhepdata-${{ runner.os }}-${{
+            steps.cache-keys.outputs.skhep-testdata }}
+
+      - name: Download the scikit-hep-testdata files
+        shell: bash
+        env:
+          PIXI_ENVIRONMENT: ${{ matrix.pixi-environment }}
+        run: pixi run -e "$PIXI_ENVIRONMENT" python tests/skhep_data.py
+
       - name: Test package
         run: >-
           pixi run -e ${{ matrix.pixi-environment }} test-all -ra --cov-branch

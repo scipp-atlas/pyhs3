@@ -25,7 +25,8 @@ Shapes used throughout:
 - ``E``: ``normsys`` entries of one interpolation descriptor.
 - ``K``: bins of all ``histosys`` entries of one interpolation descriptor.
 - ``F``: length of the factor table, ``P`` parameters, then every
-  ``normsys`` factor, then one constant 1 that pads the index arrays.
+  ``normsys`` factor, then every bin of every multiplicative ``histosys``,
+  then one constant 1 that pads the index arrays.
 
 The yield of sample ``s`` in bin ``b`` is the HistFactory formula of
 :class:`~pyhs3.distributions.histfactory.HistFactoryPrediction`,
@@ -35,9 +36,11 @@ The yield of sample ``s`` in bin ``b`` is the HistFactory formula of
     rate[s, b] = (nominal[s, b] + sum_h delta_h[s, b])
                  * prod(sample factors of s) * prod(bin factors of s, b)
 
-where the sample factors are the ``normfactor`` parameters and the
-``normsys`` factors of sample ``s``, and the bin factors the ``shapefactor``
-and ``staterror`` parameters of bin ``b`` of sample ``s``.
+where the sum runs over the additive ``histosys`` (type ``add``), the
+sample factors are the ``normfactor`` parameters and the ``normsys`` factors
+of sample ``s``, and the bin factors the ``shapefactor`` and ``staterror``
+parameters and the multiplicative ``histosys`` (type ``mult``) factors of bin
+``b`` of sample ``s``.
 """
 
 from __future__ import annotations
@@ -144,6 +147,11 @@ class HistFactoryKernel:
             Interpolation,
             list[tuple[IntArray, int, FloatArray, FloatArray, FloatArray]],
         ] = defaultdict(list)
+        # Multiplicative histosys entries by descriptor: (cells, parameter
+        # index, hi / nominal, lo / nominal), each of shape (B_c,).
+        self._histosys_factors: dict[
+            Interpolation, list[tuple[IntArray, int, FloatArray, FloatArray]]
+        ] = defaultdict(list)
         # Bin factors: (cell, parameter index) pairs.
         self._bin_parameters: list[tuple[int, int]] = []
 
@@ -199,6 +207,22 @@ class HistFactoryKernel:
         """
         self._histosys[interpolation].append(
             (cells, self._parameter(parameter), *variations)
+        )
+
+    def add_histosys_factors(
+        self,
+        cells: IntArray,
+        parameter: str,
+        interpolation: Interpolation,
+        ratios: tuple[FloatArray, FloatArray],
+    ) -> None:
+        """Scale ``cells`` by the response of ``(lo / nominal, 1, hi / nominal)``, element by element.
+
+        ``ratios`` is ``(hi / nominal, lo / nominal)``, each of the shape of
+        ``cells``; ``interpolation`` must have type ``mult``.
+        """
+        self._histosys_factors[interpolation].append(
+            (cells, self._parameter(parameter), *ratios)
         )
 
     def add_bin_factors(self, cells: IntArray, parameters: Sequence[str]) -> None:
@@ -257,6 +281,31 @@ class HistFactoryKernel:
             sample_rows.extend(rows.tolist())
             sample_columns.extend(range(offset, offset + len(entries)))
             offset += len(entries)
+        bin_rows = [c for c, _ in self._bin_parameters]
+        bin_columns = [p for _, p in self._bin_parameters]
+        for interpolation, factor_entries in self._histosys_factors.items():
+            # Every bin of every entry is one factor of its cell, (K,).
+            cells = np.concatenate([e[0] for e in factor_entries])
+            parameters = np.concatenate(
+                [np.full(len(e[0]), e[1]) for e in factor_entries]
+            )
+            # Evaluated in ratio space, for the triplet (lo / nominal, 1,
+            # hi / nominal), where the mult response is the factor itself.
+            pieces.append(
+                interpolation.response(
+                    theta[parameters],
+                    pt.as_tensor_variable(np.ones(len(cells))),
+                    pt.as_tensor_variable(
+                        np.concatenate([e[2] for e in factor_entries])
+                    ),
+                    pt.as_tensor_variable(
+                        np.concatenate([e[3] for e in factor_entries])
+                    ),
+                )
+            )
+            bin_rows.extend(cells.tolist())
+            bin_columns.extend(range(offset, offset + len(cells)))
+            offset += len(cells)
         pad = offset
         pieces.append(pt.ones((1,)))
         table = cast(TensorVar, pt.concatenate(pieces))  # type: ignore[no-untyped-call]  # (F,)
@@ -304,12 +353,7 @@ class HistFactoryKernel:
                     np.concatenate(self._sample_of_cell)
                 ]
             )
-        bin_index = padded_index(
-            [c for c, _ in self._bin_parameters],
-            [p for _, p in self._bin_parameters],
-            self.n_cells,
-            pad,
-        )
+        bin_index = padded_index(bin_rows, bin_columns, self.n_cells, pad)
         if bin_index is not None:
             rates = rates * row_products(table, bin_index)  # (N,)
         # Each cell adds to its bin; the cells of a bin's samples accumulate.
@@ -382,15 +426,30 @@ class ChannelKernel:
         hi: FloatArray,
         lo: FloatArray,
     ) -> None:
-        """Add the response of ``(lo, nominal, hi)`` to sample ``sample``, bin by bin.
+        """Apply the response of ``(lo, nominal, hi)`` to sample ``sample``, bin by bin.
 
-        ``interpolation`` must have type ``add``.
+        The response adds to the sample for an ``interpolation`` of type
+        ``add`` and scales it for type ``mult``. A ``mult`` response is 1 in
+        a bin whose nominal is 0, as in :meth:`HistoSysModifier.response
+        <pyhs3.distributions.histfactory.modifiers.HistoSysModifier.response>`.
         """
-        self._kernel.add_histosys(
+        nominal = self.nominal[sample]  # (B_c,)
+        if interpolation.is_additive:
+            self._kernel.add_histosys(
+                self._cells(sample), parameter, interpolation, (nominal, hi, lo)
+            )
+            return
+        # hi / nominal and lo / nominal, with ratios 1 where the nominal is 0.
+        empty = nominal == 0.0
+        safe_nominal = np.where(empty, 1.0, nominal)
+        self._kernel.add_histosys_factors(
             self._cells(sample),
             parameter,
             interpolation,
-            (self.nominal[sample], hi, lo),
+            (
+                np.where(empty, 1.0, hi / safe_nominal),
+                np.where(empty, 1.0, lo / safe_nominal),
+            ),
         )
 
     def add_bin_factors(self, sample: int, parameters: Sequence[str]) -> None:

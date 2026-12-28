@@ -11,8 +11,10 @@ import pyhf.interpolators
 import pytensor.tensor as pt
 import pytest
 from pydantic import ValidationError
+from pytensor import function as pytensor_function
 
 from pyhs3.context import Context
+from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
     HistoSysData,
     HistoSysDataContents,
@@ -219,6 +221,114 @@ class TestHistoSysModifier:
 
         expected = np.array([5.0, 15.0])  # Should equal lo values
         np.testing.assert_allclose(result_val, expected)
+
+
+def _pyhf_bins(interpolator, lo, nom, hi, alpha):
+    """pyhf's interpolation of one histogram set ``(lo, nom, hi)``, shape (B,)."""
+    histogramssets = [[[list(lo), list(nom), list(hi)]]]
+    interpolate = interpolator(histogramssets, subscribe=False)
+    return np.asarray(
+        pyhf.tensorlib.tolist(interpolate(pyhf.tensorlib.astensor([[alpha]])))[0][0][0]
+    )
+
+
+class TestMultiplicativeHistoSysModifier:
+    """A histosys whose interpolation has type ``mult``: kappa = I, bin by bin.
+
+    HS3 v0.3, HistFactory
+    (https://hep-statistics-serialization-standard.github.io/chapters/3.3_histfactory/#sec:histfactory):
+    the response is I for the triplet (lo_i, y_i, hi_i), and "with the type
+    ``mult`` it is multiplicative, kappa = I".
+    """
+
+    NOMINAL = np.array([10.0, 20.0, 4.0])
+    HI = np.array([12.0, 21.0, 3.0])
+    LO = np.array([9.0, 18.5, 4.6])
+
+    @classmethod
+    def _modifier(cls, interpolation, hi=None, lo=None):
+        hi = cls.HI if hi is None else hi
+        lo = cls.LO if lo is None else lo
+        return HistoSysModifier(
+            name="hs",
+            parameters=["alpha"],
+            data=HistoSysData(
+                hi=HistoSysDataContents(contents=list(hi)),
+                lo=HistoSysDataContents(contents=list(lo)),
+            ),
+            interpolation=interpolation,
+        )
+
+    def test_mult_histosys_is_multiplicative(self):
+        modifier = self._modifier(CODE1)
+        assert modifier.is_multiplicative
+        assert not modifier.is_additive
+
+    def test_mult_channel_default_makes_histosys_multiplicative(self):
+        """Without its own interpolation, the channel default decides."""
+        modifier = self._modifier(None)
+        modifier.resolve_interpolation(Interpolation.model_validate(CODE4))
+        assert modifier.is_multiplicative
+
+    @pytest.mark.parametrize("alpha", [-1.5, -0.5, 0.0, 0.5, 1.5])
+    @pytest.mark.parametrize(
+        ("interpolation", "pyhf_interpolator"),
+        [
+            pytest.param(CODE1, pyhf.interpolators.code1, id="code1"),
+            pytest.param(
+                {"type": "mult", "in": "exp", "out": "exp"},
+                pyhf.interpolators.code1,
+                id="mult-exp-exp",
+            ),
+            pytest.param(CODE4, pyhf.interpolators.code4, id="code5"),
+        ],
+    )
+    def test_factor_matches_pyhf(self, interpolation, pyhf_interpolator, alpha):
+        """pyhf's code1 and code4 give the factor of (lo_i, y_i, hi_i) per bin."""
+        modifier = self._modifier(interpolation)
+        context = Context({"alpha": pt.constant(np.float64(alpha))})
+        kappa = _pyhf_bins(pyhf_interpolator, self.LO, self.NOMINAL, self.HI, alpha)
+        factor = modifier.response(context, pt.constant(self.NOMINAL)).eval()
+        np.testing.assert_allclose(factor, kappa, rtol=1e-12)
+        applied = modifier.apply(context, pt.constant(self.NOMINAL)).eval()
+        np.testing.assert_allclose(applied, self.NOMINAL * kappa, rtol=1e-12)
+
+    @pytest.mark.parametrize("alpha", [-1.5, -0.5, 0.0, 0.5, 1.5])
+    def test_code6_is_one_plus_code4p_of_the_ratios(self, alpha):
+        """{mult, poly6, poly1} is ROOT code 6: 1 + code 4 in ratio space."""
+        modifier = self._modifier({"type": "mult", "in": "poly6", "out": "poly1"})
+        context = Context({"alpha": pt.constant(np.float64(alpha))})
+        delta = _pyhf_bins(
+            pyhf.interpolators.code4p,
+            self.LO / self.NOMINAL,
+            np.ones(3),
+            self.HI / self.NOMINAL,
+            alpha,
+        )
+        factor = modifier.response(context, pt.constant(self.NOMINAL)).eval()
+        np.testing.assert_allclose(factor, 1.0 + delta, rtol=1e-12)
+
+    @pytest.mark.parametrize(
+        "interpolation",
+        [CODE1, CODE4, {"type": "mult", "in": "poly6", "out": "poly1"}],
+    )
+    @pytest.mark.parametrize("alpha", [-1.5, -0.5, 0.0, 0.5, 1.5])
+    def test_zero_nominal_bin_has_factor_one(self, interpolation, alpha):
+        """hi/y and lo/y are undefined where y = 0; the factor there is 1."""
+        nominal = np.array([0.0, 20.0, 0.0])
+        modifier = self._modifier(
+            interpolation, hi=np.array([3.0, 21.0, 0.0]), lo=np.array([0.0, 18.5, 0.0])
+        )
+        alpha_var = pt.dscalar("alpha")
+        factor = modifier.response(Context({"alpha": alpha_var}), pt.constant(nominal))
+        gradient = pt.grad(pt.sum(factor), alpha_var)
+        value, slope = (
+            np.asarray(v)
+            for v in pytensor_function([alpha_var], [factor, gradient])(alpha)
+        )
+        assert np.all(np.isfinite(value))
+        assert np.isfinite(slope)
+        np.testing.assert_array_equal(value[[0, 2]], [1.0, 1.0])
 
 
 class TestShapeFactorModifier:

@@ -9,7 +9,7 @@ generic functions with mathematical expressions, and interpolation functions.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -18,7 +18,9 @@ import numpy.typing as npt
 import pytensor.tensor as pt
 from pydantic import (
     Field,
+    model_serializer,
 )
+from pytensor.gradient import grad, jacobian
 from pytensor.tensor.shape import specify_shape
 from pytensor.tensor.variable import TensorConstant
 
@@ -27,6 +29,7 @@ from pyhs3.context import Context
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histogram import HistogramData
+from pyhs3.distributions.mathematical import polynomial
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.generic_parse import GenericExpressionMixin
 from pyhs3.tensorutils import is_scalar_multiplicative_identity
@@ -216,6 +219,48 @@ class GenericFunction(GenericExpressionMixin, Function):
             TensorVar: PyTensor expression representing the parsed mathematical expression.
         """
         return self._eval_expression(context)
+
+
+class PolynomialFunction(Function):
+    r"""
+    Polynomial function.
+
+    Evaluates the polynomial of the HS3 ``polynomial`` function, the
+    :class:`~pyhs3.distributions.mathematical.PolynomialDist` formula without
+    normalization:
+
+    .. math::
+
+        f(x; a_0, a_1, \ldots, a_n) = \sum_{i=0}^n a_i x^i
+
+    Parameters:
+        x: Input variable name.
+        coefficients: Coefficients :math:`a_0, a_1, \ldots`, starting from
+            :math:`a_0`, each a parameter name or a number.
+
+    ROOT Reference:
+        :root:`RooPolyVar`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.polynomial-function"
+
+    type: Literal["polynomial"] = Field(default="polynomial", repr=False)
+    x: str | float | int = Field(..., repr=False)
+    coefficients: list[str | float | int] = Field(..., repr=False)
+
+    def _expression(self, context: Context) -> TensorVar:
+        """
+        Evaluate the polynomial function.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+
+        Returns:
+            TensorVar: PyTensor expression of the polynomial, with the shape of ``x``.
+        """
+        x = context[self._parameters["x"]]
+        return polynomial(x, self.get_parameter_list(context, "coefficients"))
 
 
 class InterpolationFunction(BatchableFunction):
@@ -1175,6 +1220,119 @@ class TruthModelFunction(Function, ResolutionModel):
         return []
 
 
+class DerivativeFunction(Function):
+    r"""
+    The n-th derivative of another function or distribution in one variable.
+
+    .. math::
+
+        \text{Derivative}(f, x, n) = \frac{\mathrm{d}^n f}{\mathrm{d} x^n}
+
+    ``function`` names the entity :math:`f`, a function or a distribution, and
+    ``x`` the parameter or observable it is differentiated in. :math:`f` is
+    the value the model builds for that name, the same tensor that any other
+    entity referencing it receives; for a distribution this is its density,
+    normalized over the observables of the model.
+
+    pyhs3 differentiates the graph exactly (``pytensor.gradient.grad``,
+    applied ``order`` times), so ``eps``, the finite-difference step of
+    RooFit's numerical derivative, is kept for serialization only and does not
+    enter the value.
+
+    Shapes: for a scalar ``x`` the result has the shape of :math:`f`, each
+    entry the derivative of the matching entry of :math:`f`, e.g. ``(N,)``
+    for a density evaluated on ``N`` events. For an observable ``x`` of shape
+    ``(N,)``, :math:`f` must have shape ``(N,)`` too, and entry ``i`` of the
+    result is :math:`\partial f_i / \partial x_i`.
+
+    Parameters:
+        name: Name of the function.
+        function: Name of the function or distribution to differentiate.
+        x: Name of the variable to differentiate in.
+        order: Order :math:`n \geq 1` of the derivative.
+        eps: RooFit's finite-difference step; not used by pyhs3.
+        normalization: Names of the normalization set. Accepted and
+            serialized, but building a derivative that sets it raises
+            :class:`NotImplementedError`.
+
+    HS3 Reference:
+        https://hep-statistics-serialization-standard.github.io/chapters/2.2_functions/#derivative-function
+
+    ROOT Reference:
+        :root:`RooDerivative`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.derivative-function"
+
+    type: Literal["derivative"] = Field(default="derivative", repr=False)
+    function: str = Field(..., repr=False)
+    x: str = Field(..., repr=False)
+    order: int = Field(..., ge=1, json_schema_extra={"preprocess": False}, repr=False)
+    eps: float = Field(..., json_schema_extra={"preprocess": False}, repr=False)
+    normalization: list[str] | None = Field(
+        default=None, json_schema_extra={"preprocess": False}, repr=False
+    )
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler: Callable[[Any], Any]) -> Any:
+        """Do not serialize normalization if it is unspecified (None)."""
+        data = handler(self)
+        if self.normalization is None:
+            # exclude_none / exclude may already have dropped the key.
+            data.pop("normalization", None)
+        return data
+
+    def _derivative(self, value: TensorVar, x: TensorVar) -> TensorVar:
+        """The first derivative of ``value`` in ``x``, entry by entry."""
+        if x.ndim == 0:
+            # The jacobian of a (N,) value in a scalar has shape (N,), one
+            # derivative per entry; a scalar value gives its plain derivative.
+            # A value independent of x (e.g. a derivative of order above the
+            # degree of a polynomial) has derivative 0 rather than an error.
+            return cast(
+                TensorVar,
+                jacobian(value, x, vectorize=True, disconnected_inputs="ignore"),  # type: ignore[no-untyped-call]
+            )
+        if value.ndim != x.ndim:
+            msg = (
+                f"Derivative '{self.name}': '{self.function}' has {value.ndim} "
+                f"dimension(s) but '{self.x}' has {x.ndim}; a derivative in a "
+                "non-scalar variable needs a value of the same shape."
+            )
+            raise ValueError(msg)
+        # Entry i of a value evaluated on a vector of events depends on x only
+        # through x[i], since events are independent. The gradient of the sum
+        # is then the diagonal of the (N, N) jacobian, d value[i] / d x[i],
+        # from one backward pass instead of N.
+        total = cast(TensorVar, pt.sum(value))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, grad(total, x, disconnected_inputs="ignore"))
+
+    def _expression(self, context: Context) -> TensorVar:
+        """
+        Differentiate ``function`` in ``x``, ``order`` times.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+
+        Returns:
+            TensorVar: The ``order``-th derivative, shaped as described in the
+            class docstring.
+        """
+        if self.normalization:
+            msg = (
+                f"Derivative '{self.name}': a normalization set "
+                f"({', '.join(self.normalization)}) is not supported; pyhs3 "
+                f"differentiates '{self.function}' as the model builds it."
+            )
+            raise NotImplementedError(msg)
+        value = context[self._parameters["function"]]
+        x = context[self._parameters["x"]]
+        for _ in range(self.order):
+            value = self._derivative(value, x)
+        return value
+
+
 # Registry for functions defined in this module
 # NOTE: HistogramFunction is intentionally NOT registered here because it has no
 # _expression() implementation. Workspaces referencing "histogram" will get
@@ -1187,7 +1345,9 @@ functions: dict[str, type[Function]] = {
     "CMS::process_normalization": ProcessNormalizationFunction,
     "CMS::asympow": CMSAsymPowFunction,
     "roorecursivefraction_dist": RooRecursiveFractionFunction,
+    "polynomial": PolynomialFunction,
     "histfactory": HistFactoryFunction,
     "gauss_model_function": GaussModelFunction,
     "truth_model_function": TruthModelFunction,
+    "derivative": DerivativeFunction,
 }

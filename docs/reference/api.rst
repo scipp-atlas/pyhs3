@@ -95,6 +95,7 @@ Functions
    GenericFunction
    InterpolationFunction
    HistFactoryFunction
+   DerivativeFunction
    HistogramFunction
    RooRecursiveFractionFunction
 

@@ -122,6 +122,48 @@ jobs:
             ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           environments: ${{ matrix.pixi-environment }}
 
+      # Data files that the installed scikit-hep-testdata package does not
+      # ship are downloaded from raw.githubusercontent.com on first use, which
+      # throttles shared runners (HTTP 503). They are cached per package
+      # version and fetched, with retries, before the tests start.
+      # PyTensor's compile directory is cached so that the C modules built by
+      # earlier runs on main are not compiled again; the cache key includes
+      # the PyTensor version, as the modules do not carry over between
+      # versions.
+      - name: Find the cache keys
+        id: cache-keys
+        shell: bash
+        env:
+          PIXI_ENVIRONMENT: ${{ matrix.pixi-environment }}
+        run:
+          pixi run -e "$PIXI_ENVIRONMENT" python .github/scripts/cache_keys.py
+
+      - name: Restore the scikit-hep-testdata downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/skhepdata
+          key:
+            skhepdata-${{ runner.os }}-${{
+            steps.cache-keys.outputs.skhep-testdata }}
+
+      - name: Download the scikit-hep-testdata files
+        shell: bash
+        env:
+          PIXI_ENVIRONMENT: ${{ matrix.pixi-environment }}
+        run: pixi run -e "$PIXI_ENVIRONMENT" python tests/skhep_data.py
+
+      - name: Restore the PyTensor compile cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.cache-keys.outputs.compiledir }}
+            !${{ steps.cache-keys.outputs.compiledir }}/lock_dir
+          key:
+            pytensor-${{ matrix.pixi-environment }}-${{ runner.os }}-${{
+            steps.cache-keys.outputs.pytensor }}-${{ github.sha }}
+          restore-keys: |
+            pytensor-${{ matrix.pixi-environment }}-${{ runner.os }}-${{ steps.cache-keys.outputs.pytensor }}-
+
       - name: Test package
         run: >-
           pixi run -e ${{ matrix.pixi-environment }} test-all -ra --cov-branch
@@ -147,6 +189,21 @@ jobs:
         uses: codecov/test-results-action@0fa95f0e1eeaafde2c782583b36b28ad0d8c77d3 # v1.2.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+
+      # Only runs on main write the compile cache, as pixi's cache above, so
+      # that pull requests start from main's modules.
+      - name: Save the PyTensor compile cache
+        if:
+          ${{ !cancelled() && github.event_name == 'push' && github.ref_name ==
+          'main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.cache-keys.outputs.compiledir }}
+            !${{ steps.cache-keys.outputs.compiledir }}/lock_dir
+          key:
+            pytensor-${{ matrix.pixi-environment }}-${{ runner.os }}-${{
+            steps.cache-keys.outputs.pytensor }}-${{ github.sha }}
 
   hs3testsuite:
     name: HS3TestSuite conformance (Python 3.12)

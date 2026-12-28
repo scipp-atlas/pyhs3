@@ -17,7 +17,7 @@ import tarfile
 import jsonpatch
 import numpy as np
 import pytest
-from skhep_testdata import data_path
+from skhep_data import data_path
 from test_hifa_pyhf import hs3_name
 from test_to_hifa_pyhf import normalized
 

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from pytensor.graph.basic import equal_computations
 from pytensor.graph.traversal import explicit_graph_inputs
-from skhep_testdata import data_path as skhep_testdata_path
+from skhep_data import data_path as skhep_testdata_path
 
 import pyhs3 as hs3
 

@@ -220,9 +220,12 @@ natural support. An axis bounded on one side only raises
 domain targets of :meth:`~pyhs3.Workspace.model` have no analysis, so they
 take no ranges from domains.
 
-A distribution normalized over a domain range is not
-:meth:`~pyhs3.distributions.Distribution.stackable`: its log-density is not
-its ``log_likelihood()`` alone.
+A constraint term normalized over a domain range still sums with the other
+constraint terms of its type from one evaluation on stacked inputs (see
+:meth:`~pyhs3.distributions.Distribution.stacked_log_likelihood`): the
+lower and upper bounds of the ranged terms are stacked too, and each ranged
+term subtracts the log of its own analytic normalization integral. A term
+without a range subtracts nothing.
 
 See also
 ========

@@ -96,6 +96,7 @@ Functions
    InterpolationFunction
    PolynomialFunction
    HistFactoryFunction
+   DerivativeFunction
    HistogramFunction
    IntegralFunction
    RooRecursiveFractionFunction
@@ -125,6 +126,7 @@ Distributions
    LandauDist
    MixtureDist
    ProductDist
+   EfficiencyProductDist
    CombinedDist
    composite.CombinedDistComponent
    ArrayDist

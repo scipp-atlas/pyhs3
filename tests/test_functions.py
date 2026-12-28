@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pytensor.tensor as pt
 import pytest
+import scipy.stats
 from pydantic import ValidationError
 from pytensor import function
 from pytensor.graph.traversal import io_toposort
@@ -27,6 +28,7 @@ from pyhs3.context import Context
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.functions import (
+    DerivativeFunction,
     Function,
     Functions,
     GenericFunction,
@@ -2782,3 +2784,147 @@ class TestIntegralFunctionWorkspace:
             cdf = stats.norm(mean, 3.0).cdf
             expected = (cdf(5.0) - cdf(-5.0)) / (cdf(10.0) - cdf(-10.0))
             np.testing.assert_allclose(evaluate(mean, 3.0), [expected], rtol=1e-12)
+
+
+class TestDerivativeFunction:
+    """DerivativeFunction: the exact n-th derivative of another entity."""
+
+    #: As ROOT exports it in the HS3TestSuite fixture ``rf111_derivatives``.
+    CONFIG: ClassVar[dict[str, Any]] = {
+        "name": "gauss_DERIV_1sigma",
+        "type": "derivative",
+        "function": "gauss",
+        "x": "sigma",
+        "order": 1,
+        "eps": 0.001,
+    }
+
+    def test_registered(self):
+        assert registered_functions["derivative"] is DerivativeFunction
+
+    def test_depends_on_function_and_variable(self):
+        func = DerivativeFunction(**self.CONFIG)
+        assert func.parameters == {"gauss", "sigma"}
+        assert func.constants == {}
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param(CONFIG, id="without_normalization"),
+            pytest.param({**CONFIG, "normalization": ["x"]}, id="with_normalization"),
+        ],
+    )
+    def test_round_trip(self, config):
+        assert DerivativeFunction(**config).model_dump() == config
+
+    def test_order_must_be_positive(self):
+        with pytest.raises(ValidationError, match="order"):
+            DerivativeFunction(**{**self.CONFIG, "order": 0})
+
+    @pytest.mark.parametrize("order", [1, 2, 3])
+    def test_scalar_of_scalar(self, order):
+        """d^n/ds^n s^4 = 4!/(4-n)! s^(4-n)."""
+        s = pt.scalar("s")
+        func = DerivativeFunction(**{**self.CONFIG, "x": "s", "order": order})
+        result = func.expression({"gauss": s**4, "s": s})
+        assert result.ndim == 0
+        expected = {1: 4 * 2.0**3, 2: 12 * 2.0**2, 3: 24 * 2.0}[order]
+        np.testing.assert_allclose(function([s], result)(2.0), expected)
+
+    @pytest.mark.parametrize("order", [1, 2, 3])
+    def test_events_with_respect_to_observable(self, order):
+        """Each event's derivative of a Gaussian density in its own ``x``."""
+        x = pt.vector("x")
+        mean, sigma = 0.5, 1.5
+        density = pt.exp(-0.5 * ((x - mean) / sigma) ** 2) / (
+            np.sqrt(2 * np.pi) * sigma
+        )
+        func = DerivativeFunction(**{**self.CONFIG, "x": "x", "order": order})
+        result = func.expression({"gauss": density, "x": x})
+
+        events = np.array([-2.0, 0.0, 0.5, 1.0, 3.0])
+        u = events - mean
+        pdf = scipy.stats.norm.pdf(events, loc=mean, scale=sigma)
+        expected = {
+            1: -u / sigma**2 * pdf,
+            2: (u**2 / sigma**4 - 1 / sigma**2) * pdf,
+            3: (3 * u / sigma**4 - u**3 / sigma**6) * pdf,
+        }[order]
+        np.testing.assert_allclose(function([x], result)(events), expected)
+
+    def test_events_with_respect_to_scalar_parameter(self):
+        """Each event's derivative of a Gaussian density in its ``sigma``."""
+        x = pt.vector("x")
+        sigma = pt.scalar("sigma")
+        density = pt.exp(-0.5 * (x / sigma) ** 2) / (np.sqrt(2 * np.pi) * sigma)
+        func = DerivativeFunction(**self.CONFIG)
+        result = func.expression({"gauss": density, "sigma": sigma})
+        assert result.ndim == 1
+
+        events = np.array([-2.0, 0.0, 1.0, 3.0])
+        pdf = scipy.stats.norm.pdf(events, scale=1.5)
+        expected = (events**2 / 1.5**3 - 1 / 1.5) * pdf
+        np.testing.assert_allclose(function([x, sigma], result)(events, 1.5), expected)
+
+    def test_independent_of_variable_is_zero(self):
+        a = pt.scalar("a")
+        s = pt.scalar("s")
+        func = DerivativeFunction(**{**self.CONFIG, "x": "s", "order": 2})
+        result = func.expression({"gauss": 3.0 * a, "s": s})
+        value = function([a, s], result, on_unused_input="ignore")(1.0, 2.0)
+        np.testing.assert_allclose(value, 0.0)
+
+    def test_vector_variable_of_scalar_raises(self):
+        x = pt.vector("x")
+        func = DerivativeFunction(**{**self.CONFIG, "x": "x"})
+        with pytest.raises(ValueError, match="gauss_DERIV_1sigma"):
+            func.expression({"gauss": pt.sum(x), "x": x})
+
+    def test_normalization_set_not_implemented(self):
+        s = pt.scalar("s")
+        func = DerivativeFunction(**{**self.CONFIG, "x": "s", "normalization": ["s"]})
+        with pytest.raises(NotImplementedError, match="normalization"):
+            func.expression({"gauss": s**2, "s": s})
+
+    def test_derivative_of_distribution_in_workspace(self):
+        """A derivative of a distribution, built by the model from a workspace."""
+        ws = Workspace(
+            metadata={"hs3_version": "0.3"},
+            distributions=[
+                {
+                    "name": "gauss",
+                    "type": "gaussian_dist",
+                    "x": "x",
+                    "mean": "mean",
+                    "sigma": "sigma",
+                }
+            ],
+            functions=[
+                self.CONFIG,
+                {**self.CONFIG, "name": "d2x", "x": "x", "order": 2},
+            ],
+            parameter_points=[
+                {
+                    "name": "default_values",
+                    "parameters": [
+                        {"name": "mean", "value": 1.0},
+                        {"name": "sigma", "value": 1.0},
+                        {"name": "x", "value": 0.0},
+                    ],
+                }
+            ],
+            domains=[{"name": "default_domain", "type": "product_domain", "axes": []}],
+        )
+        model = ws.model(domain="default_domain", parameter_set="default_values")
+        inputs = [model.parameters[name] for name in ("x", "mean", "sigma")]
+        values = (0.5, 1.0, 2.0)
+        d_sigma = function(
+            inputs, model.functions["gauss_DERIV_1sigma"], on_unused_input="ignore"
+        )(*values)
+        d2_x = function(inputs, model.functions["d2x"], on_unused_input="ignore")(
+            *values
+        )
+        u, sigma = -0.5, 2.0
+        pdf = scipy.stats.norm.pdf(0.5, loc=1.0, scale=sigma)
+        np.testing.assert_allclose(d_sigma, (u**2 / sigma**3 - 1 / sigma) * pdf)
+        np.testing.assert_allclose(d2_x, (u**2 / sigma**4 - 1 / sigma**2) * pdf)

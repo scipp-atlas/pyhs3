@@ -31,6 +31,7 @@ HistogramFunction = standard.HistogramFunction
 RooRecursiveFractionFunction = standard.RooRecursiveFractionFunction
 HistFactoryFunction = standard.HistFactoryFunction
 IntegralFunction = standard.IntegralFunction
+DerivativeFunction = standard.DerivativeFunction
 
 
 # Combine all function registries

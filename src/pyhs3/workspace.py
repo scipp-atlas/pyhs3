@@ -34,6 +34,7 @@ from pyhs3.distributions import (
     Distribution,
     Distributions,
     HistFactoryDistChannel,
+    MixtureModel,
 )
 from pyhs3.distributions.composite import ReferencedNames, pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
@@ -159,14 +160,15 @@ class Workspace(BaseModel):
 
         Resolution assigns objects to the fields of likelihoods and analyses,
         sets the target of each component of a combined distribution or
-        data set, and sets the resolution model of a decay distribution. The
-        objects passed in can belong to the caller or to another
-        workspace, so the workspace resolves copies and loading, failed or not,
-        leaves the caller's objects as they were. A shallow copy is enough for
-        a likelihood, an analysis or a decay distribution: resolution assigns
-        new values to their fields and never changes a list in place, and an
-        analysis names its likelihood, which resolves to the workspace's copy.
-        Nothing else is rebound, so nothing else is copied.
+        data set, and sets the resolution models of a decay distribution or a
+        mixture model. The objects passed in can belong to the caller or to
+        another workspace, so the workspace resolves copies and loading,
+        failed or not, leaves the caller's objects as they were. A shallow
+        copy is enough for a likelihood, an analysis, a decay distribution or
+        a mixture model: resolution assigns new values to their fields and
+        never changes a list in place, and an analysis names its likelihood,
+        which resolves to the workspace's copy. Nothing else is rebound, so
+        nothing else is copied.
         """
 
         def own(item: Any) -> Any:
@@ -174,7 +176,7 @@ class Workspace(BaseModel):
                 return item.model_copy(
                     update={"components": [c.model_copy() for c in item.components]}
                 )
-            if isinstance(item, Likelihood | Analysis | DecayDist):
+            if isinstance(item, Likelihood | Analysis | DecayDist | MixtureModel):
                 return item.model_copy()
             return item
 
@@ -607,11 +609,13 @@ class Workspace(BaseModel):
                         sub.resolve(target)
 
     def _resolve_resolution_models(self, errors: list[str]) -> None:
-        """Resolve the resolution model each decay distribution names.
+        """Resolve the resolution models of the mixture models and decay distributions.
 
         HS3 v0.3, Decay distribution: ``resolutionModel`` is the "name of the
         resolution model", a function or distribution of the document that is
-        a :class:`~pyhs3.base.ResolutionModel`.
+        a :class:`~pyhs3.base.ResolutionModel`. A mixture model whose
+        summands are all resolution models is one itself; one with another
+        summand is a weighted sum of densities and has nothing to resolve.
         """
         candidates: list[Evaluable] = [
             *(self.functions or []),
@@ -620,6 +624,11 @@ class Workspace(BaseModel):
         models = {
             item.name: item for item in candidates if isinstance(item, ResolutionModel)
         }
+        for dist in self.distributions or []:
+            if isinstance(dist, MixtureModel) and all(
+                name in models for name in dist.summands
+            ):
+                dist.resolve([models[name] for name in dist.summands])
         for dist in self.distributions or []:
             if not isinstance(dist, DecayDist):
                 continue

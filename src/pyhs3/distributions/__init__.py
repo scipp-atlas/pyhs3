@@ -45,6 +45,7 @@ LandauDist = basic.LandauDist
 
 # Composite distributions
 MixtureDist = composite.MixtureDist
+MixtureModel = composite.MixtureModel
 ProductDist = composite.ProductDist
 CombinedDist = composite.CombinedDist
 ArrayDist = composite.ArrayDist
@@ -100,6 +101,7 @@ __all__ = [
     "LogNormalDist",
     "LogProbTerms",
     "MixtureDist",
+    "MixtureModel",
     "NormalDist",
     "PoissonContinuousDist",
     "PoissonDist",

@@ -126,6 +126,7 @@ Distributions
    GenNormalDist
    LandauDist
    MixtureDist
+   MixtureModel
    ProductDist
    CombinedDist
    composite.CombinedDistComponent

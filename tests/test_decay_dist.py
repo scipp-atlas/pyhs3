@@ -2,10 +2,11 @@
 Unit tests for ``decay_dist`` and its resolution models (HS3 v0.3, provisional).
 
 ``decay_dist`` is the decay basis (single-sided, double-sided or flipped
-exponential) convolved with a resolution model, ``gauss_model_function`` or
-``truth_model_function``. See
-https://hep-statistics-serialization-standard.github.io/chapters/2.1.1_fundamental_distributions/#decay-distribution
-and https://hep-statistics-serialization-standard.github.io/chapters/2.2_functions/#gaussian-resolution-model.
+exponential) convolved with a resolution model, ``gauss_model_function``,
+``truth_model_function`` or a ``mixture_model`` of them. See
+https://hep-statistics-serialization-standard.github.io/chapters/2.1.1_fundamental_distributions/#decay-distribution,
+https://hep-statistics-serialization-standard.github.io/chapters/2.2_functions/#gaussian-resolution-model
+and https://hep-statistics-serialization-standard.github.io/chapters/2.1.2_composite_distributions/#mixture-model.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from scipy import integrate, special, stats
 
 from pyhs3 import Workspace
 from pyhs3.base import DecayType
-from pyhs3.distributions import DecayDist
+from pyhs3.distributions import DecayDist, MixtureModel
 from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.functions import GaussModelFunction, TruthModelFunction
 
@@ -30,7 +31,21 @@ GAUSS_MODEL = {
     "mean": "bias1",
     "sigma": "sigma1",
 }
+GAUSS_MODEL_2 = {
+    "name": "gm2",
+    "type": "gauss_model_function",
+    "x": "dt",
+    "mean": "bias2",
+    "sigma": "sigma2",
+}
 TRUTH_MODEL = {"name": "tm", "type": "truth_model_function", "x": "dt"}
+MIXTURE_MODEL = {
+    "name": "gmsum",
+    "type": "mixture_model",
+    "summands": ["gm1", "gm2"],
+    "coefficients": ["gm1frac"],
+    "extended": False,
+}
 
 
 def _decay(resolution: str, decay_type: int, name: str = "decay") -> dict:
@@ -70,6 +85,11 @@ def _workspace(distributions: list[dict], functions: list[dict]) -> Workspace:
                     {"name": "tau", "value": 1.548},
                     {"name": "bias1", "value": 0.0},
                     {"name": "sigma1", "value": 1.0},
+                    {"name": "bias2", "value": 0.0},
+                    {"name": "sigma2", "value": 5.0},
+                    {"name": "gm1frac", "value": 0.5},
+                    {"name": "c1", "value": 3.0},
+                    {"name": "c2", "value": 7.0},
                 ],
             }
         ],
@@ -82,14 +102,20 @@ def _workspace(distributions: list[dict], functions: list[dict]) -> Workspace:
                     {"name": "tau", "min": 0.05, "max": 5.0},
                     {"name": "bias1", "min": -2.0, "max": 2.0},
                     {"name": "sigma1", "min": 0.01, "max": 5.0},
+                    {"name": "bias2", "min": -2.0, "max": 2.0},
+                    {"name": "sigma2", "min": 0.01, "max": 10.0},
+                    {"name": "gm1frac", "min": 0.0, "max": 1.0},
+                    {"name": "c1", "min": 0.0, "max": 10.0},
+                    {"name": "c2", "min": 0.0, "max": 10.0},
                 ],
             }
         ],
     )
 
 
-def _model(distribution: dict, functions: list[dict]):
-    ws = _workspace([distribution], functions)
+def _model(distribution: dict, functions: list[dict], others: list[dict] | None = None):
+    """The model of ``distribution``; ``others`` are distributions it names."""
+    ws = _workspace([distribution, *(others or [])], functions)
     return ws.model(
         likelihood=f"L_{distribution['name']}", progress=False, mode="FAST_COMPILE"
     )
@@ -229,8 +255,15 @@ class TestDecayDistWorkspaceResolution:
 
 
 # RooDecay(dt, tau, model, type).getVal({dt}) with dt on [-10, 10], computed
-# with ROOT 6.38.04 for bias1 = 0.3 and sigma1 = 1.0, at XS for tau = 1.548
-# (first row) and tau = 0.6 (second row).
+# with ROOT 6.38.04 for ROOFIT_PARAMETERS, at XS for tau = 1.548 (first row)
+# and tau = 0.6 (second row). gmsum is RooAddModel(gm1, gm2; gm1frac).
+ROOFIT_PARAMETERS = {
+    "bias1": 0.3,
+    "sigma1": 1.0,
+    "bias2": -0.2,
+    "sigma2": 5.0,
+    "gm1frac": 0.3,
+}
 ROOFIT_XS = np.array([-9.5, -3.0, -0.7, 0.0, 0.4, 1.3, 4.0, 9.9])
 ROOFIT_TAUS = (1.548, 0.6)
 ROOFIT_DECAY = {
@@ -258,6 +291,18 @@ ROOFIT_DECAY = {
         [0.00139850904558413, 0.0931650927262304, 0.41164495728543, 0.647007318641685, 0.0, 0.0, 0.0, 0.0],
         [2.21574346915761e-07, 0.0112299123139785, 0.519005403177823, 1.66666676296248, 0.0, 0.0, 0.0, 0.0],
     ],
+    ("gmsum", 0): [
+        [0.00635705869192261, 0.0402310393607481, 0.0761945983143085, 0.106861192598075, 0.124065052294943, 0.139884740084725, 0.0716930451017727, 0.0150011382800314],
+        [0.00829825090649006, 0.0458964052509686, 0.0981192632024449, 0.141386209697341, 0.160281275665073, 0.155390867868685, 0.0486547965626066, 0.00968385899275668],
+    ],
+    ("gmsum", 1): [
+        [0.0125911475394777, 0.0621524444378587, 0.107795595418761, 0.117964351354875, 0.118665171883122, 0.105963239974178, 0.0514309934993567, 0.00978318977482204],
+        [0.0106052021149581, 0.0530711626004338, 0.127310056613574, 0.153168946535449, 0.155508753703021, 0.125143547193608, 0.0426117320345635, 0.00784367494889182],
+    ],
+    ("gmsum", 2): [
+        [0.0188493257386475, 0.0841585567508947, 0.139518702995047, 0.129110414199483, 0.113244425612457, 0.0719106626583738, 0.0310906466243803, 0.00454507841994482],
+        [0.0129156670137679, 0.0602568477387098, 0.156545310179951, 0.164969629521908, 0.150728962768716, 0.094850157178994, 0.0365594633857791, 0.00600068814228183],
+    ],
 }  # fmt: skip
 
 
@@ -266,13 +311,18 @@ class TestDecayDistAgainstRooFit:
 
     @pytest.mark.parametrize(("resolution", "decay_type"), list(ROOFIT_DECAY))
     def test_matches_roodecay(self, resolution, decay_type):
-        functions = [GAUSS_MODEL, TRUTH_MODEL]
-        model = _model(_decay(resolution, decay_type), functions)
+        functions = [GAUSS_MODEL, GAUSS_MODEL_2, TRUTH_MODEL]
+        model = _model(_decay(resolution, decay_type), functions, [MIXTURE_MODEL])
+        parameters = {
+            name: value
+            for name, value in ROOFIT_PARAMETERS.items()
+            if name in model.parameters
+        }
         for tau, expected in zip(
             ROOFIT_TAUS, ROOFIT_DECAY[(resolution, decay_type)], strict=True
         ):
             values = model.pdf_unsafe(
-                "decay", dt=ROOFIT_XS, tau=tau, bias1=0.3, sigma1=1.0
+                "decay", dt=ROOFIT_XS, tau=tau, **parameters
             ).ravel()
             np.testing.assert_allclose(values, expected, rtol=1e-12, atol=0)
 
@@ -356,15 +406,18 @@ class TestDecayDistLogSpace:
 class TestDecayDistNormalization:
     """The analytic integral over ``t``, and the quadrature fallback."""
 
-    @pytest.mark.parametrize("resolution", ["gm1", "tm"])
+    @pytest.mark.parametrize("resolution", ["gm1", "tm", "gmsum"])
     @pytest.mark.parametrize("decay_type", [0, 1, 2])
     def test_density_integrates_to_one(self, resolution, decay_type):
-        model = _model(_decay(resolution, decay_type), [GAUSS_MODEL, TRUTH_MODEL])
+        functions = [GAUSS_MODEL, GAUSS_MODEL_2, TRUTH_MODEL]
+        model = _model(_decay(resolution, decay_type), functions, [MIXTURE_MODEL])
+        point = {"bias1": 0.2, "sigma1": 0.7, "bias2": -0.4, "sigma2": 3.0}
+        point = {name: v for name, v in point.items() if name in model.parameters}
+        if resolution == "gmsum":
+            point["gm1frac"] = 0.4
 
         def density(x):
-            return model.pdf_unsafe(
-                "decay", dt=np.array([x]), tau=0.8, bias1=0.2, sigma1=0.7
-            ).item()
+            return model.pdf_unsafe("decay", dt=np.array([x]), tau=0.8, **point).item()
 
         integral = integrate.quad(density, T_MIN, T_MAX, points=[0.0], limit=200)[0]
         assert integral == pytest.approx(1.0, rel=1e-9)
@@ -405,3 +458,167 @@ class TestDecayDistNormalization:
         assert (
             ws.distributions["decay"].normalization_expression(context, "tau") is None
         )
+
+
+class TestMixtureModelFields:
+    """Validation, parameters and round trip of ``mixture_model``."""
+
+    def test_round_trip(self):
+        dist = MixtureModel(**MIXTURE_MODEL)
+        assert dist.model_dump() == MIXTURE_MODEL
+        assert dist.parameters == {"gm1", "gm2", "gm1frac"}
+
+    def test_has_no_ref_coef_norm(self):
+        """``ref_coef_norm`` is a key of ``mixture_dist`` only."""
+        with pytest.raises(ValueError, match="ref_coef_norm"):
+            MixtureModel(
+                **{
+                    **MIXTURE_MODEL,
+                    "coefficients": ["c1", "c2"],
+                    "ref_coef_norm": "c1",
+                }
+            )
+
+    def test_unresolved_summand_models_raise(self):
+        dist = MixtureModel(**MIXTURE_MODEL)
+        with pytest.raises(RuntimeError, match="not all resolution models"):
+            _ = dist.summand_models
+
+
+class TestMixtureModelStandalone:
+    """Evaluated on its own, a mixture model is the weighted sum of its summands."""
+
+    def test_gaussian_mixture_density(self):
+        model = _model(MIXTURE_MODEL, [GAUSS_MODEL, GAUSS_MODEL_2])
+        xs = np.array([-8.0, -1.0, 0.0, 2.5, 9.0])
+        values = model.pdf_unsafe(
+            "gmsum", dt=xs, bias1=0.3, sigma1=1.0, bias2=-0.2, sigma2=5.0, gm1frac=0.3
+        ).ravel()
+        expected = 0.3 * stats.norm.pdf(xs, 0.3, 1.0) + 0.7 * stats.norm.pdf(
+            xs, -0.2, 5.0
+        )
+        np.testing.assert_allclose(values, expected, rtol=1e-12)
+
+    def test_mixture_of_distributions(self):
+        """Summands that are no resolution models leave nothing to resolve."""
+        gaussian = {
+            "name": "g",
+            "type": "gaussian_dist",
+            "x": "dt",
+            "mean": "bias1",
+            "sigma": "sigma1",
+        }
+        mixture = {**MIXTURE_MODEL, "summands": ["g", "gm2"]}
+        ws = _workspace([mixture, gaussian], [GAUSS_MODEL_2])
+        with pytest.raises(RuntimeError, match="not all resolution models"):
+            _ = ws.distributions["gmsum"].summand_models
+        model = ws.model(likelihood="L_gmsum", progress=False, mode="FAST_COMPILE")
+        values = model.pdf_unsafe(
+            "gmsum",
+            dt=np.array([0.5]),
+            bias1=0.0,
+            sigma1=1.0,
+            bias2=0.0,
+            sigma2=5.0,
+            gm1frac=0.25,
+        )
+        # The gaussian_dist is normalized over dt on [-10, 10].
+        g = stats.norm.pdf(0.5) / (stats.norm.cdf(T_MAX) - stats.norm.cdf(T_MIN))
+        expected = 0.25 * g + 0.75 * stats.norm.pdf(0.5, 0.0, 5.0)
+        assert values.item() == pytest.approx(expected, rel=1e-12)
+
+
+class TestMixtureModelAsResolutionModel:
+    """By linearity, a decay convolved with a mixture is the mixture of the convolutions."""
+
+    def test_workspace_resolves_the_summands(self):
+        ws = _workspace(
+            [_decay("gmsum", 0), MIXTURE_MODEL], [GAUSS_MODEL, GAUSS_MODEL_2]
+        )
+        mixture = ws.distributions["gmsum"]
+        assert ws.distributions["decay"].resolution_model is mixture
+        assert mixture.summand_models == [ws.functions["gm1"], ws.functions["gm2"]]
+
+    def test_callers_objects_are_left_unresolved(self):
+        mixture = MixtureModel(**MIXTURE_MODEL)
+        ws = Workspace(
+            metadata={"hs3_version": "0.3"},
+            distributions=[mixture],
+            functions=[GAUSS_MODEL, GAUSS_MODEL_2],
+        )
+        assert ws.distributions["gmsum"].summand_models
+        with pytest.raises(RuntimeError, match="not all resolution models"):
+            _ = mixture.summand_models
+
+    def test_mixture_of_distributions_is_no_resolution_model(self):
+        gaussian = {
+            "name": "g",
+            "type": "gaussian_dist",
+            "x": "dt",
+            "mean": "bias1",
+            "sigma": "sigma1",
+        }
+        mixture = {**MIXTURE_MODEL, "summands": ["g", "gm2"]}
+        ws = _workspace([_decay("gmsum", 0), mixture, gaussian], [GAUSS_MODEL_2])
+        with pytest.raises(RuntimeError, match="not all resolution models"):
+            ws.model(likelihood="L_decay", progress=False, mode="FAST_COMPILE")
+
+    @pytest.mark.parametrize("decay_type", [0, 1, 2])
+    def test_truth_and_gauss_mixture_follows_the_spec(self, decay_type):
+        """f B(t) + (1 - f) (B * N)(t), normalized.
+
+        RooFit's RooAddModel of a RooTruthModel and a RooGaussModel weights the
+        Gaussian convolution twice as much, as RooGaussModel's convolution
+        before normalization is twice (B * N); HS3 defines the mixture as
+        sum_i c_i m_i of the resolution models themselves.
+        """
+        tau, mean, sigma, frac = 1.2, 0.3, 0.8, 0.35
+        mixture = {**MIXTURE_MODEL, "summands": ["tm", "gm1"]}
+        model = _model(
+            _decay("gmsum", decay_type), [TRUTH_MODEL, GAUSS_MODEL], [mixture]
+        )
+        xs = np.array([-4.0, -0.5, 0.25, 1.0, 6.0])
+        values = model.pdf_unsafe(
+            "decay", dt=xs, tau=tau, bias1=mean, sigma1=sigma, gm1frac=frac
+        ).ravel()
+
+        def convolution(x):
+            return frac * _basis(x, tau, decay_type) + (
+                1 - frac
+            ) * _numerical_convolution(x, tau, mean, sigma, decay_type)
+
+        norm = integrate.quad(convolution, T_MIN, T_MAX, points=[0.0], limit=200)[0]
+        expected = [convolution(x) / norm for x in xs]
+        np.testing.assert_allclose(values, expected, rtol=1e-8)
+
+    @pytest.mark.parametrize("decay_type", [0, 1, 2])
+    def test_n_coefficients_weigh_by_their_share(self, decay_type):
+        """With N coefficients c_i, the weights are c_i / sum(c), as in mixture_dist."""
+        n_mixture = {**MIXTURE_MODEL, "coefficients": ["c1", "c2"]}
+        functions = [GAUSS_MODEL, GAUSS_MODEL_2]
+        n_model = _model(_decay("gmsum", decay_type), functions, [n_mixture])
+        model = _model(_decay("gmsum", decay_type), functions, [MIXTURE_MODEL])
+        point = {"tau": 0.9, "bias1": 0.1, "sigma1": 0.6, "bias2": -0.3, "sigma2": 2.0}
+        xs = np.array([-3.0, 0.0, 0.7, 5.0])
+        np.testing.assert_allclose(
+            n_model.pdf_unsafe("decay", dt=xs, c1=3.0, c2=7.0, **point),
+            model.pdf_unsafe("decay", dt=xs, gm1frac=0.3, **point),
+            rtol=1e-12,
+        )
+
+    def test_log_density_and_gradient_in_the_tail(self):
+        """The summands' log convolutions combine in log space, so the far tail is finite."""
+        model = _model(
+            _decay("gmsum", 0), [GAUSS_MODEL, GAUSS_MODEL_2], [MIXTURE_MODEL]
+        )
+        log_density = model.log_distributions["decay"].sum()
+        names = ("dt", "tau", "bias1", "sigma1", "bias2", "sigma2", "gm1frac")
+        inputs = [model.parameters[name] for name in names]
+        evaluate = pytensor.function(
+            inputs, [log_density, *pytensor.grad(log_density, inputs[1:])]
+        )
+        value, *gradient = evaluate(
+            np.array([-9.5, 0.0]), 1.548, 0.0, 0.05, 0.0, 0.1, 0.5
+        )
+        assert np.isfinite(value)
+        assert np.all(np.isfinite(gradient))

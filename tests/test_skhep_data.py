@@ -73,14 +73,30 @@ def test_download_all_fetches_every_file(monkeypatch):
     assert skhep_data.download_all() == [f"/cache/{f}" for f in skhep_data.FILES]
 
 
+class Reporter:
+    """A stand-in for pytest's terminal reporter that records its lines."""
+
+    def __init__(self):
+        self.lines: list[str] = []
+
+    def write_line(self, line, **_markup):
+        self.lines.append(line)
+
+
 class Options:
     """A stand-in for pytest.Config that answers getoption from a dict."""
 
     def __init__(self, **options):
         self.options = options
+        self.reporter = Reporter()
+        self.pluginmanager = self
 
     def getoption(self, name, default=None):
         return self.options.get(name, default)
+
+    def get_plugin(self, name):
+        assert name == "terminalreporter"
+        return self.reporter
 
 
 @pytest.fixture
@@ -107,3 +123,71 @@ def test_worker_does_not_download(monkeypatch, downloads):
 def test_single_process_run_downloads_lazily(downloads, options):
     skhep_data.download_before_workers(Options(**options))
     assert downloads == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [requests.ConnectionError("no network"), PermissionError("in use")],
+    ids=["offline", "file_in_use"],
+)
+def test_failed_download_warns_and_lets_the_run_continue(monkeypatch, error):
+    def download_all():
+        raise error
+
+    monkeypatch.setattr(skhep_data, "download_all", download_all)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    config = Options(dist="worksteal")
+
+    skhep_data.download_before_workers(config)
+    (line,) = config.reporter.lines
+    assert line.startswith("WARNING: ")
+    assert str(error) in line
+    # It says how to fill the cache without the network.
+    assert "--from" in line
+    assert str(skhep_data.skhep_testdata.data.cache_path()) in line
+
+
+@pytest.fixture
+def source(tmp_path):
+    """A directory holding a copy of every file the tests use."""
+    directory = tmp_path / "source"
+    directory.mkdir()
+    for name in skhep_data.FILES:
+        (directory / name).write_text(name)
+    return directory
+
+
+def test_fill_from_copies_every_file_into_the_cache(tmp_path, source):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+
+    paths = skhep_data.fill_from(source, cache)
+    assert paths == [cache / name for name in skhep_data.FILES]
+    for name in skhep_data.FILES:
+        assert (cache / name).read_text() == name
+
+
+def test_fill_from_names_a_file_the_directory_lacks(tmp_path, source):
+    missing = skhep_data.FILES[0]
+    (source / missing).unlink()
+
+    with pytest.raises(FileNotFoundError, match=missing):
+        skhep_data.fill_from(source, tmp_path)
+
+
+def test_main_fills_the_cache_from_a_directory(monkeypatch, tmp_path, source, capsys):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(skhep_data.skhep_testdata.data, "cache_path", lambda: cache)
+
+    skhep_data.main(["--from", str(source)])
+    assert capsys.readouterr().out.split() == [
+        str(cache / name) for name in skhep_data.FILES
+    ]
+
+
+def test_main_downloads_without_arguments(monkeypatch, capsys):
+    monkeypatch.setattr(skhep_data, "download_all", lambda: ["/cache/a", "/cache/b"])
+
+    skhep_data.main([])
+    assert capsys.readouterr().out.split() == ["/cache/a", "/cache/b"]

@@ -45,6 +45,7 @@ LandauDist = basic.LandauDist
 
 # Composite distributions
 MixtureDist = composite.MixtureDist
+MixtureModel = composite.MixtureModel
 ProductDist = composite.ProductDist
 EfficiencyProductDist = composite.EfficiencyProductDist
 CombinedDist = composite.CombinedDist
@@ -67,6 +68,7 @@ AsymmetricCrystalBallDist = physics.AsymmetricCrystalBallDist
 ArgusDist = physics.ArgusDist
 BukinDist = physics.BukinDist
 RelativisticBreitWignerDist = physics.RelativisticBreitWignerDist
+DecayDist = physics.DecayDist
 
 # CMS-specific distributions
 FastVerticalInterpHistPdf2Dist = cms.FastVerticalInterpHistPdf2Dist
@@ -84,6 +86,7 @@ __all__ = [
     "BukinDist",
     "CombinedDist",
     "CrystalBallDist",
+    "DecayDist",
     "Distribution",
     "Distributions",
     "EfficiencyProductDist",
@@ -100,6 +103,7 @@ __all__ = [
     "LogNormalDist",
     "LogProbTerms",
     "MixtureDist",
+    "MixtureModel",
     "NormalDist",
     "PoissonContinuousDist",
     "PoissonDist",

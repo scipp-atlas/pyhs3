@@ -57,6 +57,8 @@ Base Classes
    :nosignatures:
 
    base.Evaluable
+   base.ResolutionModel
+   base.DecayType
    collections.HS3Item
    collections.OptionallyNamedModel
    collections.NamedModel
@@ -100,6 +102,8 @@ Functions
    HistogramFunction
    IntegralFunction
    RooRecursiveFractionFunction
+   GaussModelFunction
+   TruthModelFunction
 
 Distributions
 -------------
@@ -125,6 +129,7 @@ Distributions
    GenNormalDist
    LandauDist
    MixtureDist
+   MixtureModel
    ProductDist
    EfficiencyProductDist
    CombinedDist
@@ -142,6 +147,7 @@ Distributions
    BukinDist
    RelativisticBreitWignerDist
    physics.RelativisticBreitWignerChannel
+   DecayDist
    HistFactoryDistChannel
 
 HistFactory

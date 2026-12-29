@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
+import numpy as np
 import pytensor.tensor as pt
 from pydantic import (
     BaseModel,
@@ -25,7 +26,7 @@ from pydantic import (
     model_validator,
 )
 
-from pyhs3.base import HasInternalNodes, balanced_sum
+from pyhs3.base import DecayType, HasInternalNodes, ResolutionModel, balanced_sum
 from pyhs3.context import Context
 from pyhs3.data import BinnedData, CombinedData, Datum, check_selection_keys
 from pyhs3.distributions import basic, mathematical
@@ -57,11 +58,20 @@ def _stable_logsumexp(
     enters the sum multiplied by the corresponding entry of ``weights``, which
     may be negative or zero.  This is how :class:`MixtureDist` evaluates
     log(sum_i c_i f_i) with ``x = log f`` and ``weights = c``.  The max shift
-    uses ``x`` only, so every exp(x - m) stays <= 1 and the result is stable
-    in the same regimes, while the weights enter linearly: the derivative
+    is taken over the entries of ``x`` with a nonzero weight only, so every
+    weighted exp(x - m) stays <= 1 and the result is stable in the same
+    regimes: a zero-weight term far above the weighted ones would otherwise
+    set the shift and underflow every weighted term to 0.0, giving -inf
+    where the result is finite.  The weights enter linearly: the derivative
     with respect to a weight is exp(x - m) / sum, finite even where the
     weight is exactly zero (unlike writing the term as log|w| + x, whose
-    derivative 1/w is infinite there).  A negative total gives NaN (log of a
+    derivative 1/w is infinite there).  A zero-weight term can sit above the
+    shift, so its exp(x - m) is capped at exp(L) with L half the log of the
+    largest float: the term still adds 0 * exp(L) = 0, never 0 * inf = NaN,
+    and its weight's derivative stays finite.  The cap binds only more than
+    L above every weighted term, where that derivative exceeds exp(L) / sum
+    and is reported as exp(L) / sum instead; half the log of the largest
+    float leaves room to multiply two such derivatives without overflow.  A negative total gives NaN (log of a
     negative number), surfacing a density that is negative somewhere; a total
     of exactly zero gives -inf.  When positive and negative terms nearly
     cancel, the relative precision of the total is limited by that
@@ -87,11 +97,18 @@ def _stable_logsumexp(
         (whose own gradient contribution stays finite; see the
         ``_stable_logsumexp`` tests in ``tests/test_distributions.py``).
     """
-    m = pt.max(x, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
-    safe_m = pt.switch(pt.isinf(m), 0.0, m)
-    shifted = pt.exp(x - safe_m)
-    if weights is not None:
-        shifted = weights * shifted
+    if weights is None:
+        m = pt.max(x, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
+        safe_m = pt.switch(pt.isinf(m), 0.0, m)
+        shifted = pt.exp(x - safe_m)
+    else:
+        # x and weights broadcast to their common shape here; the shift
+        # comes from the weighted entries only (see the docstring).
+        weighted = pt.switch(pt.neq(weights, 0.0), x, -np.inf)
+        m = pt.max(weighted, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
+        safe_m = pt.switch(pt.isinf(m), 0.0, m)
+        cap = 0.5 * np.log(np.finfo(x.dtype).max)
+        shifted = weights * pt.exp(pt.minimum(x - safe_m, cap))
     result = safe_m + pt.log(
         pt.sum(shifted, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
     )
@@ -422,20 +439,20 @@ class MixtureDist(Distribution):
             TensorVar: Log of the mixture PDF, with the summands' shape.
         """
         log_terms = [context.log_density(summand) for summand in self.summands]
+        return _weighted_logsumexp(log_terms, self._weights(context))
 
+    def _weights(self, context: Context) -> list[TensorVar]:
+        """The weight wᵢ of each summand, as :meth:`log_likelihood` lists them."""
         if len(self.coefficients) == len(self.summands):
             # likelihood() fills the coefficient and yield caches that
             # log_prob_terms() and expected_yield() read; reuse its nodes.
             self.likelihood(context)
             coeffs = cast(list[TensorVar], self._cached_coeffs)
             nu = cast(TensorVar, self._cached_nu_expr)
-            weights = [coeff / nu for coeff in coeffs]
-        else:
-            coeffs = [context[coeff] for coeff in self.coefficients]
-            last = 1 - balanced_sum(coeffs, pt.constant(0.0))
-            weights = [*coeffs, cast(TensorVar, last)]
-
-        return _weighted_logsumexp(log_terms, weights)
+            return [coeff / nu for coeff in coeffs]
+        coeffs = [context[coeff] for coeff in self.coefficients]
+        last = 1 - balanced_sum(coeffs, pt.constant(0.0))
+        return [*coeffs, cast(TensorVar, last)]
 
     def expected_yield(self, context: Context) -> TensorVar:
         """
@@ -582,6 +599,108 @@ class MixtureDist(Distribution):
             per_event=[per_event_term],
             channel=[-self._cached_nu_expr],
         )
+
+
+class MixtureModel(MixtureDist, ResolutionModel):
+    r"""
+    Mixture model: a weighted sum of resolution models or model densities.
+
+    .. math::
+
+        \text{MixtureModel}(x) = \sum_{i=1}^{n} c_i\,m_i(x),
+
+    with :math:`c_n = 1 - \sum_{i=1}^{n-1} c_i` when one coefficient fewer
+    than summands is given. It evaluates as a :class:`MixtureDist` with the
+    same ``summands``, ``coefficients`` and ``extended``, and it has no
+    ``ref_coef_norm``. Its summands may be functions, such as
+    :class:`~pyhs3.functions.GaussModelFunction`; their densities over the
+    real line then enter the sum, not renormalized over the domain.
+
+    When every summand is a :class:`~pyhs3.base.ResolutionModel`, the mixture
+    is one too, as RooFit's ``RooAddModel``: a
+    :class:`~pyhs3.distributions.DecayDist` may name it as its
+    ``resolutionModel``, and by linearity of the convolution,
+    :math:`B * \sum_i w_i m_i = \sum_i w_i (B * m_i)` with the weights
+    :math:`w_i` of :meth:`MixtureDist.log_likelihood`. A
+    :class:`~pyhs3.Workspace` resolves the summands to their objects. For a
+    mixture of a ``truth_model_function`` and a ``gauss_model_function``,
+    RooFit weights the Gaussian convolution twice as much, since
+    ``RooGaussModel`` computes twice :math:`B * m_i` before normalization;
+    this implementation follows the HS3 definition.
+
+    HS3 v0.3 marks this type provisional.
+
+    ROOT Reference:
+        :root:`RooAddModel`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.mixture-model"
+
+    type: Literal["mixture_model"] = "mixture_model"  # type: ignore[assignment]
+    # HS3 defines no ref_coef_norm for mixture_model: only None validates.
+    ref_coef_norm: None = Field(default=None, json_schema_extra={"preprocess": False})
+    _summand_models: list[ResolutionModel] | None = PrivateAttr(default=None)
+
+    @property
+    def summand_models(self) -> list[ResolutionModel]:
+        """The resolution models ``summands`` names, as the workspace resolved them."""
+        if self._summand_models is None:
+            msg = (
+                f"mixture_model '{self.name}' is no resolution model: its "
+                f"summands {self.summands} are not all resolution models a "
+                "Workspace resolved"
+            )
+            raise RuntimeError(msg)
+        return self._summand_models
+
+    def resolve(self, targets: list[ResolutionModel] | None) -> None:
+        """Set the resolution models ``summands`` names, in order.
+
+        ``None`` clears them: the mixture is then no resolution model.
+        """
+        self._summand_models = targets
+
+    def log_decay_convolution(
+        self,
+        context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r""":math:`\log \sum_i w_i (B * m_i)(t)`, a weighted logsumexp of the summands' log convolutions."""
+        log_terms = [
+            model.log_decay_convolution(context, t, tau, decay_type)
+            for model in self.summand_models
+        ]
+        return _weighted_logsumexp(log_terms, self._weights(context))
+
+    def decay_convolution_antiderivative(
+        self,
+        context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r""":math:`\sum_i w_i F_i(t)` for the summands' antiderivatives :math:`F_i`."""
+        terms = [
+            weight * model.decay_convolution_antiderivative(context, t, tau, decay_type)
+            for weight, model in zip(
+                self._weights(context), self.summand_models, strict=True
+            )
+        ]
+        return balanced_sum(terms, pt.constant(0.0))
+
+    def convolution_parameters(self) -> list[str]:
+        """The coefficients and the summands' convolution parameters."""
+        return [
+            *self.coefficients,
+            *(
+                name
+                for model in self.summand_models
+                for name in model.convolution_parameters()
+            ),
+        ]
 
 
 class ProductDist(Distribution):
@@ -1232,6 +1351,7 @@ def _variates(
 # Registry of composite distributions
 distributions: dict[str, type[Distribution]] = {
     "mixture_dist": MixtureDist,
+    "mixture_model": MixtureModel,
     "product_dist": ProductDist,
     "efficiency_product_pdf_dist": EfficiencyProductDist,
     "combined_dist": CombinedDist,
@@ -1246,6 +1366,7 @@ __all__ = [
     "CombinedDistComponent",
     "EfficiencyProductDist",
     "MixtureDist",
+    "MixtureModel",
     "ProductDist",
     "ReferencedNames",
     "distributions",

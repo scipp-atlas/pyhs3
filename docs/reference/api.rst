@@ -131,6 +131,8 @@ Distributions
    MixtureModel
    ProductDist
    EfficiencyProductDist
+   DensityFunctionDist
+   LogDensityFunctionDist
    CombinedDist
    composite.CombinedDistComponent
    ArrayDist

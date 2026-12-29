@@ -435,7 +435,10 @@ class Distribution(Evaluable, ABC):
         integral (whether analytic or Gauss-Legendre quadrature) is a sum of
         positive terms and is far less underflow-prone than the raw density,
         so log(integral) is subtracted rather than computed as its own
-        analytic log form.
+        analytic log form.  A distribution given by the log of its density,
+        whose probability-space likelihood can itself overflow, overrides
+        ``_log_normalization_integral_for`` to integrate in log space
+        (:class:`~pyhs3.distributions.LogDensityFunctionDist`).
 
         All distributions are automatically normalized over observables present
         in the context, unless explicitly opted out via _normalizable = False.
@@ -456,11 +459,37 @@ class Distribution(Evaluable, ABC):
         if self._normalizable:
             matching = self._matching_observables(context)
             if matching:
-                raw = self.likelihood(context)
-                integral = self._normalization_integral_for(raw, context, matching)
-                log_raw = log_raw - pt.log(integral)
+                log_raw = log_raw - self._log_normalization_integral_for(
+                    context, matching
+                )
 
         return log_raw
+
+    def _log_normalization_integral_for(
+        self,
+        context: Context,
+        matching: list[tuple[str, TensorVar, TensorVar]],
+    ) -> TensorVar:
+        """
+        Log of the normalization integral, for :meth:`log_expression`.
+
+        Default: the log of :meth:`_normalization_integral_for` applied to the
+        probability-space :meth:`likelihood`.  Override where the likelihood
+        itself can overflow or underflow, e.g. a density given by its log,
+        to integrate in log space instead.
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables)
+            matching: Non-empty list of (name, lower, upper), as returned by
+                _matching_observables().
+
+        Returns:
+            Symbolic log of the normalization integral.
+        """
+        raw = self.likelihood(context)
+        return cast(
+            TensorVar, pt.log(self._normalization_integral_for(raw, context, matching))
+        )
 
     def stackable(self, context: Context) -> bool:
         """Whether :meth:`stacked_log_likelihood` can evaluate this distribution in ``context``.

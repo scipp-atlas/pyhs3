@@ -250,8 +250,8 @@ Fit other datasets without recompiling
 --------------------------------------
 
 To fit toys or an Asimov dataset, pass ``data_inputs=True``. The binned
-observed counts of each HistFactory channel then become inputs of the compiled
-function: ``value``, ``grad`` and ``value_and_grad`` take a ``data`` mapping
+observed counts of each HistFactory channel and bin-count distribution then
+become inputs of the compiled function: ``value``, ``grad`` and ``value_and_grad`` take a ``data`` mapping
 with the same keys and shapes as ``model.observed_data``, one ``(B,)`` array
 per channel for a channel of ``B`` bins, keyed by channel name. Without
 ``data``, they use the model's observed data. Unbinned data stay baked in, and

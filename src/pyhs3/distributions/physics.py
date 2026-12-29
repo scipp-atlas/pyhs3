@@ -814,8 +814,8 @@ class BukinDist(Distribution):
 
         x1, x2 = self._transition_points(context)
 
-        # Xp - x1 = hp (1 - r1) / 2 and Xp - x2 = -hp (1 + r1) / 2 are nonzero
-        # since |r1| < 1, and r4 -/+ xi > 0 for every real xi.
+        # Xp - x1 = hp (1 - r1) / 2 and Xp - x2 = -hp (1 + r1) / 2 are nonzero,
+        # where r1 = xi / sqrt(xi**2 + 1) and |r1| < 1; r4 -/+ xi > 0 for real xi.
         left = (
             rho1 * (x - x1) ** 2 / (Xp - x1) ** 2
             - ln2
@@ -845,23 +845,28 @@ class BukinDist(Distribution):
             pt.switch(x < x1, left, pt.switch(x < x2, core, right)),
         )
 
-    def breakpoints(self, context: Context) -> list[TensorVar]:
+    def breakpoints(self, context: Context, observable_name: str) -> list[TensorVar]:
         """
         Return the two Bukin transition points ``x1`` and ``x2``.
 
-        The density changes formula at these points. Both are symbolic because
-        they depend on ``Xp``, ``sigp`` and ``xi``. When one of those parameters
-        is built from the integrated observable, the points would depend on it
-        too, so nothing is returned and the normalization keeps the unsplit
-        rule.
+        The density changes formula at these points in the distribution's own
+        ``x``. Both are symbolic because they depend on ``Xp``, ``sigp`` and
+        ``xi``. When the integrated observable is not this distribution's
+        ``x``, or when one of those parameters is built from the integrated
+        observable, the points would not locate the kinks in the integration
+        variable, so nothing is returned and the normalization keeps the
+        unsplit rule.
 
         Args:
             context: Mapping of names to pytensor variables
+            observable_name: Name of the observable being integrated over
 
         Returns:
             ``[x1, x2]`` in increasing order, or ``[]``.
         """
-        if self._depends_on_observable(context, self.x, ["Xp", "sigp", "xi"]):
+        if observable_name != self._parameters["x"] or self._depends_on_observable(
+            context, observable_name, ["Xp", "sigp", "xi"]
+        ):
             return []
         x1, x2 = self._transition_points(context)
         return [x1, x2]

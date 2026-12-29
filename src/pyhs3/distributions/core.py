@@ -191,20 +191,22 @@ class Distribution(Evaluable, ABC):
         """
         return None
 
-    def breakpoints(self, _context: Context) -> list[TensorVar]:
+    def breakpoints(self, _context: Context, _observable_name: str) -> list[TensorVar]:
         """
         Return symbolic breakpoints for numerical normalization.
 
         The default is no breakpoints, leaving the single Gauss-Legendre rule
         unchanged. A distribution whose density changes formula at a kink can
-        return the positions of those kinks. Scalar points are split at; they
-        are clipped to the observable domain before integration, and since the
+        return the positions of those kinks in the coordinate of the integrated
+        observable ``observable_name``. Scalar points are split at; they are
+        clipped to the observable domain before integration, and since the
         pieces telescope, their order only affects accuracy (return them in
         increasing order to keep the pieces aligned with the kinks). Non-scalar
         points (parameter scans) keep the unsplit rule with a warning.
 
         Args:
             context: Mapping of names to pytensor variables
+            observable_name: Name of the observable being integrated over
 
         Returns:
             Breakpoints in increasing order, or an empty list.
@@ -265,11 +267,7 @@ class Distribution(Evaluable, ABC):
         Returns:
             True if the observable's leaf is an ancestor of any of the fields.
         """
-        leaf = context.parameters.get(
-            observable_name, context.auxiliaries.get(observable_name)
-        )
-        if leaf is None:
-            return False
+        leaf = context.parameters[observable_name]
         return bool(
             self._upstream_among(context, [self._parameters[f] for f in fields], {leaf})
         )
@@ -396,7 +394,7 @@ class Distribution(Evaluable, ABC):
         # every ExpandDims(leaf) view inside the integrand.
         obs_name, lower, upper = matching[0]
         leaf = context.parameters[obs_name]
-        points = self.breakpoints(context)
+        points = self.breakpoints(context, obs_name)
         if not points:
             return gauss_legendre_integral(raw, leaf, lower, upper)
 
@@ -405,7 +403,7 @@ class Distribution(Evaluable, ABC):
         if any(point.ndim != 0 for point in points):
             log.warning(
                 "non-scalar breakpoints (parameter scan): normalization keeps "
-                "the unsplit %d-node rule",
+                "the unsplit %d-node rule (see #497)",
                 _GL_ORDER,
             )
             return gauss_legendre_integral(raw, leaf, lower, upper)
@@ -418,11 +416,14 @@ class Distribution(Evaluable, ABC):
             edges.append(pt.clip(point, lower, upper))
         edges.append(upper)
 
-        return pt.add(
-            *(
-                gauss_legendre_integral(raw, leaf, lo, hi, n=_BREAKPOINT_GL_ORDER)
-                for lo, hi in pairwise(edges)
-            )
+        return cast(
+            TensorVar,
+            pt.add(
+                *(
+                    gauss_legendre_integral(raw, leaf, lo, hi, n=_BREAKPOINT_GL_ORDER)
+                    for lo, hi in pairwise(edges)
+                )
+            ),
         )
 
     def _apply_normalization(

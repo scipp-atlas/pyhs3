@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import pytensor.tensor as pt
 import pytest
@@ -251,7 +253,7 @@ def test_distribution_without_breakpoints_is_unchanged():
     assert float(fa()) == pytest.approx(float(fe()), rel=1e-12)
 
 
-def test_vector_xp_override_uses_unsplit_normalization():
+def test_vector_xp_override_uses_unsplit_normalization(caplog):
     """A multi-element Xp override keeps the old unsplit integral."""
     x = pt.vector("x")
     xp = pt.vector("Xp")
@@ -278,27 +280,31 @@ def test_vector_xp_override_uses_unsplit_normalization():
     )
     raw = dist.likelihood(context)
     matching = dist._matching_observables(context)
-    expr = dist._normalization_integral_for(raw, context, matching)
+    with caplog.at_level(logging.WARNING, logger="pyhs3.distributions.core"):
+        expr = dist._normalization_integral_for(raw, context, matching)
     fn = function([x, xp], expr, mode="FAST_COMPILE", on_unused_input="ignore")
     value = fn(np.linspace(0.0, 10.0, 5), np.array([2.0, 4.0, 6.0]))
     assert value.shape == (3,)
     assert np.all(np.isfinite(value))
+    assert "non-scalar breakpoints (parameter scan)" in caplog.text
+    assert "unsplit 64-node rule (see #497)" in caplog.text
 
 
-def test_breakpoints_with_auxiliary_observable():
-    """An observable supplied only through auxiliaries does not fail the lookup."""
-    x = pt.vector("x")
+def test_breakpoints_not_used_for_other_observable():
+    """Breakpoints in x coordinates are not used to integrate another variable."""
+    obs = pt.vector("obs")
     context = Context(
         parameters={
+            "x": 2.0 * obs,
+            "obs": obs,
             "Xp": pt.constant(91.0),
             "sigp": pt.constant(2.5),
             "xi": pt.constant(0.2),
             "rho1": pt.constant(-0.1),
             "rho2": pt.constant(0.1),
         },
-        auxiliaries={"x": x},
-        observables={"x": (pt.constant(70.0), pt.constant(110.0))},
-        views={"x": x[:, None]},
+        observables={"obs": (pt.constant(70.0), pt.constant(110.0))},
+        views={"obs": obs[:, None]},
     )
     dist = BukinDist(
         name="bukin",
@@ -309,8 +315,7 @@ def test_breakpoints_with_auxiliary_observable():
         rho1="rho1",
         rho2="rho2",
     )
-    points = dist.breakpoints(context)
-    assert len(points) == 2
+    assert dist.breakpoints(context, "obs") == []
 
 
 def test_breakpoints_depending_on_observable_use_unsplit():

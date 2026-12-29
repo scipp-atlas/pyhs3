@@ -232,7 +232,9 @@ class ChebychevDist(Distribution):
 
         Returns:
             pytensor.tensor.variable.TensorVariable: :math:`T_0(z) + \sum_i a_i T_i(z)`,
-            in the shape of the view of ``x``.
+            the view of ``x`` broadcast against the coefficients: ``(N, 1)``
+            for an ``(N, 1)`` view and scalar coefficients, ``(N, M)`` for
+            coefficients batched over ``M`` parameter points as ``(1, M)``.
 
         Raises:
             ValueError: If ``x`` has no observable/domain bounds.
@@ -268,9 +270,9 @@ class ChebychevDist(Distribution):
         :math:`|T_i| \le 1` on :math:`[-1, 1]`, so neither value of :math:`G`
         is large next to their difference.
 
-        The bounds are substituted into the observable's view, so the result
-        has the view's shape with every axis of length 1, as for the base-class
-        integral.
+        The bounds are substituted into the observable's view, so only the
+        event axis is reduced to length 1: the result is ``(1, 1)`` for scalar
+        coefficients and ``(1, M)`` for coefficients batched as ``(1, M)``.
 
         Returns None, deferring to quadrature, when the observable is not this
         distribution's ``x``, and when a coefficient depends on that

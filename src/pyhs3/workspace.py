@@ -24,12 +24,13 @@ from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
-from pyhs3.base import Evaluable, HasInternalNodes
+from pyhs3.base import Evaluable, HasInternalNodes, ResolutionModel
 from pyhs3.collections import DOCUMENT_HS3_VERSION, NamedCollection, T
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
     CombinedDist,
+    DecayDist,
     Distribution,
     Distributions,
     HistFactoryDistChannel,
@@ -157,14 +158,15 @@ class Workspace(BaseModel):
         """Replace the objects resolution rebinds with copies the workspace owns.
 
         Resolution assigns objects to the fields of likelihoods and analyses,
-        and sets the target of each component of a combined distribution or
-        data set. The objects passed in can belong to the caller or to another
+        sets the target of each component of a combined distribution or
+        data set, and sets the resolution model of a decay distribution. The
+        objects passed in can belong to the caller or to another
         workspace, so the workspace resolves copies and loading, failed or not,
         leaves the caller's objects as they were. A shallow copy is enough for
-        a likelihood or an analysis: resolution assigns new lists to their
-        fields and never changes a list in place, and an analysis names its
-        likelihood, which resolves to the workspace's copy. Nothing else is
-        rebound, so nothing else is copied.
+        a likelihood, an analysis or a decay distribution: resolution assigns
+        new values to their fields and never changes a list in place, and an
+        analysis names its likelihood, which resolves to the workspace's copy.
+        Nothing else is rebound, so nothing else is copied.
         """
 
         def own(item: Any) -> Any:
@@ -172,7 +174,7 @@ class Workspace(BaseModel):
                 return item.model_copy(
                     update={"components": [c.model_copy() for c in item.components]}
                 )
-            if isinstance(item, Likelihood | Analysis):
+            if isinstance(item, Likelihood | Analysis | DecayDist):
                 return item.model_copy()
             return item
 
@@ -256,6 +258,7 @@ class Workspace(BaseModel):
         # their factors
         count = len(errors)
         self._resolve_combined_components(errors)
+        self._resolve_resolution_models(errors)
         referenced_names = self._reference_walk()
         try:
             self._validate_selection_columns()
@@ -602,6 +605,33 @@ class Workspace(BaseModel):
                         errors,
                     ):
                         sub.resolve(target)
+
+    def _resolve_resolution_models(self, errors: list[str]) -> None:
+        """Resolve the resolution model each decay distribution names.
+
+        HS3 v0.3, Decay distribution: ``resolutionModel`` is the "name of the
+        resolution model", a function or distribution of the document that is
+        a :class:`~pyhs3.base.ResolutionModel`.
+        """
+        candidates: list[Evaluable] = [
+            *(self.functions or []),
+            *(self.distributions or []),
+        ]
+        models = {
+            item.name: item for item in candidates if isinstance(item, ResolutionModel)
+        }
+        for dist in self.distributions or []:
+            if not isinstance(dist, DecayDist):
+                continue
+            target = models.get(dist.resolutionModel)
+            if target is None:
+                errors.append(
+                    f"decay_dist '{dist.name}' names '{dist.resolutionModel}' as "
+                    "its resolution model, which is no resolution model of the "
+                    "workspace"
+                )
+                continue
+            dist.resolve(target)
 
     def _validate_selection_columns(self) -> None:
         """Check the columns and keys of the combined distributions and data sets.

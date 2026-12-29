@@ -30,6 +30,8 @@ CMSAsymPowFunction = standard.CMSAsymPowFunction
 HistogramFunction = standard.HistogramFunction
 RooRecursiveFractionFunction = standard.RooRecursiveFractionFunction
 HistFactoryFunction = standard.HistFactoryFunction
+GaussModelFunction = standard.GaussModelFunction
+TruthModelFunction = standard.TruthModelFunction
 DerivativeFunction = standard.DerivativeFunction
 
 

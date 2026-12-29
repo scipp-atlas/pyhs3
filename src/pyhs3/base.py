@@ -10,6 +10,7 @@ import inspect
 import types
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from enum import IntEnum
 from typing import Any, cast, get_args, get_origin
 
 import pytensor.tensor as pt
@@ -121,6 +122,66 @@ class HasDependencies(ABC):
     @abstractmethod
     def dependencies(self) -> set[str]:
         """Return the set of parameter names this entity depends on."""
+
+
+class DecayType(IntEnum):
+    r"""The decay basis of a ``decay_dist``, by its HS3 ``decayType`` code.
+
+    HS3 v0.3, Decay distribution
+    (https://hep-statistics-serialization-standard.github.io/chapters/2.1.1_fundamental_distributions/#decay-distribution),
+    with the names of RooFit's ``RooDecay::DecayType``:
+
+    - ``SINGLE_SIDED`` (0): :math:`B(t) = \exp(-t/\tau)` for :math:`t \ge 0`, 0 otherwise;
+    - ``DOUBLE_SIDED`` (1): :math:`B(t) = \exp(-|t|/\tau)`;
+    - ``FLIPPED`` (2): :math:`B(t) = \exp(t/\tau)` for :math:`t \le 0`, 0 otherwise.
+    """
+
+    SINGLE_SIDED = 0
+    DOUBLE_SIDED = 1
+    FLIPPED = 2
+
+
+class ResolutionModel(ABC):
+    r"""A resolution model :math:`R` that a ``decay_dist`` convolves its decay basis with.
+
+    HS3 v0.3 (provisional types) defines the decay distribution as
+    :math:`(B * R)(t) = \int B(t')\,R(t - t')\,\mathrm{d}t'` for a decay basis
+    :math:`B` (see :class:`DecayType`). A resolution model computes that
+    convolution in closed form, and its antiderivative in :math:`t` for the
+    normalization; RooFit's ``RooResolutionModel`` plays the same role.
+
+    The convolution is taken in the decay time ``t`` of the ``decay_dist``,
+    which is passed in; ``tau`` is :math:`\tau > 0`. Both are tensors that
+    broadcast against each other and the model's own parameters, e.g. ``t``
+    of shape ``(N, 1)`` for N events and ``tau`` a scalar or ``(M,)`` batch.
+    """
+
+    @abstractmethod
+    def log_decay_convolution(
+        self,
+        context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r""":math:`\log (B * R)(t)` for the basis ``decay_type``, with the shape of ``t`` and ``tau`` broadcast."""
+
+    @abstractmethod
+    def decay_convolution_antiderivative(
+        self,
+        context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r"""An antiderivative in ``t`` of :math:`(B * R)(t)`, continuous in ``t``."""
+
+    @abstractmethod
+    def convolution_parameters(self) -> list[str]:
+        """Names of the context entries the convolution reads, other than ``t`` and ``tau``.
+
+        The antiderivative assumes they are constant in ``t``.
+        """
 
 
 class Evaluable(NamedModel, ABC):

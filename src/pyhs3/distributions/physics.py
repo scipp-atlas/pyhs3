@@ -20,9 +20,9 @@ from typing import Literal, cast
 
 import numpy as np
 import pytensor.tensor as pt
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
-from pyhs3.base import balanced_sum
+from pyhs3.base import DecayType, ResolutionModel, balanced_sum
 from pyhs3.context import Context
 from pyhs3.distributions.core import Distribution
 from pyhs3.typing.aliases import TensorVar
@@ -1104,12 +1104,118 @@ class RelativisticBreitWignerDist(Distribution):
         return cast(TensorVar, numerator / denominator)
 
 
+class DecayDist(Distribution):
+    r"""
+    Decay distribution: an exponential decay convolved with a resolution model.
+
+    Implements the HS3 decay distribution, as RooFit's ``RooDecay``:
+
+    .. math::
+
+        f(t; \tau, R) = \frac{1}{\mathcal{M}}\,(B * R)(t)
+        = \frac{1}{\mathcal{M}} \int_{-\infty}^{\infty} B(t')\,R(t - t')\,\mathrm{d}t',
+
+    where the basis :math:`B` is the single-sided, double-sided or flipped
+    exponential that ``decayType`` selects (see
+    :class:`~pyhs3.base.DecayType`) and :math:`R` is the resolution model
+    ``resolutionModel`` names (a :class:`~pyhs3.base.ResolutionModel`, such as
+    :class:`~pyhs3.functions.GaussModelFunction`), which computes the
+    convolution in closed form. A :class:`~pyhs3.Workspace` resolves that
+    name to the object; the model then builds the resolution model, and its
+    parameters, before this distribution.
+
+    The log density is the resolution model's log-space convolution, finite
+    where the density underflows. The normalization over ``t`` is the
+    resolution model's antiderivative of the convolution, evaluated at the
+    bounds of the domain; quadrature integrates instead when ``tau`` or a
+    parameter of the resolution model depends on ``t``, or when the
+    normalization is over another observable.
+
+    Field names follow HS3.
+
+    Parameters:
+        t (str): Name of the decay-time variable :math:`t`.
+        tau (str | float): Decay constant :math:`\tau > 0`, a parameter name
+            or a number.
+        resolutionModel (str): Name of the resolution model :math:`R`.
+        decayType (DecayType): 0 for single-sided, 1 for double-sided, 2 for
+            flipped.
+
+    HS3 v0.3 marks this type provisional.
+
+    ROOT Reference:
+        :root:`RooDecay`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.decay-distribution"
+
+    type: Literal["decay_dist"] = "decay_dist"
+    t: str
+    tau: str | float | int
+    resolutionModel: str
+    decayType: DecayType = Field(json_schema_extra={"preprocess": False})
+    _resolution_model: ResolutionModel | None = PrivateAttr(default=None)
+
+    @property
+    def resolution_model(self) -> ResolutionModel:
+        """The resolution model ``resolutionModel`` names, as the workspace resolved it."""
+        if self._resolution_model is None:
+            msg = (
+                f"The resolution model '{self.resolutionModel}' of decay_dist "
+                f"'{self.name}' is not resolved; a Workspace resolves it"
+            )
+            raise RuntimeError(msg)
+        return self._resolution_model
+
+    def resolve(self, target: ResolutionModel) -> None:
+        """Set the resolution model ``resolutionModel`` names."""
+        self._resolution_model = target
+
+    def _t_and_tau(self, context: Context) -> tuple[TensorVar, TensorVar]:
+        return context[self._parameters["t"]], context[self._parameters["tau"]]
+
+    def log_likelihood(self, context: Context) -> TensorVar:
+        r""":math:`\log (B * R)(t)`, from the resolution model."""
+        t, tau = self._t_and_tau(context)
+        return self.resolution_model.log_decay_convolution(
+            context, t, tau, self.decayType
+        )
+
+    def likelihood(self, context: Context) -> TensorVar:
+        r""":math:`(B * R)(t)`, the exponential of :meth:`log_likelihood`."""
+        return cast(TensorVar, pt.exp(self.log_likelihood(context)))
+
+    def normalization_expression(
+        self, context: Context, observable_name: str
+    ) -> TensorVar | None:
+        """The resolution model's antiderivative of :math:`(B * R)(t)` in ``t``.
+
+        Returns None, for quadrature, for an observable other than ``t``, or
+        when ``tau`` or a parameter of the convolution depends on ``t``.
+        """
+        if observable_name != self.t:
+            return None
+        leaf = context.parameters[observable_name]
+        constant_in_t = [
+            self._parameters["tau"],
+            *self.resolution_model.convolution_parameters(),
+        ]
+        if self._upstream_among(context, constant_in_t, {leaf}):
+            return None
+        t, tau = self._t_and_tau(context)
+        return self.resolution_model.decay_convolution_antiderivative(
+            context, t, tau, self.decayType
+        )
+
+
 # Export list of physics distribution classes
 __all__ = [
     "ArgusDist",
     "AsymmetricCrystalBallDist",
     "BukinDist",
     "CrystalBallDist",
+    "DecayDist",
     "RelativisticBreitWignerChannel",
     "RelativisticBreitWignerDist",
     "distributions",
@@ -1122,4 +1228,5 @@ distributions: dict[str, type[Distribution]] = {
     "argus_dist": ArgusDist,
     "bukin_dist": BukinDist,
     "relativistic_breit_wigner_dist": RelativisticBreitWignerDist,
+    "decay_dist": DecayDist,
 }

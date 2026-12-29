@@ -491,7 +491,7 @@ class Distribution(Evaluable, ABC):
         ``context`` that normalizes the distribution, so that its
         :meth:`log_expression` is its :meth:`log_likelihood` less, for a
         variate with a range in ``context.normalization_ranges``, the log of
-        an analytic normalization integral (:meth:`_normalization_integral`).
+        an analytic normalization integral (``_normalization_integral()``).
         """
         if not self.elementwise:
             return False
@@ -522,7 +522,7 @@ class Distribution(Evaluable, ABC):
 
         The ``R`` members whose variate has a range in
         ``context.normalization_ranges`` subtract the logs of their
-        normalization integrals, from one :meth:`_normalization_integral` of
+        normalization integrals, from one ``_normalization_integral()`` of
         the class on the ``(R,)`` stacks of their inputs and bounds.  Members
         without a range take no part in it, so they subtract exactly 0.
 

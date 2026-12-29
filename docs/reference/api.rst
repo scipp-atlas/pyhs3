@@ -135,6 +135,9 @@ Distributions
    composite.CombinedDistComponent
    ArrayDist
    composite.ArrayDistComponent
+   BinCountsDistribution
+   BinCountsExtendedDist
+   BinCountsDensityDist
    HistogramDist
    histogram.HistogramData
    GenericDist
@@ -370,6 +373,7 @@ Utilities
    :toctree: _generated/
    :nosignatures:
 
+    normalization.gauss_legendre_bin_integrals
     normalization.gauss_legendre_integral
     normalization.require_finite_bounds
     normalization.substitute_variable

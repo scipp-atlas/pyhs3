@@ -50,6 +50,9 @@ ProductDist = composite.ProductDist
 EfficiencyProductDist = composite.EfficiencyProductDist
 CombinedDist = composite.CombinedDist
 ArrayDist = composite.ArrayDist
+BinCountsDistribution = composite.BinCountsDistribution
+BinCountsExtendedDist = composite.BinCountsExtendedDist
+BinCountsDensityDist = composite.BinCountsDensityDist
 
 # Histogram distributions
 HistogramDist = histogram.HistogramDist
@@ -83,6 +86,9 @@ __all__ = [
     "AsymmetricCrystalBallDist",
     "BatchableDistribution",
     "BernsteinPolyDist",
+    "BinCountsDensityDist",
+    "BinCountsDistribution",
+    "BinCountsExtendedDist",
     "BukinDist",
     "CombinedDist",
     "CrystalBallDist",

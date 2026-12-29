@@ -2646,6 +2646,31 @@ class TestIntegralFunction:
         with pytest.raises(NotImplementedError, match=r"f_Int_s.*'s'.*batched"):
             func.expression(context)
 
+    def test_observable_without_finite_bounds_raises(self):
+        """Quadrature needs a finite range, so open observable bounds raise."""
+        mean = pt.scalar("mean")
+        context = _observable_context(-np.inf, np.inf, mean=mean)
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 1.5))
+        func = IntegralFunction(**self.FULL_RANGE)
+        with pytest.raises(ValueError, match=r"gx_Int_x.*no finite range.*'x'"):
+            func.expression(context)
+
+    def test_integrand_reading_another_observable_raises(self):
+        """Integrating over x an integrand that also reads the observable y raises."""
+        x, y = pt.vector("x"), pt.vector("y")
+        context = Context(
+            parameters={"x": x, "y": y},
+            observables={
+                "x": (pt.constant(0.0), pt.constant(1.0)),
+                "y": (pt.constant(0.0), pt.constant(1.0)),
+            },
+            views={"x": x[:, None], "y": y[:, None]},
+        )
+        context.add_parameter("gx", context["x"] + context["y"])
+        func = IntegralFunction(**self.FULL_RANGE)
+        with pytest.raises(NotImplementedError, match=r"gx_Int_x.*'y'"):
+            func.expression(context)
+
     def test_variable_missing_from_domain_raises(self):
         mean = pt.scalar("mean")
         context = _observable_context(-10.0, 10.0, mean=mean)

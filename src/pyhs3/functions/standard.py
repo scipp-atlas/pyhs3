@@ -21,6 +21,7 @@ from pydantic import (
     model_serializer,
 )
 from pytensor.gradient import grad, jacobian
+from pytensor.graph.traversal import ancestors
 from pytensor.tensor.shape import specify_shape
 from pytensor.tensor.variable import TensorConstant
 
@@ -1095,7 +1096,17 @@ class IntegralFunction(Function):
                 f"with an axis for '{variable}' and no normalization set."
             )
             raise NotImplementedError(msg)
-        return observables[variable]
+        lower, upper = observables[variable]
+        if any(
+            isinstance(bound, TensorConstant) and not np.isfinite(bound.data).all()
+            for bound in (lower, upper)
+        ):
+            msg = (
+                f"Integral '{self.name}': there is no finite range for "
+                f"'{variable}'; give the axis of '{variable}' both min and max."
+            )
+            raise ValueError(msg)
+        return lower, upper
 
     def _range(self, context: Context, variable: str) -> tuple[TensorVar, TensorVar]:
         """The range of ``variable``: its axis in the domain, else its full range."""
@@ -1165,6 +1176,21 @@ class IntegralFunction(Function):
             )
             raise NotImplementedError(msg)
         integrand = context[self.integrand]
+        # Quadrature substitutes its points for the variable on the event
+        # axis, where another observable's events would broadcast against them.
+        graph = set(ancestors([integrand]))
+        others = sorted(
+            name
+            for name in context.observables
+            if name != variable and context.parameters[name] in graph
+        )
+        if others:
+            msg = (
+                f"Integral '{self.name}': '{self.integrand}' also depends on the "
+                f"observables {others}, and pyhs3 integrates over '{variable}' "
+                f"only an integrand without other observables."
+            )
+            raise NotImplementedError(msg)
         lower, upper = self._range(context, variable)
         integral = gauss_legendre_integral(integrand, leaf, lower, upper)
         if self.normalization:

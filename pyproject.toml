@@ -166,6 +166,9 @@ include = ["src"]
 
 [tool.ty.analysis]
 respect-type-ignore-comments = false
+strict-generic-narrowing = true
+# strict-equality-semantics stays off: with it, `var.name in data` in
+# Model.compile_nll no longer narrows `var.name` from `str | None` to `str`.
 
 [tool.ty.rules]
 all = "error"

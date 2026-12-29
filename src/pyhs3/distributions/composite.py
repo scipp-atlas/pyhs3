@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
+import numpy as np
 import pytensor.tensor as pt
 from pydantic import (
     BaseModel,
@@ -57,11 +58,20 @@ def _stable_logsumexp(
     enters the sum multiplied by the corresponding entry of ``weights``, which
     may be negative or zero.  This is how :class:`MixtureDist` evaluates
     log(sum_i c_i f_i) with ``x = log f`` and ``weights = c``.  The max shift
-    uses ``x`` only, so every exp(x - m) stays <= 1 and the result is stable
-    in the same regimes, while the weights enter linearly: the derivative
+    is taken over the entries of ``x`` with a nonzero weight only, so every
+    weighted exp(x - m) stays <= 1 and the result is stable in the same
+    regimes: a zero-weight term far above the weighted ones would otherwise
+    set the shift and underflow every weighted term to 0.0, giving -inf
+    where the result is finite.  The weights enter linearly: the derivative
     with respect to a weight is exp(x - m) / sum, finite even where the
     weight is exactly zero (unlike writing the term as log|w| + x, whose
-    derivative 1/w is infinite there).  A negative total gives NaN (log of a
+    derivative 1/w is infinite there).  A zero-weight term can sit above the
+    shift, so its exp(x - m) is capped at exp(L) with L half the log of the
+    largest float: the term still adds 0 * exp(L) = 0, never 0 * inf = NaN,
+    and its weight's derivative stays finite.  The cap binds only more than
+    L above every weighted term, where that derivative exceeds exp(L) / sum
+    and is reported as exp(L) / sum instead; half the log of the largest
+    float leaves room to multiply two such derivatives without overflow.  A negative total gives NaN (log of a
     negative number), surfacing a density that is negative somewhere; a total
     of exactly zero gives -inf.  When positive and negative terms nearly
     cancel, the relative precision of the total is limited by that
@@ -87,11 +97,18 @@ def _stable_logsumexp(
         (whose own gradient contribution stays finite; see the
         ``_stable_logsumexp`` tests in ``tests/test_distributions.py``).
     """
-    m = pt.max(x, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
-    safe_m = pt.switch(pt.isinf(m), 0.0, m)
-    shifted = pt.exp(x - safe_m)
-    if weights is not None:
-        shifted = weights * shifted
+    if weights is None:
+        m = pt.max(x, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
+        safe_m = pt.switch(pt.isinf(m), 0.0, m)
+        shifted = pt.exp(x - safe_m)
+    else:
+        # x and weights broadcast to their common shape here; the shift
+        # comes from the weighted entries only (see the docstring).
+        weighted = pt.switch(pt.neq(weights, 0.0), x, -np.inf)
+        m = pt.max(weighted, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
+        safe_m = pt.switch(pt.isinf(m), 0.0, m)
+        cap = 0.5 * np.log(np.finfo(x.dtype).max)
+        shifted = weights * pt.exp(pt.minimum(x - safe_m, cap))
     result = safe_m + pt.log(
         pt.sum(shifted, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
     )

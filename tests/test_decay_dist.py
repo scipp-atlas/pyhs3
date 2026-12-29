@@ -628,6 +628,31 @@ class TestMixtureModelAsResolutionModel:
             rtol=1e-12,
         )
 
+    def test_zero_weight_summand_leaves_the_active_log_convolution(self):
+        """A zero-weight summand far above the weighted one does not erase it.
+
+        At t = -9.5 the convolution with the sigma = 0.1 Gaussian is about
+        exp(-4518), far above the one with sigma = 0.05, about exp(-18056).
+        """
+        ws = _workspace(
+            [_decay("gmsum", 0), MIXTURE_MODEL], [GAUSS_MODEL, GAUSS_MODEL_2]
+        )
+        mixture = ws.distributions["gmsum"]
+        names = ("dt", "tau", "bias1", "sigma1", "bias2", "sigma2", "gm1frac")
+        context = {name: pytensor.tensor.dscalar(name) for name in names}
+        log_convolution = mixture.log_decay_convolution(
+            context, context["dt"], context["tau"], DecayType.SINGLE_SIDED
+        )
+        evaluate = pytensor.function(
+            list(context.values()),
+            [log_convolution, pytensor.grad(log_convolution, context["gm1frac"])],
+        )
+        value, gradient = evaluate(-9.5, 1.548, 0.0, 0.05, 0.0, 0.1, 1.0)
+        # log (B_+ * N(0, 0.05))(-9.5), from the closed form at 50 digits
+        # (mpmath), and the same to 13 digits by quadrature.
+        assert value == pytest.approx(-18056.166160279055, rel=1e-12)
+        assert np.isfinite(gradient)
+
     def test_log_density_and_gradient_in_the_tail(self):
         """The summands' log convolutions combine in log space, so the far tail is finite."""
         model = _model(

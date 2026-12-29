@@ -59,11 +59,14 @@ def _decay(resolution: str, decay_type: int, name: str = "decay") -> dict:
     }
 
 
-def _workspace(distributions: list[dict], functions: list[dict]) -> Workspace:
-    """A workspace with ``dt`` on [-10, 10] as the observable of every pdf."""
+def _workspace(distributions: list, functions: list[dict]) -> Workspace:
+    """A workspace with ``dt`` on [-10, 10] as the observable of every pdf.
+
+    ``distributions`` holds HS3 dicts or distribution objects.
+    """
+    names = [d["name"] if isinstance(d, dict) else d.name for d in distributions]
     likelihoods = [
-        {"name": f"L_{dist['name']}", "distributions": [dist["name"]], "data": ["d"]}
-        for dist in distributions
+        {"name": f"L_{name}", "distributions": [name], "data": ["d"]} for name in names
     ]
     return Workspace(
         metadata={"hs3_version": "0.3"},
@@ -549,6 +552,25 @@ class TestMixtureModelAsResolutionModel:
         assert ws.distributions["gmsum"].summand_models
         with pytest.raises(RuntimeError, match="not all resolution models"):
             _ = mixture.summand_models
+
+    def test_reused_mixture_drops_the_resolution_models_of_another_workspace(self):
+        """A mixture resolved in one workspace is no resolution model in one where a summand is a distribution."""
+        resolved = _workspace(
+            [_decay("gmsum", 0), MIXTURE_MODEL], [GAUSS_MODEL, GAUSS_MODEL_2]
+        ).distributions["gmsum"]
+        assert resolved.summand_models
+        gaussian = {
+            "name": "gm1",
+            "type": "gaussian_dist",
+            "x": "dt",
+            "mean": "bias1",
+            "sigma": "sigma1",
+        }
+        ws = _workspace([_decay("gmsum", 0), resolved, gaussian], [GAUSS_MODEL_2])
+        with pytest.raises(RuntimeError, match="not all resolution models"):
+            _ = ws.distributions["gmsum"].summand_models
+        with pytest.raises(RuntimeError, match="not all resolution models"):
+            ws.model(likelihood="L_decay", progress=False, mode="FAST_COMPILE")
 
     def test_mixture_of_distributions_is_no_resolution_model(self):
         gaussian = {

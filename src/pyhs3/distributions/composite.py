@@ -637,8 +637,11 @@ class MixtureModel(MixtureDist, ResolutionModel):
             raise RuntimeError(msg)
         return self._summand_models
 
-    def resolve(self, targets: list[ResolutionModel]) -> None:
-        """Set the resolution models ``summands`` names, in order."""
+    def resolve(self, targets: list[ResolutionModel] | None) -> None:
+        """Set the resolution models ``summands`` names, in order.
+
+        ``None`` clears them: the mixture is then no resolution model.
+        """
         self._summand_models = targets
 
     def log_decay_convolution(

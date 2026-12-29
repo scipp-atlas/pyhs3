@@ -625,10 +625,14 @@ class Workspace(BaseModel):
             item.name: item for item in candidates if isinstance(item, ResolutionModel)
         }
         for dist in self.distributions or []:
-            if isinstance(dist, MixtureModel) and all(
-                name in models for name in dist.summands
-            ):
-                dist.resolve([models[name] for name in dist.summands])
+            if isinstance(dist, MixtureModel):
+                # A mixture copied from another workspace carries that
+                # workspace's targets; resolve or clear them against this one.
+                dist.resolve(
+                    [models[name] for name in dist.summands]
+                    if all(name in models for name in dist.summands)
+                    else None
+                )
         for dist in self.distributions or []:
             if not isinstance(dist, DecayDist):
                 continue

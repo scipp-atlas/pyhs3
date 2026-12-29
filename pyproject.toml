@@ -158,33 +158,35 @@ report.exclude_also = [
   'if typing.TYPE_CHECKING:',
 ]
 
-[tool.mypy]
-mypy_path = ["src"]
-files = ["src", "tests"]
-python_version = "3.12"
-warn_unused_configs = true
-strict = true
-enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
-warn_unreachable = true
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
+[tool.ty.environment]
+python-version = "3.12"
 
-[[tool.mypy.overrides]]
-module = "pyhs3.*"
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
+[tool.ty.src]
+include = ["src"]
 
-[[tool.mypy.overrides]]
-module = [
-  "sympy.*",  # https://github.com/sympy/sympy/pull/26158
-  "jax.*",
-  "pytensor.link.jax.*",
-  "pytensor.compile.function",  # removed in pytensor >= 3; replaced by pytensor.compile.maker
-  "pytensor_distributions.*",  # https://github.com/pymc-devs/pytensor-distributions/issues/62
-  "pydot.*",  # no type stubs published
-  "matplotlib.*",  # optional `plot` extra, not installed in the default mypy environment
-]
-ignore_missing_imports = true
+[tool.ty.analysis]
+respect-type-ignore-comments = false
+
+[tool.ty.rules]
+all = "error"
+# Pydantic subclasses narrow inherited fields (a `Literal` `type`, a required
+# `name`) by design.
+incompatible-mutable-override = "ignore"
+# The code does not mark methods that override a base class one with
+# `@override`.
+missing-override-decorator = "ignore"
+# `if x:` on an optional container is intentional: an empty container and
+# `None` take the same branch, which an `is not None` check would not.
+truthiness-test-of-none-union = "ignore"
+# These flag `Any` and `Unknown` values from untyped libraries (sympy, lark,
+# pydantic validators) and from typeshed's `sys.stdout: TextIO | Any`.
+unsound-assignment = "ignore"
+unsound-return = "ignore"
+# The casts from `list[Variable]` to `list[TensorVar]` narrow PyTensor's return
+# types; ty calls them disjoint since `list` is invariant.
+disjoint-cast = "ignore"
+# `pydantic_core` is imported directly but comes in through `pydantic`.
+missing-direct-dependency = "ignore"
 
 [tool.ruff]
 

@@ -128,6 +128,7 @@ Distributions
    GenNormalDist
    LandauDist
    MixtureDist
+   MixtureModel
    ProductDist
    EfficiencyProductDist
    CombinedDist

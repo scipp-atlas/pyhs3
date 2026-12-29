@@ -4677,6 +4677,42 @@ class TestSignedLogSumExp:
         x = np.array([-1.0, 5.0])
         np.testing.assert_allclose(f(x, np.array([1.0, 0.0])), -1.0, rtol=1e-12)
 
+    def test_zero_weight_term_far_above_leaves_the_active_term(self):
+        """A zero-weight term far above every weighted one does not set the shift.
+
+        Shifting by -4517.97 would underflow exp(-18056.17 + 4517.97) to 0.0
+        and give log(0) = -inf, although the weighted term alone is finite.
+        """
+        f = self._compile()
+        x = np.array([-18056.166, -4517.974])
+        np.testing.assert_allclose(f(x, np.array([1.0, 0.0])), x[0], rtol=1e-15)
+
+    def test_gradient_with_zero_weight_term_far_above_is_finite(self):
+        """d/dx and d/dw of the weighted term are 1; the zero-weight one adds no NaN.
+
+        The exact d/dw of the zero-weight term, exp(x_1 - x_0), is beyond
+        float64, so it is only required to be finite and positive.
+        """
+        x = pt.dvector("x")
+        w = pt.dvector("w")
+        result = _stable_logsumexp(x, axis=0, weights=w)
+        grad = pytensor.function([x, w], pytensor.grad(result, [x, w]))
+        grad_x, grad_w = grad(np.array([-18056.166, -4517.974]), np.array([1.0, 0.0]))
+        np.testing.assert_allclose(grad_x, [1.0, 0.0], rtol=1e-15)
+        assert grad_w[0] == pytest.approx(1.0, rel=1e-15)
+        assert np.isfinite(grad_w[1])
+        assert grad_w[1] > 0.0
+
+    def test_gradient_at_zero_weight_term_above_matches_the_exact_one(self):
+        """Above the weighted term, within float64, d/dw_k = exp(x_k) / sum still holds."""
+        x = pt.dvector("x")
+        w = pt.dvector("w")
+        result = _stable_logsumexp(x, axis=0, weights=w)
+        grad = pytensor.function([x, w], pytensor.grad(result, w))
+        xv = np.array([-120.0, -20.0])
+        wv = np.array([2.0, 0.0])
+        np.testing.assert_allclose(grad(xv, wv), [0.5, 0.5 * np.exp(100.0)], rtol=1e-12)
+
 
 class TestMixtureDist:
     """Test MixtureDist implementation with various coefficient scenarios."""

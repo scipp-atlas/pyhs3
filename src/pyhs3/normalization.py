@@ -12,7 +12,7 @@ import numpy as np
 import pytensor.tensor as pt
 from pytensor.graph.basic import Variable
 from pytensor.graph.replace import graph_replace, vectorize_graph
-from pytensor.graph.traversal import io_toposort
+from pytensor.graph.traversal import ancestors, io_toposort
 from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.typing.aliases import TensorVar
@@ -160,6 +160,11 @@ def gauss_legendre_integral(
     Returns:
         Symbolic integral as a PyTensor expression
     """
+    if variable not in ancestors([expression]):
+        # Constant over the range: the integral is exact, and keeps the shape
+        # of the expression, which has no quadrature axis to sum over.
+        return cast(TensorVar, (upper - lower) * expression)
+
     half_width = (upper - lower) / 2.0
     midpoint = (upper + lower) / 2.0
 
@@ -172,14 +177,10 @@ def gauss_legendre_integral(
         # an expression of shape S, f_vals has shape (64, *S).  graph_replace
         # would keep the scalar output types, and substitute_variable cannot
         # rebuild ops fixed to a scalar input (the DimShuffle that broadcasts
-        # it against a vector).  An integrand without the variable is constant
-        # over the range and gets a length-1 leading axis instead, which
-        # broadcasts against the weights.
+        # it against a vector).
         f_vals = cast(
             TensorVar, vectorize_graph(expression, replace={variable: x_points})
         )
-        if f_vals is expression:
-            f_vals = cast(TensorVar, pt.expand_dims(expression, 0))
     else:
         # Substitute the leaf with the (64,) quadrature points.  Any
         # ExpandDims(variable) views inside expression inherit the substitution

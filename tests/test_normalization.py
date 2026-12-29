@@ -56,6 +56,22 @@ class TestGaussLegendreIntegral:
         result = f()
         assert np.isclose(result, 1.0, rtol=1e-10)
 
+    @pytest.mark.parametrize("size", [3, 64])
+    def test_vector_integrand_independent_of_the_variable(self, size):
+        """An (M,) integrand without the variable integrates to width * integrand.
+
+        The (M,) shape is kept, also for M equal to the 64 quadrature points.
+        """
+        x = pt.vector("x")
+        values = pt.vector("values")
+        integral = gauss_legendre_integral(
+            values, x, pt.constant(-0.5), pt.constant(1.5)
+        )
+        given = np.linspace(1.0, 2.0, size)
+        result = function([values], integral)(given)
+        assert result.shape == (size,)
+        np.testing.assert_allclose(result, 2.0 * given, rtol=1e-12)
+
     def test_polynomial(self):
         """∫x² dx over [0,1] = 1/3"""
         x = pt.vector("x")

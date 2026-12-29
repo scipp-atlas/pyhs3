@@ -118,7 +118,7 @@ class ParameterSet(NamedModel):
         """Get a parameter by name, returning default if not found."""
         return self.points.get(param_name, default)
 
-    def __iter__(self) -> Iterator[ParameterPoint]:  # type: ignore[override]
+    def __iter__(self) -> Iterator[ParameterPoint]:  # ty: ignore[incompatible-method-override]
         """Iterate over the parameters."""
         return iter(self.parameters)
 

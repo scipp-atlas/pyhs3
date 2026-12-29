@@ -172,7 +172,7 @@ def gauss_legendre_integral(
         TensorVar,
         graph_replace(expression, replace=[(variable, x_points)], strict=False),
     )
-    weights = _GL_WEIGHTS_T.reshape((-1,) + (1,) * (f_vals.ndim - 1))  # type: ignore[no-untyped-call]
-    integral = half_width * pt.sum(weights * f_vals, axis=0)  # type: ignore[no-untyped-call]
+    weights = _GL_WEIGHTS_T.reshape((-1,) + (1,) * (f_vals.ndim - 1))
+    integral = half_width * pt.sum(weights * f_vals, axis=0)
 
     return cast(TensorVar, integral)

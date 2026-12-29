@@ -503,7 +503,7 @@ class Distribution(Evaluable, ABC):
             fields[key] = placeholder
         fields["name"] = f"__stack__{first.name}"
         stand_in = cls.model_validate(fields)
-        return cast(TensorVar, pt.sum(stand_in.log_likelihood(stacked_context)))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, pt.sum(stand_in.log_likelihood(stacked_context)))
 
     def log_prob_terms(
         self,
@@ -748,9 +748,7 @@ class BatchableDistribution(Distribution, ABC):
         k = len(members)
         last = batched.ndim - 1
         pieces = (
-            pt.split(batched, [1] * k, n_splits=k, axis=last)  # type: ignore[no-untyped-call]
-            if k > 1
-            else [batched]
+            pt.split(batched, [1] * k, n_splits=k, axis=last) if k > 1 else [batched]
         )
         outputs = {}
         for member, piece in zip(members, pieces, strict=True):

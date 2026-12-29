@@ -452,7 +452,7 @@ class AsymmetricCrystalBallDist(Distribution):
             ),
         )
 
-    def normalization_expression(
+    def normalization_expression(  # ty: ignore[lost-keyword-for-regular-parameter]
         self, context: Context, observable_name: str
     ) -> TensorVar | None:
         r"""
@@ -1186,7 +1186,7 @@ class DecayDist(Distribution):
         r""":math:`(B * R)(t)`, the exponential of :meth:`log_likelihood`."""
         return cast(TensorVar, pt.exp(self.log_likelihood(context)))
 
-    def normalization_expression(
+    def normalization_expression(  # ty: ignore[lost-keyword-for-regular-parameter]
         self, context: Context, observable_name: str
     ) -> TensorVar | None:
         """The resolution model's antiderivative of :math:`(B * R)(t)` in ``t``.

@@ -114,7 +114,7 @@ class Likelihood(NamedModel):
                 datum = workspace.data.get(entry)
                 if datum is None:
                     continue
-            elif isinstance(entry, float):
+            elif isinstance(entry, int | float):
                 # A number given in-line has no axes.
                 continue
             else:
@@ -149,7 +149,10 @@ class Likelihood(NamedModel):
         for datum in self.data or []:
             # A number given in-line has no axes, and neither has combined
             # data: Workspace.model pairs its sub-data sets instead.
-            if isinstance(datum, str | float | CombinedData) or datum.axes is None:
+            if (
+                isinstance(datum, str | int | float | CombinedData)
+                or datum.axes is None
+            ):
                 continue
             entries = getattr(datum, "entries", None)
             if entries is None:
@@ -178,7 +181,6 @@ class Likelihood(NamedModel):
         """
         if self.data is None:
             return {}
-        # zip() joins str and Distribution to object for mypy; narrow on the class.
         return {
             f"{dist.name if isinstance(dist, Distribution) else str(dist)}_observed": datum
             for dist, datum in zip(self.distributions, self.data, strict=True)

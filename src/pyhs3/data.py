@@ -346,7 +346,7 @@ class UnbinnedData(Datum):
         storage = (
             hist.storage.Weight() if self.weights is not None else hist.storage.Double()
         )
-        h = hist.Hist(*hist_axes, storage=storage)
+        h = hist.Hist(*hist_axes, storage=storage)  # ty: ignore[invalid-argument-type]
 
         # Transpose entries from [[x1, y1], [x2, y2]] to [[x1, x2], [y1, y2]]
         if len(self.entries) > 0:
@@ -458,7 +458,7 @@ class BinnedData(Datum):
             if self.uncertainty is not None
             else hist.storage.Double()
         )
-        h = hist.Hist(*hist_axes, storage=storage)
+        h = hist.Hist(*hist_axes, storage=storage)  # ty: ignore[invalid-argument-type]
 
         # Calculate shape from axes; contents are flattened row-major (last
         # axis fastest, HS3 v0.3 section 3.5), which is numpy's C order.

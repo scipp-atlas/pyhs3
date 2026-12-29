@@ -118,7 +118,7 @@ def on_parameter_vector(
     if constants:
         ext = cast(
             TensorVar,
-            pt.concatenate([x, pt.constant(np.asarray(constants, dtype=x.dtype))]),  # type: ignore[no-untyped-call]
+            pt.concatenate([x, pt.constant(np.asarray(constants, dtype=x.dtype))]),
         )
     replace: dict[Variable[Any, Any], Variable[Any, Any]] = {
         var: ext[index]  # pylint: disable=unsubscriptable-object

@@ -74,7 +74,7 @@ def _drop_view_axis(term: TensorVar) -> TensorVar:
     """
     if term.ndim == 2:
         # Fails at graph construction if the leading axis is not length 1.
-        return cast(TensorVar, pt.squeeze(term, axis=0))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, pt.squeeze(term, axis=0))
     return term
 
 
@@ -1020,11 +1020,10 @@ class Model:
             if isinstance(datum, str):
                 continue
             entries = getattr(datum, "entries", None)
-            # zip() joins str and Distribution to object for mypy; narrow on the class.
             dist_name = (
                 dist_obj.name if isinstance(dist_obj, Distribution) else str(dist_obj)
             )
-            if isinstance(datum, float):
+            if isinstance(datum, int | float):
                 # A number given in-line supplies the single variate of the
                 # distribution.  HS3 v0.3 section 2.4 leaves determining that
                 # variate to the implementation, which must reject the
@@ -1133,9 +1132,9 @@ class Model:
                     )
                     raise ValueError(msg)
                 if weights_t is not None:
-                    terms.append(pt.sum(weights_t * log_pdf, axis=0))  # type: ignore[no-untyped-call]
+                    terms.append(pt.sum(weights_t * log_pdf, axis=0))
                 else:
-                    terms.append(pt.sum(log_pdf, axis=0))  # type: ignore[no-untyped-call]
+                    terms.append(pt.sum(log_pdf, axis=0))
 
             # Once-per-channel scalar terms (e.g. the -nu yield term of an
             # extended mixture).
@@ -1201,7 +1200,7 @@ class Model:
         # batch axis, so the joint term becomes 0-d, as it is for likelihoods
         # without per-event terms.  A batch of M points keeps shape (M,).
         if joint.type.shape == (1,):
-            joint = cast(TensorVar, pt.squeeze(joint, axis=0))  # type: ignore[no-untyped-call]
+            joint = cast(TensorVar, pt.squeeze(joint, axis=0))
         # Distributions that share parameters build identical subgraphs (e.g.
         # mixture summands with the same shape); merge them here so that
         # PyTensor's rewriter does not have to.  The observed-count constants
@@ -1290,7 +1289,7 @@ class Model:
             if param_kind is not default_kind:
                 warnings.warn(
                     f"Parameter '{node_name}' has kind override"
-                    f" {param_kind.__name__} (default would be"
+                    f" {param_kind.__name__} (default would be"  # ty: ignore[missing-attribute]
                     f" {default_kind.__name__})",
                     stacklevel=2,
                 )

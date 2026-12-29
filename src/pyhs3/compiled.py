@@ -96,14 +96,12 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
     if not fuse:
         excluded.append("fusion")
     mode = Mode(
-        linker=OpWiseCLinker(),  # type: ignore[no-untyped-call]
-        optimizer=get_mode("CVM")  # type: ignore[no-untyped-call]
-        .excluding(*excluded)
-        .provided_optimizer,
+        linker=OpWiseCLinker(),
+        optimizer=get_mode("CVM").excluding(*excluded).provided_optimizer,
     )
     return cast(
         Mode,
-        mode.register(  # type: ignore[no-untyped-call]
+        mode.register(
             # After the canonicalization and fusion rewrites, which would
             # merge the tree back into one wide node.
             (in2out(SPLIT_WIDE_ELEMWISE, name="split_wide_elemwise"), 99)
@@ -518,13 +516,13 @@ class BatchedCompiledNLL(CompiledNLL):
             raise ValueError(msg)
         return array
 
-    def value(  # type: ignore[override]
+    def value(  # ty: ignore[incompatible-method-override]
         self, x: npt.ArrayLike, data: Mapping[str, npt.ArrayLike] | None = None
     ) -> npt.NDArray[np.float64]:
         """Negative log-likelihood per row of ``x``, shape ``(K,)``."""
         return np.array(self._evaluate(x, data)[0])
 
-    def value_and_grad(  # type: ignore[override]
+    def value_and_grad(  # ty: ignore[incompatible-method-override]
         self, x: npt.ArrayLike, data: Mapping[str, npt.ArrayLike] | None = None
     ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
         """Negative log-likelihood ``(K,)`` and gradient ``(K, P)`` per row of ``x``."""
@@ -607,7 +605,7 @@ def compile_nll(
     x = cast(TensorVar, pt.tensor("x", shape=(len(free),), dtype=dtype))
     fixed = {var: value for var, value in baked.items() if np.ndim(value) == 0}
     nll = on_parameter_vector(
-        -pt.sum(log_prob),  # type: ignore[no-untyped-call]
+        -pt.sum(log_prob),
         x,
         free,
         fixed,
@@ -714,7 +712,7 @@ def compile_nll(
             # Its graph keeps a MakeVector per stack of parameters, which
             # costs compile time once, at the first call of hessian().
             graph = (
-                pt.stack(cast(list[TensorVar], grad(-pt.sum(log_prob), list(free))))  # type: ignore[no-untyped-call]
+                pt.stack(cast(list[TensorVar], grad(-pt.sum(log_prob), list(free))))
                 if free
                 else cast(TensorVar, pt.zeros((0,), dtype=dtype))
             )
@@ -847,7 +845,7 @@ class _CBuilder:
             # Blockwise they loop over the P columns in Python instead: a
             # slower evaluation, but a Hessian is evaluated a few times per
             # fit, not once per minimizer step.
-            mode = get_mode(mode).excluding("local_blockwise_inc_subtensor")  # type: ignore[no-untyped-call]
+            mode = get_mode(mode).excluding("local_blockwise_inc_subtensor")
             wrt = list(self._hessian_wrt)
             hessian = cast(TensorVar, pt.zeros((0, 0), dtype=outputs[0].dtype))
             if wrt:
@@ -855,7 +853,7 @@ class _CBuilder:
                 # gradient with respect to scalar j; vectorize=True computes
                 # all P columns in one batched backward pass rather than a
                 # scan over rows.
-                columns = jacobian(outputs[0], wrt, vectorize=True)  # type: ignore[no-untyped-call]
+                columns = jacobian(outputs[0], wrt, vectorize=True)
                 # Chunked, since clang refuses one Join of more than 256 inputs.
                 hessian = stack_columns(cast(list[TensorVar], columns))
             outputs = [hessian]
@@ -916,6 +914,8 @@ class _JaxBuilder:
         function returns its ``(P, P)`` Hessian (``(K, P, P)`` for a batch)
         from ``jax.hessian``.
         """
+        assert jax is not None
+        assert jax_export is not None
         # Likelihoods need double precision; JAX defaults to float32.  This
         # is a process-wide JAX setting.
         jax.config.update("jax_enable_x64", True)
@@ -943,6 +943,7 @@ class _JaxBuilder:
         shapes, so a batched module is compiled by ``jax.jit`` once per batch
         size, at the first call with that size.
         """
+        assert jax is not None
         self._exported = exported
         call = jax.jit(exported.call)
         compiled = call if self._batched else call.lower(*self._specs).compile()
@@ -963,14 +964,12 @@ class _JaxBuilder:
         return evaluate
 
     def build(self) -> EvalFn:
+        assert jax is not None
+        assert jax_export is not None
         nll, *rest = cast(
             list[TensorVar], clone_replace(self._outputs, replace=self._givens)
         )
-        joint = (
-            pt.concatenate([nll[None], rest[0]])  # type: ignore[no-untyped-call]
-            if self._gradient
-            else nll[None]
-        )
+        joint = pt.concatenate([nll[None], rest[0]]) if self._gradient else nll[None]
         graph = jaxify(cast(TensorVar, joint), inputs=self._inputs)
 
         def evaluate_graph(xv: Any, *data: Any) -> Any:
@@ -980,7 +979,7 @@ class _JaxBuilder:
         # the first argument: forward-over-reverse on the (1,) NLL, then the
         # leading axis of length 1 is dropped.
         def hessian_at(xv: Any, *data: Any) -> Any:
-            return jax.hessian(evaluate_graph)(xv, *data)[0]
+            return jax.hessian(evaluate_graph)(xv, *data)[0]  # ty: ignore[missing-union-attribute]
 
         one_point = hessian_at if self._hessian else evaluate_graph
 
@@ -997,4 +996,5 @@ class _JaxBuilder:
         sink.write(self._exported.serialize())
 
     def load(self, data: bytes) -> EvalFn:
+        assert jax_export is not None
         return self._compile(jax_export.deserialize(bytearray(data)))

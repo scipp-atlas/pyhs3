@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 import numpy as np
+import numpy.typing as npt
 import pytensor.tensor as pt
 from pytensor.graph.basic import Variable
 from pytensor.graph.replace import graph_replace
@@ -99,6 +100,70 @@ def substitute_variable(
             )
             rebuilt.update(zip(node.outputs, new_node.outputs, strict=True))
     return cast(TensorVar, rebuilt.get(output, output))
+
+
+def gauss_legendre_bin_integrals(
+    expression: TensorVar,
+    variable: TensorVar,  # note: variable must be the 1-D leaf tensor, not an ExpandDims view
+    edges: npt.ArrayLike,
+) -> TensorVar:
+    r"""
+    Integrate an expression over each bin of a binning, by Gauss-Legendre quadrature.
+
+    Applies the 64-point rule of :func:`gauss_legendre_integral` to every bin
+    :math:`[e_i, e_{i+1}]` at once:
+
+    .. math::
+
+        I_i \approx \frac{e_{i+1}-e_i}{2} \sum_{j=1}^{64} w_j\,
+        f\left(\frac{e_{i+1}-e_i}{2}t_j + \frac{e_i+e_{i+1}}{2}\right)
+
+    The nodes of all :math:`B` bins replace ``variable`` together, as one
+    vector of length :math:`64B`, so ``expression`` is evaluated once on all
+    of them rather than once per bin.
+
+    The rule is exact for an integrand that is a polynomial of degree up to
+    127 within each bin.  It is not accurate for an integrand with a kink, a
+    step or a peak much narrower than a bin inside a bin.
+
+    Args:
+        expression: The PyTensor expression to integrate, of shape ``(N,)``
+            or ``(N, ...)`` with the leading axis the one of ``variable``, or
+            constant in ``variable`` (a scalar, or ``(1, ...)``).
+        variable: The 1-D leaf tensor to integrate over (not an ExpandDims view).
+        edges: The :math:`B + 1` bin edges, in ascending order.
+
+    Returns:
+        The integral over each bin, of shape ``(B,)`` or ``(B, ...)``: the
+        leading axis of ``expression`` replaced by the bins.
+    """
+    edges = np.asarray(edges, dtype=np.float64)
+    n_bins = len(edges) - 1
+    half_width = (edges[1:] - edges[:-1]) / 2.0  # (B,)
+    midpoint = (edges[1:] + edges[:-1]) / 2.0  # (B,)
+    # (64, B): node j of bin i, flattened in row-major order to (64 * B,) so
+    # that it can stand in for the 1-D variable.
+    x_points = _GL_NODES[:, None] * half_width[None, :] + midpoint[None, :]
+    f_vals = cast(
+        TensorVar,
+        graph_replace(
+            expression,
+            replace=[(variable, pt.constant(x_points.ravel()))],
+            strict=False,
+        ),
+    )
+    if f_vals.ndim == 0 or f_vals.type.broadcastable[0]:
+        # Constant in the variable: give it one value per node, (64 * B, ...).
+        f_vals = cast(
+            TensorVar,
+            f_vals + pt.zeros((x_points.size,) + (1,) * max(f_vals.ndim - 1, 0)),
+        )
+    trailing = [f_vals.shape[axis] for axis in range(1, f_vals.ndim)]
+    # (64 * B, ...) -> (64, B, ...), undoing the flattening of x_points.
+    f_vals = f_vals.reshape((_GL_ORDER, n_bins, *trailing))  # type: ignore[no-untyped-call]
+    weights = _GL_WEIGHTS.reshape((-1, 1) + (1,) * len(trailing))  # (64, 1, 1...)
+    widths = half_width.reshape((-1,) + (1,) * len(trailing))  # (B, 1...)
+    return cast(TensorVar, widths * pt.sum(weights * f_vals, axis=0))  # type: ignore[no-untyped-call]
 
 
 def gauss_legendre_integral(

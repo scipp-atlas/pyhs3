@@ -51,6 +51,9 @@ A distribution class that is normalized by construction opts out by setting
 
 - :class:`~pyhs3.distributions.HistFactoryDistChannel`, whose expected bin
   counts are a binned model, not a density to integrate.
+- The bin-count distributions
+  (:class:`~pyhs3.distributions.BinCountsDistribution`), whose bin rates are
+  already integrals of a density over each bin.
 - :class:`~pyhs3.distributions.UniformDist`, whose density is already
   :math:`1/(x_{\max} - x_{\min})`.
 - :class:`~pyhs3.distributions.MixtureDist`,

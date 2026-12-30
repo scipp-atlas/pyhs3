@@ -686,6 +686,7 @@ class TestNormalizationStaticShapes:
         assert n_free > 0
         assert len(io_toposort([], [integral])) == n_free + 2 * n_dependent + 1
 
+    @pytest.mark.slow
     @pytest.mark.parametrize(("dist", "values"), _ANALYTIC)
     def test_analytic_log_expression_evaluates_without_fusion(self, dist, values):
         """The normalized log-pdf over N > 1 events runs without elemwise fusion."""
@@ -716,6 +717,7 @@ class TestNormalizationStaticShapes:
         assert unfused.shape == (7, 1)
         assert np.all(np.isfinite(unfused))
 
+    @pytest.mark.slow
     def test_mixture_of_analytic_summands_evaluates_without_fusion(self):
         """A mixture subtracting log Z per summand matches the fused result."""
         values = {

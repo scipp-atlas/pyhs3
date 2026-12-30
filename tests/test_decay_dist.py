@@ -653,6 +653,7 @@ class TestMixtureModelAsResolutionModel:
         assert value == pytest.approx(-18056.166160279055, rel=1e-12)
         assert np.isfinite(gradient)
 
+    @pytest.mark.slow
     def test_log_density_and_gradient_in_the_tail(self):
         """The summands' log convolutions combine in log space, so the far tail is finite."""
         model = _model(

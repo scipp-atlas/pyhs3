@@ -397,6 +397,7 @@ class TestInterpolationFunction:
             for ref, got in zip(reference(point), candidate(*point), strict=True):
                 _assert_agree(ref, got)
 
+    @pytest.mark.slow
     def test_per_entry_expression_with_batched_parameter(self):
         """A batched (M,) parameter beside scalar ones, with constant variations."""
         codes, highs, lows = FUNCTION_CASES["mult"]
@@ -428,6 +429,7 @@ class TestInterpolationFunction:
         )
         assert value != 0.0
 
+    @pytest.mark.slow
     def test_batched_family(self):
         """batch_expressions over several members agrees with the symbolic path."""
         functions, all_values = [], []

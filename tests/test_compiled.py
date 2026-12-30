@@ -243,6 +243,7 @@ class TestCompilerOptimization:
         monkeypatch.setattr(compiled_module.pickle, "loads", recording_load)
         return seen
 
+    @pytest.mark.slow
     def test_compile_cache_load_and_hessian_use_o1(self, flags_seen, tmp_path):
         ws = _workspace()
         nll = ws.model("A", progress=False).compile_nll(cache=tmp_path)
@@ -746,6 +747,7 @@ class TestCompiledNLLHessian:
         np.testing.assert_array_equal(second.hessian(x), expected)
 
 
+@pytest.mark.slow
 def test_hessian_with_more_parameters_than_one_stack_holds():
     """The Hessian stacks the gradient of every free parameter; clang refuses
     one stack of more than 256 entries, so 300 parameters need several."""
@@ -786,7 +788,7 @@ def test_hessian_with_more_parameters_than_one_stack_holds():
     np.testing.assert_allclose(hessian, hessian.T, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize("n", [1, 128, 129, 300])
+@pytest.mark.parametrize("n", [1, 128, 129, pytest.param(300, marks=pytest.mark.slow)])
 def test_stack_columns(n):
     """(P,) vectors become the columns of a (P, n) matrix, in order."""
     v = pt.dvector("v")

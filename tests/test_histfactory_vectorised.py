@@ -221,6 +221,7 @@ class TestKernelHelpers:
         np.testing.assert_allclose(fn(*gammas), nominal * np.arange(300), rtol=1e-15)
 
 
+@pytest.mark.slow
 class TestVectorisedMatchesPerEntry:
     """Values and gradients of both paths agree for every modifier mix."""
 
@@ -639,6 +640,7 @@ class TestModelGraphSize:
         assert self.log_prob_nodes(20) - self.log_prob_nodes(2) <= 10
 
 
+@pytest.mark.slow
 class TestSecondDerivatives:
     @pytest.mark.parametrize(
         ("normsys_name", "histosys_name"),
@@ -776,6 +778,7 @@ def joint_context(channels):
 
 
 class TestJointYieldsMatchPerChannel:
+    @pytest.mark.slow
     def test_joint_yields_are_the_channels_yields_concatenated(self):
         channels = three_channels()
         names, context = joint_context(channels)

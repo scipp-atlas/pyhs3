@@ -692,6 +692,7 @@ def pyhf_minuit():
     pyhf.set_backend(*saved)
 
 
+@pytest.mark.slow
 @pytest.mark.usefixtures("pyhf_minuit")
 def test_inverse_hessian_matches_pyhf_covariance():
     """The inverse Hessian at pyhf's best fit is the covariance Minuit's HESSE gives."""

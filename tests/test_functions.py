@@ -2545,6 +2545,23 @@ class TestIntegralFunction:
         expected = stats.norm.cdf(2.0, 0.5, 1.5) - stats.norm.cdf(-1.0, 0.5, 1.5)
         np.testing.assert_allclose(function([mean], result)(0.5), [expected])
 
+    def test_observable_without_a_built_leaf_is_ignored(self):
+        """An observable of data the graph never builds has no leaf to check."""
+        mean = pt.scalar("mean")
+        x = pt.vector("x")
+        context = Context(
+            parameters={"x": x, "mean": mean},
+            observables={
+                "x": (pt.constant(-1.0), pt.constant(2.0)),
+                "y": (pt.constant(0.0), pt.constant(1.0)),
+            },
+            views={"x": x[:, None]},
+        )
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 1.5))
+        result = IntegralFunction(**self.FULL_RANGE).expression(context)
+        expected = stats.norm.cdf(2.0, 0.5, 1.5) - stats.norm.cdf(-1.0, 0.5, 1.5)
+        np.testing.assert_allclose(function([mean], result)(0.5), [expected])
+
     def test_observable_batched_over_parameter_points(self):
         """A (N, M) integrand of M parameter points gives M integrals."""
         means = pt.vector("mean")

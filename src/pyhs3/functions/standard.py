@@ -1181,10 +1181,12 @@ class IntegralFunction(Function):
         # Quadrature substitutes its points for the variable on the event
         # axis, where another observable's events would broadcast against them.
         graph = set(ancestors([integrand]))
+        leaves = context.parameters
+        # Observables of data this graph never builds have no leaf.
         others = sorted(
             name
             for name in context.observables
-            if name != variable and context.parameters[name] in graph
+            if name != variable and name in leaves and leaves[name] in graph
         )
         if others:
             msg = (

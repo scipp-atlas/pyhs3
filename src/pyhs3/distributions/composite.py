@@ -34,7 +34,11 @@ from pyhs3.data import BinnedData, CombinedData, Datum, check_selection_keys
 from pyhs3.distributions import basic, mathematical
 from pyhs3.distributions.core import Distribution, LogProbTerms
 from pyhs3.distributions.histfactory import poisson_log_pmf
-from pyhs3.normalization import gauss_legendre_bin_integrals
+from pyhs3.normalization import (
+    gauss_legendre_bin_integrals,
+    gauss_legendre_log_integral,
+    require_finite_bounds,
+)
 from pyhs3.typing.aliases import TensorVar
 
 if TYPE_CHECKING:
@@ -872,6 +876,180 @@ class EfficiencyProductDist(Distribution):
         )
 
 
+class DensityFunctionDist(Distribution):
+    r"""
+    Density function distribution implementation.
+
+    Turns a non-negative function :math:`f` of the observable into a
+    distribution by normalizing it over the observable:
+
+    .. math::
+
+        p(x) = \frac{f(x)}{\mathcal{M}}, \qquad \mathcal{M} = \int f(x) \, dx
+
+    The integral is the base class's normalization over the observable's
+    range, by Gauss-Legendre quadrature.  Without an observable range in the
+    model, the function enters unnormalized.
+
+    Parameters:
+        function: Name of the non-normalized density function :math:`f`.
+
+    HS3 Reference:
+        https://hep-statistics-serialization-standard.github.io/chapters/2.1.2_composite_distributions/#density-function-distribution
+
+    ROOT Reference:
+        :root:`RooWrapperPdf`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.density-function-distribution"
+
+    type: Literal["density_function_dist"] = "density_function_dist"
+    function: str
+
+    def likelihood(self, context: Context) -> TensorVar:
+        """
+        The non-normalized density f(x).
+
+        The base class divides it by its integral over the observables it
+        depends on.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            TensorVar: f(x), of the shape of the function's tensor.
+        """
+        return context[self.function]
+
+    def log_likelihood(self, context: Context) -> TensorVar:
+        """
+        Log of the non-normalized density, from ``context.log_density``.
+
+        A log-space tensor registered for the function is used as it is;
+        otherwise ``context.log_density`` takes ``pt.log`` of f(x), which is
+        ``-inf`` where f(x) underflows to 0.0.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            TensorVar: log f(x).
+        """
+        return context.log_density(self.function)
+
+
+class LogDensityFunctionDist(Distribution):
+    r"""
+    Log density function distribution implementation.
+
+    A :class:`DensityFunctionDist` given by the logarithm :math:`g = \log f`
+    of its non-normalized density:
+
+    .. math::
+
+        \log p(x) = g(x) - \log \mathcal{M},
+        \qquad \mathcal{M} = \int e^{g(x)} \, dx
+
+    The log density is computed in log space throughout.  The log of the
+    normalization integral comes from
+    :func:`~pyhs3.normalization.gauss_legendre_log_integral`, which shifts
+    :math:`g` by its largest value at the quadrature nodes before
+    exponentiating, so it stays finite where :math:`e^{g}` overflows or
+    underflows everywhere on the range.  The density is
+    :math:`\exp(\log p)`, never :math:`e^{g}` divided by
+    :math:`\mathcal{M}`.  Without an observable range in the model, the
+    density is :math:`e^{g}`, unnormalized.
+
+    Parameters:
+        function: Name of the function :math:`g`, the logarithm of the
+            non-normalized density.
+
+    HS3 Reference:
+        https://hep-statistics-serialization-standard.github.io/chapters/2.1.2_composite_distributions/#density-function-distribution
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.density-function-distribution"
+
+    type: Literal["log_density_function_dist"] = "log_density_function_dist"
+    function: str
+
+    def likelihood(self, context: Context) -> TensorVar:
+        """
+        The non-normalized density exp(g(x)).
+
+        Overflows to ``inf`` for g(x) above about 709; :meth:`log_likelihood`
+        and the log-space normalization avoid it.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            TensorVar: exp(g(x)), of the shape of the function's tensor.
+        """
+        return cast(TensorVar, pt.exp(context[self.function]))
+
+    def log_likelihood(self, context: Context) -> TensorVar:
+        """
+        The function's value g(x), the log of the non-normalized density.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            TensorVar: g(x).
+        """
+        return context[self.function]
+
+    def _expression(self, context: Context) -> TensorVar:
+        """
+        The density as exp of :meth:`log_expression`.
+
+        Dividing exp(g) by its integral would give inf / inf or 0 / 0 where
+        exp(g) overflows or underflows; exp of the normalized log density does
+        not.
+
+        Args:
+            context: Mapping of names to pytensor variables
+
+        Returns:
+            TensorVar: The normalized density.
+        """
+        return cast(TensorVar, pt.exp(self.log_expression(context)))
+
+    def _log_normalization_integral_for(
+        self,
+        context: Context,
+        matching: list[tuple[str, TensorVar, TensorVar]],
+    ) -> TensorVar:
+        """
+        Log of the integral of exp(g), integrated in log space.
+
+        A single observable uses
+        :func:`~pyhs3.normalization.gauss_legendre_log_integral`; several
+        defer to the base class, which raises for multi-dimensional
+        normalization.
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables)
+            matching: Non-empty list of (name, lower, upper), as returned by
+                _matching_observables().
+
+        Returns:
+            Symbolic log of the normalization integral.
+        """
+        if len(matching) > 1:
+            return super()._log_normalization_integral_for(context, matching)
+        obs_name, lower, upper = matching[0]
+        require_finite_bounds(self.name, obs_name, lower, upper)
+        # Pass the leaf (not the view) so graph_replace substitutes through
+        # every ExpandDims(leaf) view inside g.
+        return gauss_legendre_log_integral(
+            context[self.function], context.parameters[obs_name], lower, upper
+        )
+
+
 class CombinedDistComponent(BaseModel):
     """
     The distribution a combined distribution uses for one key.
@@ -1191,10 +1369,7 @@ class ArrayDist(Distribution, HasInternalNodes):
     @model_validator(mode="after")
     def _build_factors(self) -> ArrayDist:
         """Build one distribution of ``component_type`` per component."""
-        kind = _FUNDAMENTAL_DISTRIBUTIONS.get(self.component_type)
-        if kind is None:
-            msg = f"array_dist '{self.name}': pyhs3 does not implement '{self.component_type}'"
-            raise ValueError(msg)
+        kind = _FUNDAMENTAL_DISTRIBUTIONS[self.component_type]
         fields = set(kind.model_fields) - {"name", "type", "x"}
         required = {name for name in fields if kind.model_fields[name].is_required()}
         defaults = self.default_parameters or {}
@@ -1654,6 +1829,8 @@ distributions: dict[str, type[Distribution]] = {
     "mixture_model": MixtureModel,
     "product_dist": ProductDist,
     "efficiency_product_pdf_dist": EfficiencyProductDist,
+    "density_function_dist": DensityFunctionDist,
+    "log_density_function_dist": LogDensityFunctionDist,
     "combined_dist": CombinedDist,
     "array_dist": ArrayDist,
     "bincounts_extended_dist": BinCountsExtendedDist,
@@ -1669,7 +1846,9 @@ __all__ = [
     "BinCountsExtendedDist",
     "CombinedDist",
     "CombinedDistComponent",
+    "DensityFunctionDist",
     "EfficiencyProductDist",
+    "LogDensityFunctionDist",
     "MixtureDist",
     "MixtureModel",
     "ProductDist",

@@ -48,6 +48,8 @@ MixtureDist = composite.MixtureDist
 MixtureModel = composite.MixtureModel
 ProductDist = composite.ProductDist
 EfficiencyProductDist = composite.EfficiencyProductDist
+DensityFunctionDist = composite.DensityFunctionDist
+LogDensityFunctionDist = composite.LogDensityFunctionDist
 CombinedDist = composite.CombinedDist
 ArrayDist = composite.ArrayDist
 BinCountsDistribution = composite.BinCountsDistribution
@@ -63,6 +65,7 @@ HistFactoryDistChannel = histfactory.HistFactoryDistChannel
 # Mathematical distributions
 GenericDist = mathematical.GenericDist
 PolynomialDist = mathematical.PolynomialDist
+ChebychevDist = mathematical.ChebychevDist
 BernsteinPolyDist = mathematical.BernsteinPolyDist
 
 # Physics distributions
@@ -90,9 +93,11 @@ __all__ = [
     "BinCountsDistribution",
     "BinCountsExtendedDist",
     "BukinDist",
+    "ChebychevDist",
     "CombinedDist",
     "CrystalBallDist",
     "DecayDist",
+    "DensityFunctionDist",
     "Distribution",
     "Distributions",
     "EfficiencyProductDist",
@@ -106,6 +111,7 @@ __all__ = [
     "HistFactoryDistChannel",
     "HistogramDist",
     "LandauDist",
+    "LogDensityFunctionDist",
     "LogNormalDist",
     "LogProbTerms",
     "MixtureDist",

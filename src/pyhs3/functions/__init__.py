@@ -24,11 +24,15 @@ SumFunction = standard.SumFunction
 ProductFunction = standard.ProductFunction
 GenericFunction = standard.GenericFunction
 InterpolationFunction = standard.InterpolationFunction
+PolynomialFunction = standard.PolynomialFunction
 ProcessNormalizationFunction = standard.ProcessNormalizationFunction
 CMSAsymPowFunction = standard.CMSAsymPowFunction
 HistogramFunction = standard.HistogramFunction
 RooRecursiveFractionFunction = standard.RooRecursiveFractionFunction
 HistFactoryFunction = standard.HistFactoryFunction
+GaussModelFunction = standard.GaussModelFunction
+TruthModelFunction = standard.TruthModelFunction
+DerivativeFunction = standard.DerivativeFunction
 
 
 # Combine all function registries

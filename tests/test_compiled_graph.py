@@ -120,6 +120,7 @@ class TestParameterVector:
             numeric = (nll.value(x + shift) - nll.value(x - shift)) / (2 * step)
             assert grad[i] == pytest.approx(numeric, rel=1e-5, abs=1e-6)
 
+    @pytest.mark.slow
     def test_hessian_matches_finite_differences_of_the_gradient(self, nll):
         x = np.asarray(nll.initial, dtype=float)
         hessian = nll.hessian(x)

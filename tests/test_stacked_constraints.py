@@ -13,6 +13,7 @@ from pytensor.graph.traversal import ancestors, applys_between, explicit_graph_i
 from pytensor.scalar.basic import Log
 from pytensor.scalar.math import GammaLn
 from pytensor.tensor.elemwise import Elemwise
+from scipy import stats
 
 import pyhs3
 from pyhs3.context import Context
@@ -236,3 +237,112 @@ class TestModelStacksConstraints:
         assert elemwise_nodes(small.log_prob, Log) == elemwise_nodes(
             large.log_prob, Log
         )
+
+
+#: Gaussian constraints, as ``(x, mean, sigma, range)``, with a range from the
+#: analysis domains on some variates: one ranged around its mean, one whose
+#: mean sits far above its range, one whose range sits far above its mean,
+#: and two without a range.
+RANGED_GAUSSIANS = [
+    (0.3, 0.1, 1.0, (-5.0, 5.0)),
+    (0.2, -0.4, 1.5, None),
+    (0.1, 0.0, 0.7, (-0.5, 0.5)),
+    (4.0, 12.0, 0.8, (-5.0, 5.0)),
+    (-1.0, 0.5, 2.0, None),
+    (2.0, -20.0, 1.0, (1.0, 3.0)),
+]
+
+
+def ranged_gaussians(
+    lower_of_first: float = -5.0,
+) -> tuple[list[GaussianDist], Context, list[str]]:
+    """The Gaussians of RANGED_GAUSSIANS, each naming its own scalar inputs."""
+    members = [
+        GaussianDist(name=f"c{i}", x=f"x_{i}", mean=f"mean_{i}", sigma=f"sigma_{i}")
+        for i in range(len(RANGED_GAUSSIANS))
+    ]
+    names = [
+        f"{field}_{i}"
+        for i in range(len(RANGED_GAUSSIANS))
+        for field in ("x", "mean", "sigma")
+    ]
+    ranges = {
+        f"x_{i}": (
+            pt.constant(lower_of_first if i == 0 else bounds[0], dtype="float64"),
+            pt.constant(bounds[1], dtype="float64"),
+        )
+        for i, (*_, bounds) in enumerate(RANGED_GAUSSIANS)
+        if bounds is not None
+    }
+    context = Context(
+        parameters={n: pt.dscalar(n) for n in names}, normalization_ranges=ranges
+    )
+    return members, context, names
+
+
+class TestStackedGaussiansWithRanges:
+    """Gaussians normalized over a range from the domains still stack.
+
+    Each ranged member subtracts its own log-normalization; a member without
+    a range subtracts nothing.
+    """
+
+    def test_ranged_members_are_stackable(self):
+        members, context, _ = ranged_gaussians()
+        assert all(m.stackable(context) for m in members)
+
+    def test_is_the_sum_of_the_members_log_densities(self):
+        members, context, names = ranged_gaussians()
+        stacked = GaussianDist.stacked_log_likelihood(members, context)
+        reference = pt.add(*(pt.sum(m.log_expression(context)) for m in members))
+        inputs = [context[n] for n in names]
+        fn = pytensor.function(
+            inputs,
+            [
+                stacked,
+                reference,
+                *pt.grad(stacked, inputs),
+                *pt.grad(reference, inputs),
+            ],
+        )
+        values = [v for x, mean, sigma, _ in RANGED_GAUSSIANS for v in (x, mean, sigma)]
+        got, want, *grads = fn(*values)
+        expected = sum(
+            stats.norm.logpdf(x, loc=mean, scale=sigma)
+            if bounds is None
+            else stats.truncnorm.logpdf(
+                x,
+                (bounds[0] - mean) / sigma,
+                (bounds[1] - mean) / sigma,
+                loc=mean,
+                scale=sigma,
+            )
+            for x, mean, sigma, bounds in RANGED_GAUSSIANS
+        )
+        assert stacked.ndim == 0
+        np.testing.assert_allclose(got, want, rtol=1e-12)
+        np.testing.assert_allclose(got, expected, rtol=1e-10)
+        assert np.all(np.isfinite(grads))
+        np.testing.assert_allclose(
+            grads[: len(names)], grads[len(names) :], rtol=1e-12, atol=1e-14
+        )
+
+    def test_half_open_range_is_not_implemented(self):
+        members, context, _ = ranged_gaussians(lower_of_first=-np.inf)
+        with pytest.raises(NotImplementedError, match="unbounded"):
+            GaussianDist.stacked_log_likelihood(members, context)
+
+    def test_mean_built_from_the_variate_is_not_stackable(self):
+        """Without an analytic normalization the member is built on its own."""
+        x = pt.dscalar("x")
+        member = GaussianDist(name="c", x="x", mean="m", sigma="s")
+        context = Context(
+            parameters={"x": x, "m": 2.0 * x, "s": pt.dscalar("s")},
+            normalization_ranges={
+                "x": (
+                    pt.constant(-1.0, dtype="float64"),
+                    pt.constant(1.0, dtype="float64"),
+                )
+            },
+        )
+        assert not member.stackable(context)

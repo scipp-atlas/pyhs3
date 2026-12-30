@@ -23,6 +23,7 @@ from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.kernel import HistFactoryKernel
 from pyhs3.distributions.histfactory.modifiers import (
+    HistoSysModifier,
     InterpolatedModifier,
     Modifier,
     ParametersModifier,
@@ -52,7 +53,9 @@ class ModifierNode(HasDependencies):
         return self._modifier.dependencies
 
 
-class HistFactoryPrediction(Evaluable, HasInternalNodes):
+# The shared base of HistFactoryFunction and HistFactoryDistChannel, which
+# implement _expression; it is not instantiated on its own.
+class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abstract-method
     r"""
     The expected bin yields of a HistFactory channel, from its samples and modifiers.
 
@@ -74,8 +77,9 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
 
     where:
         - :math:`d_s(x)` is the nominal prediction for sample :math:`s`
-        - :math:`M_\delta` are additive modifiers (histosys)
-        - :math:`M_\kappa` are multiplicative modifiers (normfactor, normsys, shapefactor, etc.)
+        - :math:`M_\delta` are additive modifiers (histosys with an interpolation of type ``add``)
+        - :math:`M_\kappa` are multiplicative modifiers (normfactor, normsys, shapefactor,
+          histosys with an interpolation of type ``mult``, etc.)
 
     **Constraints:**
         Each modifier names the constraint distribution of each of its
@@ -105,7 +109,8 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
     Supported Modifiers:
         - normfactor: Multiplicative scaling by parameter value
         - normsys: Multiplicative systematic with hi/lo interpolation
-        - histosys: Additive correlated shape systematic
+        - histosys: Correlated shape systematic, additive or multiplicative
+          as the type of its interpolation says
         - shapefactor: Uncorrelated multiplicative bin-by-bin scaling
         - staterror: Statistical uncertainty, evaluated like a shapefactor
 
@@ -320,8 +325,15 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):
         rates = nominal_rates + additive_sum
 
         # Pass 2: apply multiplicative modifiers to (nominal + Σ additive).
+        # The factor of a multiplicative histosys is the response for
+        # (lo, nominal, hi), so it is computed from the nominal, not from the
+        # running rates.
         for modifier in sample.modifiers:
-            if modifier.is_multiplicative:
+            if not modifier.is_multiplicative:
+                continue
+            if isinstance(modifier, HistoSysModifier):
+                rates = rates * modifier.response(context, nominal_rates)
+            else:
                 rates = modifier.apply(context, rates)
 
         return cast(TensorVar, rates)

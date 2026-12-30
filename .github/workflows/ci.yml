@@ -107,6 +107,15 @@ jobs:
             variant: jax
             pixi-environment: py314-jax
 
+          # The slow tests compile large PyTensor graphs and take most of a
+          # job's time, so only one job runs them (and the pydot tests); the
+          # others run the quick tests. Codecov merges the coverage of every
+          # job.
+          - python-version: "3.14"
+            runs-on: ubuntu-latest
+            variant: default
+            test-task: test-all
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,11 +131,57 @@ jobs:
             ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           environments: ${{ matrix.pixi-environment }}
 
+      # Data files that the installed scikit-hep-testdata package does not
+      # ship are downloaded from raw.githubusercontent.com on first use, which
+      # throttles shared runners (HTTP 503). They are cached per package
+      # version and fetched, with retries, before the tests start.
+      # PyTensor's compile directory is cached so that the C modules built by
+      # earlier runs on main are not compiled again; the cache key includes
+      # the PyTensor version, as the modules do not carry over between
+      # versions.
+      - name: Find the cache keys
+        id: cache-keys
+        shell: bash
+        env:
+          PIXI_ENVIRONMENT: ${{ matrix.pixi-environment }}
+        run:
+          pixi run -e "$PIXI_ENVIRONMENT" python .github/scripts/cache_keys.py
+
+      - name: Restore the scikit-hep-testdata downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/skhepdata
+          key:
+            skhepdata-${{ runner.os }}-${{
+            steps.cache-keys.outputs.skhep-testdata }}
+
+      - name: Download the scikit-hep-testdata files
+        shell: bash
+        env:
+          PIXI_ENVIRONMENT: ${{ matrix.pixi-environment }}
+        run: pixi run -e "$PIXI_ENVIRONMENT" python tests/skhep_data.py
+
+      - name: Restore the PyTensor compile cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.cache-keys.outputs.compiledir }}
+            !${{ steps.cache-keys.outputs.compiledir }}/lock_dir
+          key:
+            pytensor-${{ matrix.pixi-environment }}-${{ runner.os }}-${{
+            steps.cache-keys.outputs.pytensor }}-${{ github.sha }}
+          restore-keys: |
+            pytensor-${{ matrix.pixi-environment }}-${{ runner.os }}-${{ steps.cache-keys.outputs.pytensor }}-
+
       - name: Test package
+        shell: bash
+        env:
+          PIXI_ENVIRONMENT: ${{ matrix.pixi-environment }}
+          TEST_TASK: ${{ matrix.test-task || 'test-quick-cov' }}
         run: >-
-          pixi run -e ${{ matrix.pixi-environment }} test-all -ra --cov-branch
+          pixi run -e "$PIXI_ENVIRONMENT" "$TEST_TASK" -ra --cov-branch
           --cov-report=xml --cov-report=term --junitxml=junit.xml -o
-          junit_family=legacy --durations=20
+          junit_family=legacy --durations=50
 
       - name: Test docs
         if: matrix.variant == 'jax'
@@ -144,9 +199,27 @@ jobs:
 
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/test-results-action@0fa95f0e1eeaafde2c782583b36b28ad0d8c77d3 # v1.2.1
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: junit.xml
+          disable_search: true
+
+      # Only runs on main write the compile cache, as pixi's cache above, so
+      # that pull requests start from main's modules.
+      - name: Save the PyTensor compile cache
+        if:
+          ${{ !cancelled() && github.event_name == 'push' && github.ref_name ==
+          'main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.cache-keys.outputs.compiledir }}
+            !${{ steps.cache-keys.outputs.compiledir }}/lock_dir
+          key:
+            pytensor-${{ matrix.pixi-environment }}-${{ runner.os }}-${{
+            steps.cache-keys.outputs.pytensor }}-${{ github.sha }}
 
   hs3testsuite:
     name: HS3TestSuite conformance (Python 3.12)

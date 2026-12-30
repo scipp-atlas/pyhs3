@@ -30,6 +30,7 @@ class Context:
         auxiliaries: Mapping[str, TensorVar] | None = None,
         observables: Mapping[str, tuple[TensorVar, TensorVar]] | None = None,
         views: Mapping[str, TensorVar] | None = None,
+        normalization_ranges: Mapping[str, tuple[TensorVar, TensorVar]] | None = None,
     ) -> None:
         """
         Initialize context with parameter data.
@@ -43,6 +44,10 @@ class Context:
                    an observable name via ``context[name]`` returns the view so that
                    distribution expressions get the right broadcast shape.
                    ``context.parameters[name]`` always returns the raw leaf.
+            normalization_ranges: Dictionary mapping variate names that are not
+                   observables to the (lower, upper) bounds a distribution with
+                   that variate is normalized over (HS3 v0.3 section 2.1); unlike
+                   observables, these names are not fed in event by event.
 
         Raises:
             ValueError: If there's any overlap between parameter and auxiliary names
@@ -51,6 +56,9 @@ class Context:
         self._auxiliaries = dict(auxiliaries) if auxiliaries else {}
         self._observables = dict(observables) if observables else {}
         self._views = dict(views) if views else {}
+        self._normalization_ranges = (
+            dict(normalization_ranges) if normalization_ranges else {}
+        )
         # Log-space tensors of built distributions, keyed like the
         # probability-space values; see add_log_density()/log_density().
         self._log_densities: dict[str, TensorVar] = {}
@@ -184,6 +192,11 @@ class Context:
         """Observable names mapped to (lower, upper) bound PyTensor expressions."""
         return self._observables.copy()
 
+    @property
+    def normalization_ranges(self) -> dict[str, tuple[TensorVar, TensorVar]]:
+        """Variate names that are not observables mapped to (lower, upper) normalization bounds."""
+        return self._normalization_ranges.copy()
+
     def keys(self) -> KeysView[str]:
         """Get all parameter names (both parameters and auxiliaries)."""
         # Create a view of combined keys
@@ -209,6 +222,7 @@ class Context:
             auxiliaries=self._auxiliaries.copy(),
             observables=self._observables.copy(),
             views=self._views.copy(),
+            normalization_ranges=self._normalization_ranges.copy(),
         )
         for key, log_value in self._log_densities.items():
             copied.add_log_density(key, log_value)

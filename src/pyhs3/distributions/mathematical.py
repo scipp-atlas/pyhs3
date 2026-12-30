@@ -19,6 +19,7 @@ from pydantic import (
 from pyhs3.context import Context
 from pyhs3.distributions.core import Distribution
 from pyhs3.generic_parse import GenericExpressionMixin
+from pyhs3.normalization import substitute_variable
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,29 @@ class GenericDist(GenericExpressionMixin, Distribution):
         return self._eval_expression(context)
 
 
+def polynomial(x: TensorVar, coefficients: list[TensorVar]) -> TensorVar:
+    r"""
+    Build the polynomial :math:`\sum_{i=0}^n a_i x^i` of ``x``.
+
+    Shared by :class:`PolynomialDist` and
+    :class:`~pyhs3.functions.standard.PolynomialFunction`, which differ only in
+    whether the result is normalized.
+
+    Args:
+        x: The variable, of any shape; the scalar coefficients broadcast over it.
+        coefficients: The coefficients :math:`a_0, a_1, \ldots`, from :math:`a_0`.
+
+    Returns:
+        TensorVar: The polynomial, with the shape of ``x``.
+    """
+    # Build polynomial: sum(a_i * x^i)
+    result = pt.constant(0.0)
+    for i, coef in enumerate(coefficients):
+        result = result + coef if i == 0 else result + coef * x**i  # a_i * x^i
+
+    return cast(TensorVar, result)
+
+
 class PolynomialDist(Distribution):
     r"""
     Polynomial probability distribution.
@@ -131,14 +155,169 @@ class PolynomialDist(Distribution):
             pytensor.tensor.variable.TensorVariable: Symbolic representation of polynomial PDF.
         """
         x = context[self._parameters["x"]]
+        return polynomial(x, self.get_parameter_list(context, "coefficients"))
 
-        # Build polynomial: sum(a_i * x^i)
-        result = pt.constant(0.0)
-        processed_coefficients = self.get_parameter_list(context, "coefficients")
-        for i, coef in enumerate(processed_coefficients):
-            result = result + coef if i == 0 else result + coef * x**i  # a_i * x^i
 
-        return cast(TensorVar, result)
+class ChebychevDist(Distribution):
+    r"""
+    Chebychev polynomial probability distribution.
+
+    Implements a series in Chebychev polynomials of the first kind as defined
+    in ROOT's RooChebychev and the HS3 specification:
+
+    .. math::
+
+        f(x; a_1, \ldots, a_n) = \frac{1}{\mathcal{M}}
+            \left(T_0(z) + \sum_{i=1}^{n} a_i T_i(z)\right),
+        \quad z = 2\frac{x - x_{\min}}{x_{\max} - x_{\min}} - 1,
+
+    where :math:`[x_{\min}, x_{\max}]` is the domain of :math:`x`, so that
+    :math:`z` spans :math:`[-1, 1]`. The coefficient of :math:`T_0(z) = 1` is
+    fixed to one.
+
+    Parameters:
+        x (str): Input variable name.
+        coefficients (list[str | float]): Coefficients :math:`a_1, a_2, \ldots`
+            of :math:`T_1, T_2, \ldots`, each a parameter name or a number.
+
+    Note:
+        The mapping onto :math:`[-1, 1]` uses the observable domain of ``x``,
+        as RooChebychev uses the range of its variable. A variable with no
+        domain/observable bounds has no such mapping, so :meth:`likelihood`
+        raises ``ValueError`` naming that variable.
+
+    ROOT Reference:
+        :root:`RooChebychev`
+
+    Log-space drop-down:
+        This distribution implements the probability-space :meth:`likelihood`
+        as its primary form and inherits the base class's logarithmic
+        fallback (``log_likelihood = pt.log(likelihood)``). The coefficients
+        are unconstrained, so the series can be negative or zero over parts
+        of the domain, where its logarithm is undefined/NaN regardless of
+        which form computes it.
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.chebychev-distribution"
+
+    type: Literal["chebychev_dist"] = "chebychev_dist"
+    x: str | float | int
+    coefficients: list[str | float | int]
+
+    def _mapped(self, context: Context, x: TensorVar) -> TensorVar:
+        """``x`` mapped linearly from the domain of ``x`` onto ``[-1, 1]``."""
+        lower, upper = self._resolved_bounds(context)
+        return cast(TensorVar, 2.0 * (x - lower) / (upper - lower) - 1.0)
+
+    @staticmethod
+    def _polynomials(z: TensorVar, degree: int) -> list[TensorVar]:
+        r""":math:`T_0(z), \ldots, T_{\text{degree}}(z)` by the recurrence :math:`T_{k+1} = 2 z T_k - T_{k-1}`.
+
+        Each entry has the shape of ``z``.
+        """
+        polynomials = [cast(TensorVar, pt.ones_like(z)), z]  # type: ignore[no-untyped-call]
+        while len(polynomials) <= degree:
+            polynomials.append(
+                cast(TensorVar, 2.0 * z * polynomials[-1] - polynomials[-2])
+            )
+        return polynomials[: degree + 1]
+
+    def likelihood(self, context: Context) -> TensorVar:
+        r"""
+        Builds a symbolic expression for the unnormalized Chebychev series.
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables).
+
+        Returns:
+            pytensor.tensor.variable.TensorVariable: :math:`T_0(z) + \sum_i a_i T_i(z)`,
+            the view of ``x`` broadcast against the coefficients: ``(N, 1)``
+            for an ``(N, 1)`` view and scalar coefficients, ``(N, M)`` for
+            coefficients batched over ``M`` parameter points as ``(1, M)``.
+
+        Raises:
+            ValueError: If ``x`` has no observable/domain bounds.
+        """
+        z = self._mapped(context, context[self._parameters["x"]])
+        coefficients = self.get_parameter_list(context, "coefficients")
+        polynomials = self._polynomials(z, len(coefficients))
+
+        result = polynomials[0]
+        for coef, t_k in zip(coefficients, polynomials[1:], strict=True):
+            result = result + coef * t_k
+        return result
+
+    def _normalization_integral(
+        self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
+    ) -> TensorVar | None:
+        r"""
+        Closed-form integral of :meth:`likelihood` from ``lower`` to ``upper``.
+
+        With :math:`dx = \frac{x_{\max} - x_{\min}}{2}\,dz`, the integral is
+        :math:`\frac{x_{\max} - x_{\min}}{2}\,[G(z_\text{upper}) - G(z_\text{lower})]`
+        for the antiderivative in :math:`z`
+
+        .. math::
+
+            G(z) = T_1(z) + a_1 \frac{z^2}{2}
+                + \sum_{i=2}^{n} a_i \left(\frac{T_{i+1}(z)}{2(i+1)}
+                - \frac{T_{i-1}(z)}{2(i-1)}\right),
+
+        from :math:`\int T_0\,dz = T_1`, :math:`\int T_1\,dz = z^2/2` and
+        :math:`\int T_i\,dz = T_{i+1}/(2(i+1)) - T_{i-1}/(2(i-1))` for
+        :math:`i \ge 2` (Abramowitz and Stegun, 22.13.12 and 22.13.13). Every
+        :math:`|T_i| \le 1` on :math:`[-1, 1]`, so neither value of :math:`G`
+        is large next to their difference.
+
+        The bounds are substituted into the observable's view, so only the
+        event axis is reduced to length 1: the result is ``(1, 1)`` for scalar
+        coefficients and ``(1, M)`` for coefficients batched as ``(1, M)``.
+
+        Returns None, deferring to quadrature, when the observable is not this
+        distribution's ``x``, and when a coefficient depends on that
+        observable, since :math:`G` then is not the antiderivative.
+
+        Args:
+            context: Mapping of names to pytensor variables.
+            obs_name: Name of the observable to integrate over.
+            lower: Lower integration bound.
+            upper: Upper integration bound.
+
+        Returns:
+            Symbolic integral expression, or None for numerical fallback.
+        """
+        fields = [f"coefficients[{i}]" for i in range(len(self.coefficients))]
+        if obs_name != self._parameters["x"] or self._depends_on_observable(
+            context, obs_name, fields
+        ):
+            return None
+
+        leaf = context.parameters[obs_name]
+        view = context[self._parameters["x"]]
+        coefficients = self.get_parameter_list(context, "coefficients")
+        x_min, x_max = self._resolved_bounds(context)
+
+        def antiderivative(bound: TensorVar) -> TensorVar:
+            # The bound enters in the view's shape, e.g. (1, 1) for an (N, 1) view.
+            bound_t = pt.as_tensor_variable([bound], dtype=leaf.dtype)
+            z = self._mapped(context, substitute_variable(view, leaf, bound_t))
+            polynomials = self._polynomials(z, len(coefficients) + 1)
+            result = polynomials[1]
+            for i, coef in enumerate(coefficients, start=1):
+                if i == 1:
+                    result = result + coef * z**2 / 2.0
+                else:
+                    result = result + coef * (
+                        polynomials[i + 1] / (2.0 * (i + 1))
+                        - polynomials[i - 1] / (2.0 * (i - 1))
+                    )
+            return result
+
+        return cast(
+            TensorVar,
+            (x_max - x_min) / 2.0 * (antiderivative(upper) - antiderivative(lower)),
+        )
 
 
 class BernsteinPolyDist(Distribution):
@@ -210,12 +389,14 @@ class BernsteinPolyDist(Distribution):
 distributions: dict[str, type[Distribution]] = {
     "generic_dist": GenericDist,
     "polynomial_dist": PolynomialDist,
+    "chebychev_dist": ChebychevDist,
     "bernstein_poly_dist": BernsteinPolyDist,
 }
 
 # Define what should be exported from this module
 __all__ = [
     "BernsteinPolyDist",
+    "ChebychevDist",
     "GenericDist",
     "PolynomialDist",
     "distributions",

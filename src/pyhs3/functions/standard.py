@@ -9,7 +9,7 @@ generic functions with mathematical expressions, and interpolation functions.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -18,15 +18,18 @@ import numpy.typing as npt
 import pytensor.tensor as pt
 from pydantic import (
     Field,
+    model_serializer,
 )
+from pytensor.gradient import grad, jacobian
 from pytensor.tensor.shape import specify_shape
 from pytensor.tensor.variable import TensorConstant
 
-from pyhs3.base import balanced_sum
+from pyhs3.base import DecayType, ResolutionModel, balanced_sum
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histogram import HistogramData
+from pyhs3.distributions.mathematical import polynomial
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.generic_parse import GenericExpressionMixin
 from pyhs3.tensorutils import is_scalar_multiplicative_identity
@@ -216,6 +219,48 @@ class GenericFunction(GenericExpressionMixin, Function):
             TensorVar: PyTensor expression representing the parsed mathematical expression.
         """
         return self._eval_expression(context)
+
+
+class PolynomialFunction(Function):
+    r"""
+    Polynomial function.
+
+    Evaluates the polynomial of the HS3 ``polynomial`` function, the
+    :class:`~pyhs3.distributions.mathematical.PolynomialDist` formula without
+    normalization:
+
+    .. math::
+
+        f(x; a_0, a_1, \ldots, a_n) = \sum_{i=0}^n a_i x^i
+
+    Parameters:
+        x: Input variable name.
+        coefficients: Coefficients :math:`a_0, a_1, \ldots`, starting from
+            :math:`a_0`, each a parameter name or a number.
+
+    ROOT Reference:
+        :root:`RooPolyVar`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.polynomial-function"
+
+    type: Literal["polynomial"] = Field(default="polynomial", repr=False)
+    x: str | float | int = Field(..., repr=False)
+    coefficients: list[str | float | int] = Field(..., repr=False)
+
+    def _expression(self, context: Context) -> TensorVar:
+        """
+        Evaluate the polynomial function.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+
+        Returns:
+            TensorVar: PyTensor expression of the polynomial, with the shape of ``x``.
+        """
+        x = context[self._parameters["x"]]
+        return polynomial(x, self.get_parameter_list(context, "coefficients"))
 
 
 class InterpolationFunction(BatchableFunction):
@@ -845,7 +890,9 @@ class CMSAsymPowFunction(Function):
         )
 
 
-class HistogramFunction(Function):
+# Abstract on purpose: pyhs3 does not evaluate the histogram function, so
+# constructing one raises TypeError and a workspace rejects the type.
+class HistogramFunction(Function):  # pylint: disable=abstract-method
     r"""
     Histogram function implementation.
 
@@ -961,6 +1008,333 @@ class RooRecursiveFractionFunction(Function):
         return result
 
 
+class GaussModelFunction(Function, ResolutionModel):
+    r"""
+    Gaussian resolution model.
+
+    Evaluated on its own, it is the Gaussian density in the convolution
+    variable :math:`x`, as HS3 defines it:
+
+    .. math::
+
+        \text{GaussModel}(x, \mu, \sigma) =
+        \frac{1}{\sigma\sqrt{2\pi}}\exp\left(-\frac{(x-\mu)^2}{2\sigma^2}\right).
+
+    As the resolution model of a :class:`~pyhs3.distributions.DecayDist`, it
+    gives the convolution of the decay basis with this density in closed
+    form. With :math:`u = t - \mu` and
+    :math:`z = (\sigma/\tau - u/\sigma)/\sqrt{2}`, the single-sided basis gives
+
+    .. math::
+
+        (B_+ * R)(u) = \int_0^\infty e^{-s/\tau}\, R(u - s)\, \mathrm{d}s
+        = \tfrac{1}{2} \exp\left(\frac{\sigma^2}{2\tau^2} - \frac{u}{\tau}\right)
+          \operatorname{erfc}(z),
+
+    the flipped basis gives :math:`(B_- * R)(u) = (B_+ * R)(-u)`, as
+    :math:`R` is symmetric about :math:`\mu`, and the double-sided basis gives
+    their sum. This is half what RooFit's ``RooGaussModel`` returns before
+    normalization, a constant factor that the normalization of the
+    ``decay_dist`` removes.
+
+    Parameters:
+        x (str): Name of the convolution variable :math:`x`.
+        mean (str | float): Mean :math:`\mu`, a parameter name or a number.
+        sigma (str | float): Width :math:`\sigma`, a parameter name or a number.
+
+    HS3 v0.3 marks this type provisional.
+
+    ROOT Reference:
+        :root:`RooGaussModel`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.gaussian-resolution-model"
+
+    type: Literal["gauss_model_function"] = "gauss_model_function"
+    x: str
+    mean: str | float | int
+    sigma: str | float | int
+
+    def _expression(self, context: Context) -> TensorVar:
+        """The Gaussian density of ``x``, with the shape of ``x``."""
+        x = context[self._parameters["x"]]
+        mean = context[self._parameters["mean"]]
+        sigma = context[self._parameters["sigma"]]
+        return cast(
+            TensorVar,
+            pt.exp(-0.5 * ((x - mean) / sigma) ** 2) / (sigma * np.sqrt(2.0 * np.pi)),
+        )
+
+    @staticmethod
+    def _log_single_sided(u: TensorVar, sigma: TensorVar, tau: TensorVar) -> TensorVar:
+        r"""
+        :math:`\log (B_+ * R)(u)`, finite wherever the convolution is positive.
+
+        Written as above, :math:`\exp(\sigma^2/2\tau^2 - u/\tau)` overflows
+        and :math:`\operatorname{erfc}(z)` underflows for :math:`z \gg 0`
+        (:math:`u` far below the mean). Since
+        :math:`z^2 - u^2/2\sigma^2 = \sigma^2/2\tau^2 - u/\tau`, the same
+        value is
+        :math:`\tfrac{1}{2}\exp(-u^2/2\sigma^2)\operatorname{erfcx}(z)` with
+        the scaled complementary error function
+        :math:`\operatorname{erfcx}(z) = e^{z^2}\operatorname{erfc}(z)`,
+        which decays like :math:`1/(z\sqrt{\pi})`. That form is used for
+        :math:`z \ge 0` and the erfc form, where :math:`\operatorname{erfc}(z)
+        \in (1, 2]`, for :math:`z < 0`; both are taken in log space, so
+        neither the exponential nor its product with erfc is ever formed.
+        Each branch gets its argument clamped to its own side of 0, so the
+        branch :func:`pytensor.tensor.switch` discards is finite and adds no
+        NaN to the gradient.
+        """
+        z = (sigma / tau - u / sigma) / np.sqrt(2.0)
+        left = z >= 0
+        z_left = pt.switch(left, z, 0.0)
+        z_right = pt.switch(left, 0.0, z)
+        log_left = -0.5 * (u / sigma) ** 2 + pt.log(pt.erfcx(z_left))
+        log_right = 0.5 * (sigma / tau) ** 2 - u / tau + pt.log(pt.erfc(z_right))
+        return cast(TensorVar, np.log(0.5) + pt.switch(left, log_left, log_right))
+
+    def log_decay_convolution(
+        self,
+        context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r""":math:`\log (B * R)(t)` in closed form (see the class docstring)."""
+        u = t - context[self._parameters["mean"]]
+        sigma = context[self._parameters["sigma"]]
+        if decay_type == DecayType.SINGLE_SIDED:
+            return self._log_single_sided(u, sigma, tau)
+        if decay_type == DecayType.FLIPPED:
+            return self._log_single_sided(-u, sigma, tau)
+        plus = self._log_single_sided(u, sigma, tau)
+        minus = self._log_single_sided(-u, sigma, tau)
+        # log(e^plus + e^minus), shifted by the larger term; both are finite.
+        # The shift cancels in the gradient, so it is exact where plus == minus.
+        shift = pt.maximum(plus, minus)
+        return cast(
+            TensorVar, shift + pt.log(pt.exp(plus - shift) + pt.exp(minus - shift))
+        )
+
+    def decay_convolution_antiderivative(
+        self,
+        context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r"""
+        An antiderivative in ``t`` of :math:`(B * R)(t)`.
+
+        The convolution :math:`c_\pm = B_\pm * R` satisfies
+        :math:`c_\pm' = \pm(R - c_\pm/\tau)`, so with the Gaussian CDF
+        :math:`\Phi`, :math:`\tau(\Phi - c_+)` and :math:`\tau(\Phi + c_-)`
+        are antiderivatives of :math:`c_+` and :math:`c_-`; the double-sided
+        basis takes their sum.
+        """
+        u = t - context[self._parameters["mean"]]
+        sigma = context[self._parameters["sigma"]]
+        cdf = 0.5 * pt.erfc(-u / (sigma * np.sqrt(2.0)))
+        terms = []
+        if decay_type != DecayType.FLIPPED:
+            terms.append(tau * (cdf - pt.exp(self._log_single_sided(u, sigma, tau))))
+        if decay_type != DecayType.SINGLE_SIDED:
+            terms.append(tau * (cdf + pt.exp(self._log_single_sided(-u, sigma, tau))))
+        return balanced_sum(terms, pt.constant(0.0))
+
+    def convolution_parameters(self) -> list[str]:
+        """The mean and the width."""
+        return [self._parameters["mean"], self._parameters["sigma"]]
+
+
+class TruthModelFunction(Function, ResolutionModel):
+    r"""
+    Truth resolution model: perfect resolution.
+
+    HS3 represents it by the delta function :math:`\delta(x)`, so as the
+    resolution model of a :class:`~pyhs3.distributions.DecayDist` the
+    convolution is the decay basis itself.
+
+    A delta function has no value as a density. Evaluated on its own, this
+    function is 1 where :math:`x = 0` and 0 elsewhere, as RooFit's
+    ``RooTruthModel`` evaluates without a basis.
+
+    Parameters:
+        x (str): Name of the convolution variable :math:`x`.
+
+    HS3 v0.3 marks this type provisional.
+
+    ROOT Reference:
+        :root:`RooTruthModel`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.truth-resolution-model"
+
+    type: Literal["truth_model_function"] = "truth_model_function"
+    x: str
+
+    def _expression(self, context: Context) -> TensorVar:
+        """1 where ``x`` is 0, else 0, with the shape of ``x``."""
+        x = context[self._parameters["x"]]
+        return cast(TensorVar, pt.switch(pt.eq(x, 0.0), 1.0, 0.0))
+
+    def log_decay_convolution(
+        self,
+        _context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r""":math:`\log B(t)`: :math:`-|t|/\tau` on the basis' support, :math:`-\infty` off it."""
+        log_basis = -pt.abs(t) / tau
+        if decay_type == DecayType.SINGLE_SIDED:
+            return cast(TensorVar, pt.switch(t >= 0, log_basis, -np.inf))
+        if decay_type == DecayType.FLIPPED:
+            return cast(TensorVar, pt.switch(t <= 0, log_basis, -np.inf))
+        return cast(TensorVar, log_basis)
+
+    def decay_convolution_antiderivative(
+        self,
+        _context: Context,
+        t: TensorVar,
+        tau: TensorVar,
+        decay_type: DecayType,
+    ) -> TensorVar:
+        r"""
+        An antiderivative in ``t`` of :math:`B(t)`, 0 at :math:`t \to -\infty`.
+
+        :math:`\tau(1 - e^{-\max(t, 0)/\tau})` for the single-sided basis,
+        :math:`\tau e^{\min(t, 0)/\tau}` for the flipped one, and their sum
+        for the double-sided one.
+        """
+        terms = []
+        if decay_type != DecayType.FLIPPED:
+            terms.append(tau * (1.0 - pt.exp(-pt.maximum(t, 0.0) / tau)))
+        if decay_type != DecayType.SINGLE_SIDED:
+            terms.append(tau * pt.exp(pt.minimum(t, 0.0) / tau))
+        return balanced_sum(terms, pt.constant(0.0))
+
+    def convolution_parameters(self) -> list[str]:
+        """None: the convolution reads only ``t`` and ``tau``."""
+        return []
+
+
+class DerivativeFunction(Function):
+    r"""
+    The n-th derivative of another function or distribution in one variable.
+
+    .. math::
+
+        \text{Derivative}(f, x, n) = \frac{\mathrm{d}^n f}{\mathrm{d} x^n}
+
+    ``function`` names the entity :math:`f`, a function or a distribution, and
+    ``x`` the parameter or observable it is differentiated in. :math:`f` is
+    the value the model builds for that name, the same tensor that any other
+    entity referencing it receives; for a distribution this is its density,
+    normalized over the observables of the model.
+
+    pyhs3 differentiates the graph exactly (``pytensor.gradient.grad``,
+    applied ``order`` times), so ``eps``, the finite-difference step of
+    RooFit's numerical derivative, is kept for serialization only and does not
+    enter the value.
+
+    Shapes: for a scalar ``x`` the result has the shape of :math:`f`, each
+    entry the derivative of the matching entry of :math:`f`, e.g. ``(N,)``
+    for a density evaluated on ``N`` events. For an observable ``x`` of shape
+    ``(N,)``, :math:`f` must have shape ``(N,)`` too, and entry ``i`` of the
+    result is :math:`\partial f_i / \partial x_i`.
+
+    Parameters:
+        name: Name of the function.
+        function: Name of the function or distribution to differentiate.
+        x: Name of the variable to differentiate in.
+        order: Order :math:`n \geq 1` of the derivative.
+        eps: RooFit's finite-difference step; not used by pyhs3.
+        normalization: Names of the normalization set. Accepted and
+            serialized, but building a derivative that sets it raises
+            :class:`NotImplementedError`.
+
+    HS3 Reference:
+        https://hep-statistics-serialization-standard.github.io/chapters/2.2_functions/#derivative-function
+
+    ROOT Reference:
+        :root:`RooDerivative`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.derivative-function"
+
+    type: Literal["derivative"] = Field(default="derivative", repr=False)
+    function: str = Field(..., repr=False)
+    x: str = Field(..., repr=False)
+    order: int = Field(..., ge=1, json_schema_extra={"preprocess": False}, repr=False)
+    eps: float = Field(..., json_schema_extra={"preprocess": False}, repr=False)
+    normalization: list[str] | None = Field(
+        default=None, json_schema_extra={"preprocess": False}, repr=False
+    )
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler: Callable[[Any], Any]) -> Any:
+        """Do not serialize normalization if it is unspecified (None)."""
+        data = handler(self)
+        if self.normalization is None:
+            # exclude_none / exclude may already have dropped the key.
+            data.pop("normalization", None)
+        return data
+
+    def _derivative(self, value: TensorVar, x: TensorVar) -> TensorVar:
+        """The first derivative of ``value`` in ``x``, entry by entry."""
+        if x.ndim == 0:
+            # The jacobian of a (N,) value in a scalar has shape (N,), one
+            # derivative per entry; a scalar value gives its plain derivative.
+            # A value independent of x (e.g. a derivative of order above the
+            # degree of a polynomial) has derivative 0 rather than an error.
+            return cast(
+                TensorVar,
+                jacobian(value, x, vectorize=True, disconnected_inputs="ignore"),  # type: ignore[no-untyped-call]
+            )
+        if value.ndim != x.ndim:
+            msg = (
+                f"Derivative '{self.name}': '{self.function}' has {value.ndim} "
+                f"dimension(s) but '{self.x}' has {x.ndim}; a derivative in a "
+                "non-scalar variable needs a value of the same shape."
+            )
+            raise ValueError(msg)
+        # Entry i of a value evaluated on a vector of events depends on x only
+        # through x[i], since events are independent. The gradient of the sum
+        # is then the diagonal of the (N, N) jacobian, d value[i] / d x[i],
+        # from one backward pass instead of N.
+        total = cast(TensorVar, pt.sum(value))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, grad(total, x, disconnected_inputs="ignore"))
+
+    def _expression(self, context: Context) -> TensorVar:
+        """
+        Differentiate ``function`` in ``x``, ``order`` times.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+
+        Returns:
+            TensorVar: The ``order``-th derivative, shaped as described in the
+            class docstring.
+        """
+        if self.normalization:
+            msg = (
+                f"Derivative '{self.name}': a normalization set "
+                f"({', '.join(self.normalization)}) is not supported; pyhs3 "
+                f"differentiates '{self.function}' as the model builds it."
+            )
+            raise NotImplementedError(msg)
+        value = context[self._parameters["function"]]
+        x = context[self._parameters["x"]]
+        for _ in range(self.order):
+            value = self._derivative(value, x)
+        return value
+
+
 # Registry for functions defined in this module
 # NOTE: HistogramFunction is intentionally NOT registered here because it has no
 # _expression() implementation. Workspaces referencing "histogram" will get
@@ -973,5 +1347,9 @@ functions: dict[str, type[Function]] = {
     "CMS::process_normalization": ProcessNormalizationFunction,
     "CMS::asympow": CMSAsymPowFunction,
     "roorecursivefraction_dist": RooRecursiveFractionFunction,
+    "polynomial": PolynomialFunction,
     "histfactory": HistFactoryFunction,
+    "gauss_model_function": GaussModelFunction,
+    "truth_model_function": TruthModelFunction,
+    "derivative": DerivativeFunction,
 }

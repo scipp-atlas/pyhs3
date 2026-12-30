@@ -46,8 +46,8 @@ DESCRIPTORS = {
     "mult-exp-exp": {"type": "mult", "in": "exp", "out": "exp"},
 }
 
-#: The descriptors a ``histosys`` accepts (type ``add``).
-ADDITIVE = {name: d for name, d in DESCRIPTORS.items() if d["type"] == "add"}
+#: The descriptors of type ``mult``, which make a ``histosys`` multiplicative.
+MULTIPLICATIVE = {name: d for name, d in DESCRIPTORS.items() if d["type"] == "mult"}
 
 CODE5 = DESCRIPTORS["code5"]
 
@@ -212,6 +212,7 @@ class TestKernelHelpers:
         np.testing.assert_allclose(fn(*gammas), nominal * np.arange(300), rtol=1e-15)
 
 
+@pytest.mark.slow
 class TestVectorisedMatchesPerEntry:
     """Values and gradients of both paths agree for every modifier mix."""
 
@@ -244,9 +245,9 @@ class TestVectorisedMatchesPerEntry:
         )
         assert_paths_agree(dist)
 
-    @pytest.mark.parametrize("name", ADDITIVE)
+    @pytest.mark.parametrize("name", DESCRIPTORS)
     def test_histosys_of_each_descriptor(self, name):
-        interpolation = ADDITIVE[name]
+        interpolation = DESCRIPTORS[name]
         dist = channel(
             [
                 {
@@ -277,6 +278,55 @@ class TestVectorisedMatchesPerEntry:
             ],
             nbins=3,
             default_interpolation=None,
+        )
+        assert_paths_agree(dist)
+
+    @pytest.mark.parametrize("name", MULTIPLICATIVE)
+    def test_multiplicative_and_additive_histosys_with_zero_nominal_bins(self, name):
+        """A mult histosys next to an add histosys and a normsys, on bins
+        whose nominal is 0, where the mult factor is 1."""
+        dist = channel(
+            [
+                {
+                    "name": "sig",
+                    "data": {"contents": [0.0, 8.0, 3.0]},
+                    "modifiers": [
+                        normfactor("mu"),
+                        histosys(
+                            "alpha_a",
+                            [2.0, 8.5, 3.1],
+                            [0.0, 7.0, 2.0],
+                            DESCRIPTORS[name],
+                        ),
+                        histosys(
+                            "alpha_b",
+                            [0.5, 9.0, 2.5],
+                            [0.2, 7.9, 3.3],
+                            DESCRIPTORS["code4"],
+                        ),
+                        normsys("alpha_c", 1.1, 0.9),
+                    ],
+                },
+                {
+                    "name": "bkg",
+                    "data": {"contents": [50.0, 0.0, 30.0]},
+                    "modifiers": [
+                        histosys(
+                            "alpha_a",
+                            [55.0, 0.0, 33.0],
+                            [44.0, 0.0, 27.0],
+                            DESCRIPTORS[name],
+                        ),
+                        histosys(
+                            "alpha_d",
+                            [52.0, 1.0, 31.0],
+                            [47.0, 0.0, 29.0],
+                            DESCRIPTORS[name],
+                        ),
+                    ],
+                },
+            ],
+            nbins=3,
         )
         assert_paths_agree(dist)
 
@@ -496,6 +546,37 @@ class TestGraphSize:
         assert sizes[400] - sizes[4] <= 30
         assert sizes[400] < 120
 
+    def test_multiplicative_histosys_graph_does_not_grow(self):
+        """Each bin of a multiplicative histosys is a factor of its cell."""
+        sizes = {}
+        for n in (4, 40, 400):
+            dist = channel(
+                [
+                    {
+                        "name": f"s{s}",
+                        "data": {"contents": [10.0, 0.0, 10.0, 10.0]},
+                        "modifiers": [
+                            histosys(
+                                f"alpha_{k}",
+                                [10.5 + s, 1.0, 12.0, 13.0],
+                                [9.5 - s, 0.0, 8.0, 7.0],
+                                DESCRIPTORS["code5"],
+                            )
+                            for k in range(n)
+                        ],
+                    }
+                    for s in range(3)
+                ],
+                nbins=4,
+            )
+            _, context = scalar_context(dist)
+            sizes[n] = count_nodes(dist._compute_expected_rates_vectorised(context))
+        # Only the balanced product over a cell's factors deepens, by a few
+        # nodes for each doubling of the number of factors: 100 times the
+        # entries add well under 100 nodes.
+        assert sizes[400] - sizes[4] <= 40
+        assert sizes[400] < 2 * sizes[4]
+
     def test_per_entry_graph_grows_with_the_number_of_entries(self):
         dist = self.many_normsys(40)
         _, context = scalar_context(dist)
@@ -550,10 +631,11 @@ class TestModelGraphSize:
         assert self.log_prob_nodes(20) - self.log_prob_nodes(2) <= 10
 
 
+@pytest.mark.slow
 class TestSecondDerivatives:
     @pytest.mark.parametrize(
         ("normsys_name", "histosys_name"),
-        list(itertools.product(DESCRIPTORS, ["code0", "code2", "code4"])),
+        list(itertools.product(DESCRIPTORS, ["code0", "code2", "code4", "code5"])),
     )
     def test_hessian_is_finite_at_the_nominal_point(self, normsys_name, histosys_name):
         dist = channel(
@@ -687,6 +769,7 @@ def joint_context(channels):
 
 
 class TestJointYieldsMatchPerChannel:
+    @pytest.mark.slow
     def test_joint_yields_are_the_channels_yields_concatenated(self):
         channels = three_channels()
         names, context = joint_context(channels)

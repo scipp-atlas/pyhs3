@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import sys
 from collections import Counter
@@ -24,15 +25,17 @@ from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
-from pyhs3.base import Evaluable, HasInternalNodes
+from pyhs3.base import Evaluable, HasInternalNodes, ResolutionModel
 from pyhs3.collections import DOCUMENT_HS3_VERSION, NamedCollection, T
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
     CombinedDist,
+    DecayDist,
     Distribution,
     Distributions,
     HistFactoryDistChannel,
+    MixtureModel,
 )
 from pyhs3.distributions.composite import ReferencedNames, pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
@@ -157,14 +160,16 @@ class Workspace(BaseModel):
         """Replace the objects resolution rebinds with copies the workspace owns.
 
         Resolution assigns objects to the fields of likelihoods and analyses,
-        and sets the target of each component of a combined distribution or
-        data set. The objects passed in can belong to the caller or to another
-        workspace, so the workspace resolves copies and loading, failed or not,
-        leaves the caller's objects as they were. A shallow copy is enough for
-        a likelihood or an analysis: resolution assigns new lists to their
-        fields and never changes a list in place, and an analysis names its
-        likelihood, which resolves to the workspace's copy. Nothing else is
-        rebound, so nothing else is copied.
+        sets the target of each component of a combined distribution or
+        data set, and sets the resolution models of a decay distribution or a
+        mixture model. The objects passed in can belong to the caller or to
+        another workspace, so the workspace resolves copies and loading,
+        failed or not, leaves the caller's objects as they were. A shallow
+        copy is enough for a likelihood, an analysis, a decay distribution or
+        a mixture model: resolution assigns new values to their fields and
+        never changes a list in place, and an analysis names its likelihood,
+        which resolves to the workspace's copy. Nothing else is rebound, so
+        nothing else is copied.
         """
 
         def own(item: Any) -> Any:
@@ -172,7 +177,7 @@ class Workspace(BaseModel):
                 return item.model_copy(
                     update={"components": [c.model_copy() for c in item.components]}
                 )
-            if isinstance(item, Likelihood | Analysis):
+            if isinstance(item, Likelihood | Analysis | DecayDist | MixtureModel):
                 return item.model_copy()
             return item
 
@@ -256,6 +261,7 @@ class Workspace(BaseModel):
         # their factors
         count = len(errors)
         self._resolve_combined_components(errors)
+        self._resolve_resolution_models(errors)
         referenced_names = self._reference_walk()
         try:
             self._validate_selection_columns()
@@ -602,6 +608,44 @@ class Workspace(BaseModel):
                         errors,
                     ):
                         sub.resolve(target)
+
+    def _resolve_resolution_models(self, errors: list[str]) -> None:
+        """Resolve the resolution models of the mixture models and decay distributions.
+
+        HS3 v0.3, Decay distribution: ``resolutionModel`` is the "name of the
+        resolution model", a function or distribution of the document that is
+        a :class:`~pyhs3.base.ResolutionModel`. A mixture model whose
+        summands are all resolution models is one itself; one with another
+        summand is a weighted sum of densities and has nothing to resolve.
+        """
+        candidates: list[Evaluable] = [
+            *(self.functions or []),
+            *(self.distributions or []),
+        ]
+        models = {
+            item.name: item for item in candidates if isinstance(item, ResolutionModel)
+        }
+        for dist in self.distributions or []:
+            if isinstance(dist, MixtureModel):
+                # A mixture copied from another workspace carries that
+                # workspace's targets; resolve or clear them against this one.
+                dist.resolve(
+                    [models[name] for name in dist.summands]
+                    if all(name in models for name in dist.summands)
+                    else None
+                )
+        for dist in self.distributions or []:
+            if not isinstance(dist, DecayDist):
+                continue
+            target = models.get(dist.resolutionModel)
+            if target is None:
+                errors.append(
+                    f"decay_dist '{dist.name}' names '{dist.resolutionModel}' as "
+                    "its resolution model, which is no resolution model of the "
+                    "workspace"
+                )
+                continue
+            dist.resolve(target)
 
     def _validate_selection_columns(self) -> None:
         """Check the columns and keys of the combined distributions and data sets.
@@ -1507,4 +1551,41 @@ class Workspace(BaseModel):
             mode=mode,
             observables=observables,
             likelihood=likelihood_obj,
+            normalization_ranges=(
+                self._domain_normalization_ranges(context, observables)
+                if isinstance(target, Analysis)
+                else None
+            ),
         )
+
+    @staticmethod
+    def _domain_normalization_ranges(
+        context: ParameterContext, observables: Mapping[str, tuple[float, float]]
+    ) -> dict[str, tuple[float, float]]:
+        """Normalization ranges the domains of an analysis give variates without a data axis.
+
+        HS3 v0.3 section 2.1 ("Normalization range") takes the range of a
+        variate from the axis of the paired data set, and "without such an
+        axis, the range is given by the axis of that name in the domains of
+        the analysis".  Only an analysis has such domains, so the likelihood
+        and domain targets of :meth:`model` give none.  A fixed axis "gives a
+        value but no range", and an axis with neither bound gives none either,
+        so both leave the natural support.  An axis open on one side stays in,
+        so that normalizing over it raises :class:`NotImplementedError`
+        instead of silently using the natural support on the bounded side
+        too.  A distribution takes from these only the ranges of its own
+        variates (:attr:`~pyhs3.distributions.Distribution.variates`).
+
+        Args:
+            context: The parameter context of the analysis.
+            observables: The analysis's data axes, which take precedence.
+
+        Returns:
+            Dictionary mapping names to (lower, upper), ``-inf``/``inf`` for an open side.
+        """
+        return {
+            name: (lower, upper)
+            for name, (lower, upper) in context.bounds.items()
+            if name not in observables
+            and (math.isfinite(lower) or math.isfinite(upper))
+        }

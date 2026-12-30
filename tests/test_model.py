@@ -2342,6 +2342,7 @@ class TestGraphCreationTracebacks:
         assert traced == []
 
 
+@pytest.mark.slow
 def test_compile_many_constraints_without_rewrite_failures(caplog):
     """Compiling a model with more than 32 constraint terms logs no rewrite failure.
 

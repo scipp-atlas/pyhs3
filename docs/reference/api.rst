@@ -57,6 +57,8 @@ Base Classes
    :nosignatures:
 
    base.Evaluable
+   base.ResolutionModel
+   base.DecayType
    collections.HS3Item
    collections.OptionallyNamedModel
    collections.NamedModel
@@ -94,9 +96,13 @@ Functions
    SumFunction
    GenericFunction
    InterpolationFunction
+   PolynomialFunction
    HistFactoryFunction
+   DerivativeFunction
    HistogramFunction
    RooRecursiveFractionFunction
+   GaussModelFunction
+   TruthModelFunction
 
 Distributions
 -------------
@@ -122,7 +128,11 @@ Distributions
    GenNormalDist
    LandauDist
    MixtureDist
+   MixtureModel
    ProductDist
+   EfficiencyProductDist
+   DensityFunctionDist
+   LogDensityFunctionDist
    CombinedDist
    composite.CombinedDistComponent
    ArrayDist
@@ -131,6 +141,7 @@ Distributions
    histogram.HistogramData
    GenericDist
    PolynomialDist
+   ChebychevDist
    BernsteinPolyDist
    CrystalBallDist
    AsymmetricCrystalBallDist
@@ -138,6 +149,7 @@ Distributions
    BukinDist
    RelativisticBreitWignerDist
    physics.RelativisticBreitWignerChannel
+   DecayDist
    HistFactoryDistChannel
 
 HistFactory
@@ -362,6 +374,7 @@ Utilities
    :nosignatures:
 
     normalization.gauss_legendre_integral
+    normalization.gauss_legendre_log_integral
     normalization.require_finite_bounds
     normalization.substitute_variable
     tensorutils.create_bounded_tensor

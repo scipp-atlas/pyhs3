@@ -45,7 +45,11 @@ LandauDist = basic.LandauDist
 
 # Composite distributions
 MixtureDist = composite.MixtureDist
+MixtureModel = composite.MixtureModel
 ProductDist = composite.ProductDist
+EfficiencyProductDist = composite.EfficiencyProductDist
+DensityFunctionDist = composite.DensityFunctionDist
+LogDensityFunctionDist = composite.LogDensityFunctionDist
 CombinedDist = composite.CombinedDist
 ArrayDist = composite.ArrayDist
 
@@ -58,6 +62,7 @@ HistFactoryDistChannel = histfactory.HistFactoryDistChannel
 # Mathematical distributions
 GenericDist = mathematical.GenericDist
 PolynomialDist = mathematical.PolynomialDist
+ChebychevDist = mathematical.ChebychevDist
 BernsteinPolyDist = mathematical.BernsteinPolyDist
 
 # Physics distributions
@@ -66,6 +71,7 @@ AsymmetricCrystalBallDist = physics.AsymmetricCrystalBallDist
 ArgusDist = physics.ArgusDist
 BukinDist = physics.BukinDist
 RelativisticBreitWignerDist = physics.RelativisticBreitWignerDist
+DecayDist = physics.DecayDist
 
 # CMS-specific distributions
 FastVerticalInterpHistPdf2Dist = cms.FastVerticalInterpHistPdf2Dist
@@ -81,10 +87,14 @@ __all__ = [
     "BatchableDistribution",
     "BernsteinPolyDist",
     "BukinDist",
+    "ChebychevDist",
     "CombinedDist",
     "CrystalBallDist",
+    "DecayDist",
+    "DensityFunctionDist",
     "Distribution",
     "Distributions",
+    "EfficiencyProductDist",
     "ExponentialDist",
     "FastVerticalInterpHistPdf2D2Dist",
     "FastVerticalInterpHistPdf2Dist",
@@ -95,9 +105,11 @@ __all__ = [
     "HistFactoryDistChannel",
     "HistogramDist",
     "LandauDist",
+    "LogDensityFunctionDist",
     "LogNormalDist",
     "LogProbTerms",
     "MixtureDist",
+    "MixtureModel",
     "NormalDist",
     "PoissonContinuousDist",
     "PoissonDist",

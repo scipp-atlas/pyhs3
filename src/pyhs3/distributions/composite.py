@@ -1187,10 +1187,7 @@ class ArrayDist(Distribution, HasInternalNodes):
     @model_validator(mode="after")
     def _build_factors(self) -> ArrayDist:
         """Build one distribution of ``component_type`` per component."""
-        kind = _FUNDAMENTAL_DISTRIBUTIONS.get(self.component_type)
-        if kind is None:
-            msg = f"array_dist '{self.name}': pyhs3 does not implement '{self.component_type}'"
-            raise ValueError(msg)
+        kind = _FUNDAMENTAL_DISTRIBUTIONS[self.component_type]
         fields = set(kind.model_fields) - {"name", "type", "x"}
         required = {name for name in fields if kind.model_fields[name].is_required()}
         defaults = self.default_parameters or {}

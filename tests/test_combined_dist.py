@@ -7,6 +7,8 @@ and https://github.com/hep-statistics-serialization-standard/hep-statistics-seri
 
 from __future__ import annotations
 
+from typing import get_args
+
 import numpy as np
 import pytensor.tensor as pt
 import pytest
@@ -23,6 +25,7 @@ from pyhs3.distributions import (
     PoissonContinuousDist,
     PoissonDist,
     PolynomialDist,
+    composite,
 )
 
 
@@ -288,11 +291,9 @@ class TestArrayDist:
         with pytest.raises(ValidationError, match="component_type"):
             ArrayDist(**_array_dist(component_type="crystalball_dist"))
 
-    def test_rejects_a_listed_type_pyhs3_does_not_implement(self):
-        with pytest.raises(
-            ValidationError, match="does not implement 'chebychev_dist'"
-        ):
-            ArrayDist(**_array_dist(component_type="chebychev_dist"))
+    def test_every_listed_type_is_implemented(self):
+        listed = get_args(ArrayDist.model_fields["component_type"].annotation)
+        assert set(listed) <= set(composite._FUNDAMENTAL_DISTRIBUTIONS)
 
     def test_rejects_a_repeated_observable(self):
         """'No two entries of components may name the same observable'."""

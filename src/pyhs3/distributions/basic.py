@@ -299,33 +299,6 @@ class UniformDist(Distribution):
     x: str
     _normalizable: bool = PrivateAttr(default=False)
 
-    def _resolved_bounds(self, context: Context) -> tuple[TensorVar, TensorVar]:
-        """
-        ``(lower, upper)`` domain bounds of ``x``.
-
-        Bounds come from the observable domain of ``x`` in the context.
-
-        Args:
-            context: Mapping of names to pytensor variables (includes observables).
-
-        Returns:
-            The ``(lower, upper)`` bounds of ``x``.
-
-        Raises:
-            ValueError: If ``x`` has no observable/domain bounds.
-        """
-        name = self._parameters["x"]
-        bounds = context.observables.get(name)
-        if bounds is None:
-            msg = (
-                f"uniform_dist {self.name!r} requires domain/observable bounds "
-                f"for {name!r}, but none were found in the context. "
-                f"Provide the observable range via the model's domain "
-                f"(e.g. observables={{{name!r}: (lower, upper)}})."
-            )
-            raise ValueError(msg)
-        return bounds
-
     def likelihood(self, context: Context) -> TensorVar:
         """
         Builds a symbolic expression for the uniform PDF.

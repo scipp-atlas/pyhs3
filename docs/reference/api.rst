@@ -139,6 +139,7 @@ Distributions
    histogram.HistogramData
    GenericDist
    PolynomialDist
+   ChebychevDist
    BernsteinPolyDist
    CrystalBallDist
    AsymmetricCrystalBallDist

@@ -198,6 +198,35 @@ pyhs3 does not model the natural support of a distribution, so normalizing
 over an unbounded observable raises ``NotImplementedError``: give the axis
 both bounds. See :func:`~pyhs3.normalization.require_finite_bounds`.
 
+Ranges from the analysis domains
+================================
+
+A variate with no data axis, such as the ``x`` of a constraint term in
+``aux_distributions``, takes its range from the axis of that name in the
+domains of the analysis, per the same section of the HS3 standard. A model
+built from an analysis passes those ranges to
+:class:`~pyhs3.Model` as ``normalization_ranges``. Unlike observables, these
+names stay scalar inputs.
+
+The domain range applies only to a field the distribution declares as a
+variate, in :attr:`~pyhs3.distributions.Distribution.variates`, so the domain
+axis of a Gaussian's ``mean`` never enters its normalization. Only
+:class:`~pyhs3.distributions.GaussianDist` and
+:class:`~pyhs3.distributions.NormalDist` declare their variates; every other
+distribution is normalized over its observables only. A fixed axis, or an
+axis with neither bound, gives no range, and the distribution keeps its
+natural support. An axis bounded on one side only raises
+``NotImplementedError``, as an unbounded data axis does. The likelihood and
+domain targets of :meth:`~pyhs3.Workspace.model` have no analysis, so they
+take no ranges from domains.
+
+A constraint term normalized over a domain range still sums with the other
+constraint terms of its type from one evaluation on stacked inputs (see
+:meth:`~pyhs3.distributions.Distribution.stacked_log_likelihood`): the
+lower and upper bounds of the ranged terms are stacked too, and each ranged
+term subtracts the log of its own analytic normalization integral. A term
+without a range subtracts nothing.
+
 See also
 ========
 

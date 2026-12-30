@@ -307,6 +307,20 @@ class TestBinCountsExtendedDist:
         with pytest.raises(ValueError, match=r"'bc' has 3 bins.*binned data"):
             dist.log_expression(context)
 
+    def test_observed_counts_read_through_the_model_view(self):
+        """Counts given as a free vector are read from the leaf, not the model's ``(N, 1)`` view."""
+        dist = BinCountsExtendedDist(**self.config)
+        context, values = self._context()
+        observed = pt.vector("bc_observed", dtype="float64")
+        context.add_parameter("bc_observed", observed)
+        context.add_view("bc_observed", observed[:, None])  # (B, 1), as Model registers
+        log_l = function(
+            [context["mu"], context["lam"], observed], dist.log_expression(context)
+        )(values["mu"], values["lam"], np.array(self.counts))
+
+        expected = _poisson_log_likelihood(self.counts, self._expected_rates(1.5, 20.0))
+        np.testing.assert_allclose(np.sum(log_l), expected, rtol=1e-10)
+
     def test_check_data_binning_accepts_same_edges(self):
         """Data binned like the distribution, given as regular binning, passes."""
         config = {
@@ -346,6 +360,59 @@ class TestBinCountsExtendedDist:
         with pytest.raises(ValueError, match=r"'bc'.*'obs'.*binning"):
             dist.check_data_binning(datum)
 
+    def test_check_data_binning_accepts_rounding_at_a_zero_edge(self):
+        """A regular axis whose linspace edge rounds near 0 matches the irregular edges."""
+        config = {
+            **self.config,
+            "axes": [{"name": "x", "min": -0.1, "max": 0.2, "nbins": 3}],
+        }
+        dist = BinCountsExtendedDist(**config)
+        datum = BinnedData(
+            name="obs",
+            type="binned",
+            contents=[1.0, 2.0, 3.0],
+            axes=[{"name": "x", "edges": [-0.1, 0.0, 0.1, 0.2]}],
+        )
+        dist.check_data_binning(datum)
+
+    def test_check_data_binning_rejects_other_widths_far_from_zero(self):
+        """Edges offset by 1e9 still have to agree to a fraction of a bin width."""
+        config = {
+            **self.config,
+            "axes": [{"name": "x", "edges": [1e9, 1e9 + 0.001, 1e9 + 0.002]}],
+        }
+        dist = BinCountsExtendedDist(**config)
+        datum = BinnedData(
+            name="obs",
+            type="binned",
+            contents=[1.0, 2.0],
+            axes=[{"name": "x", "edges": [1e9, 1e9 + 0.0015, 1e9 + 0.002]}],
+        )
+        with pytest.raises(ValueError, match=r"'bc'.*'obs'.*binning"):
+            dist.check_data_binning(datum)
+
+    def test_check_data_binning_accepts_rounding_far_from_zero(self):
+        """A regular axis offset by 1e9 matches its irregular edges despite rounding."""
+        edges = np.linspace(1e9, 1e9 + 0.003, 4)
+        config = {
+            **self.config,
+            "axes": [{"name": "x", "min": 1e9, "max": 1e9 + 0.003, "nbins": 3}],
+        }
+        dist = BinCountsExtendedDist(**config)
+        datum = BinnedData(
+            name="obs",
+            type="binned",
+            contents=[1.0, 2.0, 3.0],
+            # One ulp off each interior edge, as a separate computation can give.
+            axes=[
+                {
+                    "name": "x",
+                    "edges": [*edges[:1], *np.nextafter(edges[1:-1], 0.0), *edges[-1:]],
+                }
+            ],
+        )
+        dist.check_data_binning(datum)
+
 
 class TestBinCountsDensityDist:
     """``bincounts_density_dist``: Poisson counts with rates the bin integrals of a rate density."""
@@ -360,7 +427,7 @@ class TestBinCountsDensityDist:
     counts: ClassVar[list[float]] = [9.0, 14.0, 4.0]
 
     @staticmethod
-    def _context():
+    def _context(counts=(9.0, 14.0, 4.0)):
         """Context with the rate density f(x) = a exp(-x / tau), ``(N, 1)`` from the view of ``x``."""
         x = pt.vector("x", dtype="float64")
         a = pt.scalar("a", dtype="float64")
@@ -372,7 +439,7 @@ class TestBinCountsDensityDist:
                 "a": a,
                 "tau": tau,
                 "f": a * pt.exp(-view / tau),
-                "bc_observed": pt.constant(np.array([9.0, 14.0, 4.0])),
+                "bc_observed": pt.constant(np.array(counts)),
             },
             observables={"x": (pt.constant(0.0), pt.constant(4.0))},
             views={"x": view},
@@ -435,4 +502,36 @@ class TestBinCountsDensityDist:
         config = {**self.config, "axes": [{"name": "y", "edges": EDGES}]}
         dist = BinCountsDensityDist(**config)
         with pytest.raises(ValueError, match=r"'bc'.*axis 'y'.*'x'"):
+            dist.expected_counts(self._context())
+
+    def test_negative_rates_give_nan_even_for_empty_bins(self):
+        """A negative rate is invalid, so log L is NaN even where the count is 0."""
+        dist = BinCountsDensityDist(**self.config)
+        context = self._context(counts=(0.0, 0.0, 0.0))
+        inputs = [context["a"], context["tau"]]
+        result = function(inputs, dist.log_expression(context))(-1.0, 2.0)
+
+        assert np.isnan(np.sum(result))
+
+    def test_zero_rates_with_empty_bins_give_zero(self):
+        """A zero rate with a zero count is valid: P(0 | 0) = 1."""
+        dist = BinCountsDensityDist(**self.config)
+        context = self._context(counts=(0.0, 0.0, 0.0))
+        inputs = [context["a"], context["tau"]]
+        log_l = pt.sum(dist.log_expression(context))
+        value, grad_a = function(inputs, [log_l, pt.grad(log_l, context["a"])])(
+            0.0, 2.0
+        )
+
+        assert value == 0.0
+        # d/da of -sum(rates) is -sum(integrals of exp(-x / tau)).
+        np.testing.assert_allclose(
+            grad_a, -np.sum(self._expected_rates(1.0, 2.0)), rtol=1e-10
+        )
+
+    def test_empty_axes_raise(self):
+        """An empty binning raises the axis diagnostic, not an IndexError."""
+        config = {**self.config, "axes": []}
+        dist = BinCountsDensityDist(**config)
+        with pytest.raises(ValueError, match=r"'bc'.*no axis.*'x'"):
             dist.expected_counts(self._context())

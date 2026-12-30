@@ -1481,6 +1481,28 @@ class ArrayDist(Distribution, HasInternalNodes):
         )
 
 
+# Largest difference between two bin edges, as a fraction of the narrowest
+# bin, for the edges to count as the same.
+_EDGE_TOLERANCE = 1e-9
+
+
+def _same_edges(ours: Sequence[float], theirs: Sequence[float]) -> bool:
+    """Whether two equally long, ascending edge arrays describe the same bins.
+
+    The tolerance is ``_EDGE_TOLERANCE`` times the narrowest bin of
+    ``ours``, plus four float64 spacings at the largest edge magnitude for the
+    rounding of edges computed differently (``np.linspace`` against written
+    values).  A relative tolerance on the edges would instead grow with
+    their distance from zero and accept other bin widths far from it, and
+    reject a rounded edge next to zero.
+    """
+    a = np.asarray(ours, dtype=np.float64)
+    b = np.asarray(theirs, dtype=np.float64)
+    scale = np.max(np.abs(np.concatenate([a, b])))
+    tolerance = _EDGE_TOLERANCE * np.min(np.diff(a)) + 4 * np.spacing(scale)
+    return bool(np.all(np.abs(a - b) <= tolerance))
+
+
 class BinCountsDistribution(Distribution, ABC):
     r"""
     Base class of the bin-count distributions of HS3.
@@ -1550,7 +1572,10 @@ class BinCountsDistribution(Distribution, ABC):
 
         Two axes match when they have the same name and the same bin edges,
         whether written as regular or irregular binning; a categorical axis
-        of the data matches none.
+        of the data matches none.  Edges agree when they differ by at most
+        a billionth of the narrowest bin plus a few float64 roundings at the
+        largest edge, so the tolerance follows the binning
+        and not the distance of the edges from zero.
 
         Args:
             datum: The binned data the likelihood pairs the distribution with.
@@ -1565,7 +1590,7 @@ class BinCountsDistribution(Distribution, ABC):
             ours.name == other.name
             and not isinstance(other, CategoricalAxis)
             and len(ours.edges) == len(other.edges)
-            and np.allclose(ours.edges, other.edges, rtol=1e-12, atol=0.0)
+            and _same_edges(ours.edges, other.edges)
             for ours, other in zip(mine, theirs, strict=True)
         ):
             return
@@ -1624,6 +1649,11 @@ class BinCountsDistribution(Distribution, ABC):
                 number of counts other than the number of bins.
         """
         observed = context[f"{self.name}_observed"]
+        # Without a likelihood, the model makes the counts a free vector and
+        # hands out its (B, 1) broadcasting view; take back the (B,) leaf, as
+        # HistFactoryDistChannel.observed_counts does.
+        if observed.ndim == 2:
+            observed = observed[:, 0]
         n_bins = self.axes.get_total_bins() if self.axes is not None else None
         if observed.ndim != 1:
             msg = (
@@ -1655,10 +1685,13 @@ class BinCountsDistribution(Distribution, ABC):
         # (B,) -> (B, 1, ...) so that the counts broadcast against the
         # trailing axes of the rates.
         observed = observed.reshape((-1,) + (1,) * (expected.ndim - 1))  # type: ignore[no-untyped-call]
-        return cast(
-            TensorVar,
-            pt.sum(poisson_log_pmf(observed, expected), axis=0),  # type: ignore[no-untyped-call]
+        # poisson_log_pmf returns -rate wherever the count is 0, which would
+        # make a negative rate in an empty bin raise the likelihood above 1;
+        # surface it as NaN, as a negative rate in a filled bin already is.
+        log_pmf = pt.switch(
+            pt.lt(expected, 0), np.float64(np.nan), poisson_log_pmf(observed, expected)
         )
+        return cast(TensorVar, pt.sum(log_pmf, axis=0))  # type: ignore[no-untyped-call]
 
     def likelihood(self, context: Context) -> TensorVar:
         """The product of the bins' Poisson pmfs, as ``exp`` of :meth:`log_likelihood`.
@@ -1769,9 +1802,10 @@ class BinCountsDensityDist(BinCountsDistribution):
         """
         names = [axis.name for axis in self.axes]
         if names[:1] != [self.x]:
+            binned = f"the axis '{names[0]}'" if names else "no axis"
             msg = (
-                f"Distribution '{self.name}' bins the axis '{names[0]}', but its "
-                f"density is a function of the variable '{self.x}'."
+                f"Distribution '{self.name}' bins {binned}, but its density is "
+                f"a function of the variable '{self.x}'."
             )
             raise ValueError(msg)
         return self._bin_integrals(context, context[self.density])

@@ -295,6 +295,19 @@ class TestBinCountsDensityLikelihood:
         assert "mass" not in names
         assert {"a", "tau"} <= names
 
+    def test_model_without_likelihood_takes_the_counts_as_input(self):
+        """Built from a domain alone, the model reads the counts from ``bc_observed``."""
+        model = Workspace(**_density_workspace()).model(domain="d", progress=False)
+        result = model.logpdf(
+            "bc",
+            a=np.array(3.0),
+            tau=np.array(12.0),
+            bc_observed=np.array(COUNTS),
+        )
+        assert float(np.sum(result)) == pytest.approx(
+            _density_reference(3.0, 12.0), rel=1e-9
+        )
+
     def test_spec_without_axes_fails_validation(self):
         """A document whose density form omits ``axes`` does not validate."""
         spec = copy.deepcopy(_density_workspace())

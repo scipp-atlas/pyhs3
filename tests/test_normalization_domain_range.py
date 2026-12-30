@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import pytensor
+import pytensor.tensor as pt
 import pytest
 from pytensor.graph.traversal import applys_between, explicit_graph_inputs
 from pytensor.scalar.math import Erfc
@@ -19,6 +20,8 @@ from pytensor.tensor.elemwise import Elemwise
 from scipy import stats
 
 from pyhs3 import Workspace
+from pyhs3.context import Context
+from pyhs3.distributions import GaussianDist
 
 
 def _workspace(
@@ -91,10 +94,14 @@ def _workspace(
     )
 
 
-def _truncnorm_logpdf(x: float, mean: float, lower: float, upper: float) -> float:
-    """Log-density of a unit-width Gaussian at ``x``, truncated to ``[lower, upper]``."""
+def _truncnorm_logpdf(
+    x: float, mean: float, lower: float, upper: float, sigma: float = 1.0
+) -> float:
+    """Log-density of a Gaussian of width ``sigma`` at ``x``, truncated to ``[lower, upper]``."""
     return float(
-        stats.truncnorm.logpdf(x, lower - mean, upper - mean, loc=mean, scale=1.0)
+        stats.truncnorm.logpdf(
+            x, (lower - mean) / sigma, (upper - mean) / sigma, loc=mean, scale=sigma
+        )
     )
 
 
@@ -307,3 +314,40 @@ class TestRangedConstraintsStackIssue495:
             + sum(_truncnorm_logpdf(0.0, alpha, -5.0, 5.0) for alpha in alphas)
         )
         np.testing.assert_allclose(got, expected, rtol=1e-10)
+
+
+class TestScalarVariateRangeNormalization:
+    """A scalar variate normalized over its range gives a scalar log-density.
+
+    The bounds of a scalar leaf are substituted as scalars, so the
+    normalization has no length-1 event axis and the log-density keeps the
+    shape of the variate.
+    """
+
+    @staticmethod
+    def _member_and_context() -> tuple[GaussianDist, Context]:
+        member = GaussianDist(name="c", x="x", mean="mean", sigma="sigma")
+        context = Context(
+            parameters={n: pt.dscalar(n) for n in ("x", "mean", "sigma")},
+            normalization_ranges={
+                "x": (
+                    pt.constant(-0.5, dtype="float64"),
+                    pt.constant(1.5, dtype="float64"),
+                )
+            },
+        )
+        return member, context
+
+    def test_log_expression_is_a_scalar(self):
+        member, context = self._member_and_context()
+        assert member.log_expression(context).ndim == 0
+
+    def test_log_expression_is_the_truncated_normal(self):
+        member, context = self._member_and_context()
+        inputs = [context[n] for n in ("x", "mean", "sigma")]
+        fn = pytensor.function(inputs, member.log_expression(context))
+        np.testing.assert_allclose(
+            fn(0.3, 0.1, 0.8),
+            _truncnorm_logpdf(0.3, 0.1, -0.5, 1.5, sigma=0.8),
+            rtol=1e-12,
+        )

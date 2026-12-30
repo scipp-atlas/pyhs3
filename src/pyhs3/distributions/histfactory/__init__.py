@@ -53,7 +53,9 @@ class ModifierNode(HasDependencies):
         return self._modifier.dependencies
 
 
-class HistFactoryPrediction(Evaluable, HasInternalNodes):
+# The shared base of HistFactoryFunction and HistFactoryDistChannel, which
+# implement _expression; it is not instantiated on its own.
+class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abstract-method
     r"""
     The expected bin yields of a HistFactory channel, from its samples and modifiers.
 

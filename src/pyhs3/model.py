@@ -61,6 +61,22 @@ log = logging.getLogger(__name__)
 _DEFAULT_MODE = "CVM"
 
 
+def _constant_bounds(
+    bounds: Mapping[str, tuple[float, float]],
+) -> dict[str, tuple[TensorVar, TensorVar]]:
+    """``bounds`` with each (lower, upper) pair as float64 PyTensor constants."""
+    # PyTensor infers float32 for a bound float32 represents exactly (0.0,
+    # 3.0); terms built from the bounds alone, such as a uniform density's
+    # -log(upper - lower), would then lose float64 precision.
+    return {
+        name: (
+            pt.constant(lower, dtype="float64"),
+            pt.constant(upper, dtype="float64"),
+        )
+        for name, (lower, upper) in bounds.items()
+    }
+
+
 def _drop_view_axis(term: TensorVar) -> TensorVar:
     """Return a likelihood term as a scalar or an ``(M,)`` vector.
 
@@ -145,6 +161,7 @@ class Model:
         mode: str = _DEFAULT_MODE,
         observables: dict[str, tuple[float, float]] | None = None,
         likelihood: Likelihood | None = None,
+        normalization_ranges: dict[str, tuple[float, float]] | None = None,
     ):
         """
         Represents a probabilistic model composed of parameters, domains, distributions, and functions.
@@ -171,9 +188,19 @@ class Model:
                        "PYTORCH" (compile using PyTorch), "DebugMode" (debugging),
                        "NanGuardMode" (NaN detection).
             observables (dict[str, tuple[float, float]] | None): Dictionary mapping observable names to (lower, upper) bounds.
+            normalization_ranges (dict[str, tuple[float, float]] | None): Dictionary
+                mapping variate names without a data axis to the (lower, upper)
+                range a distribution with that variate is normalized over (HS3
+                v0.3 section 2.1, "Normalization range"; see
+                :attr:`pyhs3.distributions.Distribution.variates`).  Unlike
+                ``observables``, these names stay scalar parameters.
+                :meth:`pyhs3.Workspace.model` gives an analysis the continuous
+                axes of its domains that have a bound here.
 
         Attributes:
             context (ParameterContext): The parameter context the model was built from.
+            normalization_ranges (dict[str, tuple[float, float]]): The
+                ``normalization_ranges`` the model was built with.
             distributions (dict[str, pytensor.tensor.variable.TensorVariable]): Symbolic distribution expressions.
             parameters (dict[str, pytensor.tensor.variable.TensorVariable]): Symbolic parameter variables.
             functions (dict[str, pytensor.tensor.variable.TensorVariable]): Computed function values.
@@ -183,16 +210,9 @@ class Model:
             _compiled_functions (dict[str, Callable[..., npt.NDArray[np.float64]]]): Cache of compiled PyTensor functions.
         """
         self.context = context
-        # PyTensor infers float32 for a bound float32 represents exactly (0.0,
-        # 3.0); terms built from the bounds alone, such as a uniform density's
-        # -log(upper - lower), would then lose float64 precision.
-        self._observables = {
-            name: (
-                pt.constant(lower, dtype="float64"),
-                pt.constant(upper, dtype="float64"),
-            )
-            for name, (lower, upper) in (observables or {}).items()
-        }
+        self._observables = _constant_bounds(observables or {})
+        self.normalization_ranges = dict(normalization_ranges or {})
+        self._normalization_ranges = _constant_bounds(self.normalization_ranges)
         # Store original distribution objects, with the distributions they
         # hold as internal nodes of the dependency graph (the factors of an
         # array_dist), so that every distribution node is found by name.
@@ -1524,6 +1544,7 @@ class Model:
                 parameters={},
                 observables=self._observables,
                 views=self._views,
+                normalization_ranges=self._normalization_ranges,
             )
 
             for node_idx in sorted_nodes:

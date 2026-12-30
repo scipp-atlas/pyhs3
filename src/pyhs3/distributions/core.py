@@ -100,6 +100,15 @@ class Distribution(Evaluable, ABC):
     #: type can be summed from one evaluation (see :meth:`stacked_log_likelihood`).
     elementwise: ClassVar[bool] = False
 
+    #: Names of the fields that hold the variates of the distribution, e.g.
+    #: ``("x",)`` for ``gaussian_dist``, whose ``mean`` and ``sigma`` are
+    #: parameters.  Empty when pyhs3 does not know them; such a distribution
+    #: is normalized over observables only.  A variate with no data axis is
+    #: normalized over the range
+    #: :attr:`~pyhs3.context.Context.normalization_ranges` gives it
+    #: (HS3 v0.3 section 2.1, "Normalization range").
+    variates: ClassVar[tuple[str, ...]] = ()
+
     def structural_key(self) -> str:
         """Identity of this distribution's expression, independent of its name.
 
@@ -224,6 +233,35 @@ class Distribution(Evaluable, ABC):
         lower_val = substitute_variable(expr, leaf, lower_t)
         return cast(TensorVar, upper_val - lower_val)
 
+    def _resolved_bounds(self, context: Context) -> tuple[TensorVar, TensorVar]:
+        """
+        ``(lower, upper)`` domain bounds of ``x``.
+
+        Bounds come from the observable domain of ``x`` in the context, for
+        a distribution whose density is defined through the domain of its
+        variable ``x`` (e.g. ``uniform_dist``, ``chebychev_dist``).
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables).
+
+        Returns:
+            The ``(lower, upper)`` bounds of ``x``.
+
+        Raises:
+            ValueError: If ``x`` has no observable/domain bounds.
+        """
+        name = self._parameters["x"]
+        bounds = context.observables.get(name)
+        if bounds is None:
+            msg = (
+                f"{self.type} {self.name!r} requires domain/observable bounds "
+                f"for {name!r}, but none were found in the context. "
+                f"Provide the observable range via the model's domain "
+                f"(e.g. observables={{{name!r}: (lower, upper)}})."
+            )
+            raise ValueError(msg)
+        return bounds
+
     def _depends_on_observable(
         self, context: Context, observable_name: str, fields: Sequence[str]
     ) -> bool:
@@ -287,6 +325,9 @@ class Distribution(Evaluable, ABC):
         that reaches the density only through a function still counts. The
         ancestors are collected once for all observables.
 
+        A variate of the distribution (see :attr:`variates`) that is not an
+        observable matches with its range in ``context.normalization_ranges``.
+
         Shared by _apply_normalization() and log_expression() so both agree on
         whether any normalization applies without duplicating the matching logic.
 
@@ -311,6 +352,15 @@ class Distribution(Evaluable, ABC):
         if indirect:
             found = self._upstream_among(context, self.parameters, set(indirect))
             direct += [indirect[leaf] for leaf in found]
+        # A variate with no data axis takes its range from the analysis
+        # domains; the ranges of names that are not variates do not enter.
+        ranges = context.normalization_ranges
+        matched = {name for name, _ in direct}
+        direct += [
+            (name, ranges[name])
+            for name in (self._parameters[field] for field in self.variates)
+            if name in ranges and name not in matched
+        ]
         return [(name, lower, upper) for name, (lower, upper) in direct]
 
     def _normalization_integral_for(
@@ -435,7 +485,10 @@ class Distribution(Evaluable, ABC):
         integral (whether analytic or Gauss-Legendre quadrature) is a sum of
         positive terms and is far less underflow-prone than the raw density,
         so log(integral) is subtracted rather than computed as its own
-        analytic log form.
+        analytic log form.  A distribution given by the log of its density,
+        whose probability-space likelihood can itself overflow, overrides
+        ``_log_normalization_integral_for`` to integrate in log space
+        (:class:`~pyhs3.distributions.LogDensityFunctionDist`).
 
         All distributions are automatically normalized over observables present
         in the context, unless explicitly opted out via _normalizable = False.
@@ -456,11 +509,37 @@ class Distribution(Evaluable, ABC):
         if self._normalizable:
             matching = self._matching_observables(context)
             if matching:
-                raw = self.likelihood(context)
-                integral = self._normalization_integral_for(raw, context, matching)
-                log_raw = log_raw - pt.log(integral)
+                log_raw = log_raw - self._log_normalization_integral_for(
+                    context, matching
+                )
 
         return log_raw
+
+    def _log_normalization_integral_for(
+        self,
+        context: Context,
+        matching: list[tuple[str, TensorVar, TensorVar]],
+    ) -> TensorVar:
+        """
+        Log of the normalization integral, for :meth:`log_expression`.
+
+        Default: the log of :meth:`_normalization_integral_for` applied to the
+        probability-space :meth:`likelihood`.  Override where the likelihood
+        itself can overflow or underflow, e.g. a density given by its log,
+        to integrate in log space instead.
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables)
+            matching: Non-empty list of (name, lower, upper), as returned by
+                _matching_observables().
+
+        Returns:
+            Symbolic log of the normalization integral.
+        """
+        raw = self.likelihood(context)
+        return cast(
+            TensorVar, pt.log(self._normalization_integral_for(raw, context, matching))
+        )
 
     def stackable(self, context: Context) -> bool:
         """Whether :meth:`stacked_log_likelihood` can evaluate this distribution in ``context``.
@@ -468,14 +547,24 @@ class Distribution(Evaluable, ABC):
         That needs an :attr:`elementwise` type, a scalar input for every field
         (no list-valued fields, no batched parameters), and no observable of
         ``context`` that normalizes the distribution, so that its
-        :meth:`log_expression` is its :meth:`log_likelihood`.
+        :meth:`log_expression` is its :meth:`log_likelihood` less, for a
+        variate with a range in ``context.normalization_ranges``, the log of
+        an analytic normalization integral (``_normalization_integral()``).
         """
         if not self.elementwise:
             return False
         names = self._parameters.values()
         if any(context[name].ndim != 0 for name in names):
             return False
-        return not (self._normalizable and self._matching_observables(context))
+        # The range of a variate is a pair of scalars per member, which
+        # stacked_log_likelihood stacks like the fields; an observable is not.
+        ranges = context.normalization_ranges
+        return not self._normalizable or all(
+            name in ranges
+            and name not in context.observables
+            and self._normalization_integral(context, name, lower, upper) is not None
+            for name, lower, upper in self._matching_observables(context)
+        )
 
     @classmethod
     def stacked_log_likelihood(
@@ -488,12 +577,71 @@ class Distribution(Evaluable, ABC):
         elementwise, gives the ``(K,)`` log-likelihoods, summed to a scalar.
         The graph holds one evaluation of the class's math whatever ``K`` is.
         Every member must be :meth:`stackable` in ``context``.
+
+        The ``R`` members whose variate has a range in
+        ``context.normalization_ranges`` subtract the logs of their
+        normalization integrals, from one ``_normalization_integral()`` of
+        the class on the ``(R,)`` stacks of their inputs and bounds.  Members
+        without a range take no part in it, so they subtract exactly 0.
+
+        Raises:
+            NotImplementedError: If a member's range is open on a side.
+        """
+        stand_in, stacked_context = cls._stand_in(members, context, "__stack__")
+        log_density = pt.sum(stand_in.log_likelihood(stacked_context))
+        # Ranged members grouped by the variate field their range is on.
+        # Members without a range are left out of the normalization rather
+        # than given the bounds (-inf, inf): their integral would be 1, but
+        # an infinite bound gives an infinite derivative of the standardized
+        # bound (e.g. in a Gaussian's sigma), and 0 * inf a NaN gradient.
+        ranged: dict[str, list[tuple[Self, TensorVar, TensorVar]]] = {}
+        for member in members:
+            matching = (
+                member._matching_observables(context)  # pylint: disable=protected-access
+                if member._normalizable  # pylint: disable=protected-access
+                else []
+            )
+            for name, lower, upper in matching:
+                require_finite_bounds(member.name, name, lower, upper)
+                field_name = next(
+                    f
+                    for f in member.variates
+                    if member._parameters[f] == name  # pylint: disable=protected-access
+                )
+                ranged.setdefault(field_name, []).append((member, lower, upper))
+        for field_name, entries in ranged.items():
+            norm_in, norm_context = cls._stand_in(
+                [member for member, _, _ in entries], context, "__stack_norm__"
+            )
+            # (1, R) for the (R,) stack of the ranged members' variates: the
+            # integral substitutes each bound into the variate as a list of one.
+            # stackable() made sure the integral is analytic, so not None.
+            integral = cast(
+                TensorVar,
+                norm_in._normalization_integral(  # pylint: disable=protected-access
+                    norm_context,
+                    norm_in._parameters[field_name],  # pylint: disable=protected-access
+                    stack_scalars([lower for _, lower, _ in entries]),
+                    stack_scalars([upper for _, _, upper in entries]),
+                ),
+            )
+            log_density = log_density - pt.sum(pt.log(integral))
+        return cast(TensorVar, log_density)
+
+    @classmethod
+    def _stand_in(
+        cls, members: Sequence[Self], context: Context, prefix: str
+    ) -> tuple[Self, Context]:
+        """An instance whose every field names the ``(K,)`` stack of the members' inputs.
+
+        Returns the stand-in and a copy of ``context`` that holds the stacks
+        under names starting with ``prefix``.
         """
         first = members[0]
         stacked_context = context.copy()
         fields = first.model_dump()
         for key in first._parameters:  # pylint: disable=protected-access
-            placeholder = f"__stack__{first.name}__{key}"
+            placeholder = f"{prefix}{first.name}__{key}"
             stacked_context.add_parameter(
                 placeholder,
                 stack_scalars(
@@ -501,9 +649,8 @@ class Distribution(Evaluable, ABC):
                 ),
             )
             fields[key] = placeholder
-        fields["name"] = f"__stack__{first.name}"
-        stand_in = cls.model_validate(fields)
-        return cast(TensorVar, pt.sum(stand_in.log_likelihood(stacked_context)))
+        fields["name"] = f"{prefix}{first.name}"
+        return cls.model_validate(fields), stacked_context
 
     def log_prob_terms(
         self,
@@ -719,6 +866,13 @@ class BatchableDistribution(Distribution, ABC):
                     shared_ndim = max(shared_ndim, tensor.ndim)
                 else:
                     differing[key] = names
+        # A stacked variate has no name in context.normalization_ranges, so
+        # the stand-in would drop the members' ranges from their normalization.
+        ranges = context.normalization_ranges
+        if reason is None and any(
+            name in ranges for key in first.variates for name in differing.get(key, ())
+        ):
+            reason = "a variate has a normalization range from the domains"
         if reason is not None:
             for member in members:
                 log.debug(

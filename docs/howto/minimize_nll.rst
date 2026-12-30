@@ -249,14 +249,15 @@ parameter of the likelihood raises ``ValueError``.
 Fit other datasets without recompiling
 --------------------------------------
 
-To fit toys or an Asimov dataset, pass ``data_inputs=True``. The binned
-observed counts of each HistFactory channel and bin-count distribution then
-become inputs of the compiled function: ``value``, ``grad`` and ``value_and_grad`` take a ``data`` mapping
-with the same keys and shapes as ``model.observed_data``, one ``(B,)`` array
-per channel for a channel of ``B`` bins, keyed by channel name. Without
-``data``, they use the model's observed data. Unbinned data stay baked in, and
-so do the auxiliary data (the global observables of the constraint terms)
-unless you also pass ``auxdata_inputs=True`` (see `Fit toy datasets`_).
+To fit toys or an Asimov dataset, pass ``data_inputs=True``, which makes the
+binned observed counts inputs of the compiled function (the ``data_inputs``
+argument of :meth:`~pyhs3.Model.compile_nll` lists which counts, and what
+stays baked in). ``value``, ``grad`` and ``value_and_grad`` then take a
+``data`` mapping with the same keys and shapes as ``model.observed_data``, one
+``(B,)`` array per channel for a channel of ``B`` bins, keyed by channel name.
+Without ``data``, they use the model's observed data. The auxiliary data (the
+global observables of the constraint terms) also stay baked in unless you pass
+``auxdata_inputs=True`` (see `Fit toy datasets`_).
 
 .. doctest:: minimize-nll-data
 
@@ -309,7 +310,10 @@ For toys, call ``model.sample_data`` with the number of toys, a seeded
 ``numpy.random.Generator`` and the parameter values to draw around. It returns
 one ``(n, B)`` array of Poisson counts per HistFactory channel, keyed like
 ``model.observed_data``. Row ``i`` of every channel together is one toy, which
-you pass as ``data`` to the likelihood compiled above:
+you pass as ``data`` to the likelihood compiled above. ``sample_data`` does not
+draw the counts of bin-count distributions: it raises ``ValueError`` for a
+model without HistFactory channels and leaves them out otherwise, so draw
+those counts yourself and add them to ``data`` under the distribution's name.
 
 .. doctest:: minimize-nll-data
 

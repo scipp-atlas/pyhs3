@@ -170,9 +170,93 @@ def gauss_legendre_integral(
     Returns:
         Symbolic integral as a PyTensor expression
     """
+    half_width, f_vals = _at_gauss_legendre_nodes(expression, variable, lower, upper, n)
+    _, weights_t = _gl_rule(n)
+    weights = weights_t.reshape((-1,) + (1,) * (f_vals.ndim - 1))  # type: ignore[no-untyped-call]
+    integral = half_width * pt.sum(weights * f_vals, axis=0)  # type: ignore[no-untyped-call]
+
+    return cast(TensorVar, integral)
+
+
+def gauss_legendre_log_integral(
+    log_expression: TensorVar,
+    variable: TensorVar,  # note: variable must be the 1-D leaf tensor, not an ExpandDims view
+    lower: TensorVar,
+    upper: TensorVar,
+) -> TensorVar:
+    r"""
+    Compute the log of a definite integral of ``exp(log_expression)``.
+
+    Uses the 64-point Gauss-Legendre rule of :func:`gauss_legendre_integral`,
+    with the sum over the nodes taken in log space:
+
+    .. math::
+
+        \log \int_a^b e^{g(x)}\,dx \approx m
+        + \log \left( \frac{b-a}{2} \sum_{i=1}^{N} w_i\,e^{g(x_i) - m} \right),
+        \qquad m = \max_i g(x_i)
+
+    Shifting by the largest value :math:`m` keeps every :math:`e^{g(x_i) - m}`
+    in :math:`(0, 1]` with at least one term equal to 1, so the sum neither
+    overflows where :math:`g` is large nor underflows to 0 where :math:`g` is
+    very negative everywhere, as :math:`e^{g}` would.  The Gauss-Legendre
+    weights are positive, so no cancellation occurs.  The shift is built into
+    the graph, not left to PyTensor's ``log(sum(exp))`` rewrite, for the
+    reason given in ``pyhs3.distributions.composite._stable_logsumexp``.  Its
+    derivative cancels, so gradients are those of the unshifted form.  If
+    :math:`g` is :math:`-\infty` at every node (the integrand is zero to the
+    precision of the rule) or :math:`+\infty` at any node, the shifted
+    values hold :math:`\infty - \infty` and the result is NaN.
+
+    Args:
+        log_expression: The log of the integrand, of shape ``(N,)`` or
+            ``(N, ...)`` with the leading axis the one of ``variable``.
+        variable: The 1-D leaf tensor to integrate over (not an ExpandDims view).
+        lower: Lower bound :math:`a` (PyTensor expression)
+        upper: Upper bound :math:`b` (PyTensor expression)
+
+    Returns:
+        Symbolic log of the integral, of the shape of ``log_expression``
+        without its leading axis.
+    """
+    half_width, g_vals = _at_gauss_legendre_nodes(
+        log_expression, variable, lower, upper, _GL_ORDER
+    )
+    _, weights_t = _gl_rule(_GL_ORDER)
+    # g_vals is (64,) or (64, ...); the max over the node axis is () or (...),
+    # which broadcasts against g_vals along its trailing axes.
+    shift = pt.max(g_vals, axis=0)  # type: ignore[no-untyped-call]
+    weights = weights_t.reshape((-1,) + (1,) * (g_vals.ndim - 1))  # type: ignore[no-untyped-call]
+    # The half width multiplies the float64 sum before the log: on its own it
+    # can be float32 (pt.constant stores a float that float32 represents
+    # exactly, e.g. 5.0, as float32), and its log would be rounded to float32.
+    shifted_integral = half_width * pt.sum(weights * pt.exp(g_vals - shift), axis=0)  # type: ignore[no-untyped-call]
+    return cast(TensorVar, shift + pt.log(shifted_integral))
+
+
+def _at_gauss_legendre_nodes(
+    expression: TensorVar,
+    variable: TensorVar,
+    lower: TensorVar,
+    upper: TensorVar,
+    n: int,
+) -> tuple[TensorVar, TensorVar]:
+    """Evaluate ``expression`` at the Gauss-Legendre nodes mapped to [lower, upper].
+
+    Args:
+        expression: The PyTensor expression to evaluate.
+        variable: The 1-D leaf tensor the nodes replace.
+        lower: Lower bound of the interval.
+        upper: Upper bound of the interval.
+        n: Number of quadrature nodes.
+
+    Returns:
+        The half width (upper - lower) / 2 of the interval, and the values of
+        ``expression`` at the nodes.
+    """
     half_width = (upper - lower) / 2.0
     midpoint = (upper + lower) / 2.0
-    nodes_t, weights_t = _gl_rule(n)
+    nodes_t, _ = _gl_rule(n)
 
     # Quadrature nodes mapped to [lower, upper]: shape (n,)
     x_points = half_width * nodes_t + midpoint
@@ -185,7 +269,4 @@ def gauss_legendre_integral(
         TensorVar,
         graph_replace(expression, replace=[(variable, x_points)], strict=False),
     )
-    weights = weights_t.reshape((-1,) + (1,) * (f_vals.ndim - 1))  # type: ignore[no-untyped-call]
-    integral = half_width * pt.sum(weights * f_vals, axis=0)  # type: ignore[no-untyped-call]
-
-    return cast(TensorVar, integral)
+    return half_width, f_vals

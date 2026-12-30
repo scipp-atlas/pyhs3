@@ -223,8 +223,7 @@ class GaussianDist(SampleableDistribution):
         scale = sigma * math.sqrt(2.0)
 
         # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
-        lower_t = pt.as_tensor_variable([lower], dtype=leaf.dtype)
-        upper_t = pt.as_tensor_variable([upper], dtype=leaf.dtype)
+        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
         z_lower = (substitute_variable(view, leaf, lower_t) - mean) / scale
         z_upper = (substitute_variable(view, leaf, upper_t) - mean) / scale
 
@@ -516,8 +515,7 @@ class PoissonDist(SampleableDistribution):
         mean = context[self._parameters["mean"]]
 
         # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
-        lower_t = pt.as_tensor_variable([lower], dtype=leaf.dtype)
-        upper_t = pt.as_tensor_variable([upper], dtype=leaf.dtype)
+        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
         k_lo = pt.maximum(pt.ceil(substitute_variable(view, leaf, lower_t)), 0.0)
         k_hi = pt.floor(substitute_variable(view, leaf, upper_t))
         # P(K > k_hi); upstream sf has a NaN d/d(mean) at k_hi = inf, so a

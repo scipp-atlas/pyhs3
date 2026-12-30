@@ -138,6 +138,7 @@ class TestSwappedData:
             assert_allclose(grad, baked.grad(x), rtol=1e-10)
             assert swappable.value(x, data=None) == value
 
+    @pytest.mark.slow
     def test_matches_a_model_built_with_that_data(self, model, points):
         swappable = model.compile_nll(data_inputs=True)
         reference = _model(_SWAPPED).compile_nll()

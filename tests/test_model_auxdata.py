@@ -518,6 +518,7 @@ class TestCompiledAuxdata:
                 expected, rel=1e-12
             )
 
+    @pytest.mark.slow
     def test_matches_a_model_built_with_that_lumi_auxdata(self, model, points):
         swappable = model.compile_nll(auxdata_inputs=True)
         reference = spec_model_with_lumi_auxdata(0.99).compile_nll()

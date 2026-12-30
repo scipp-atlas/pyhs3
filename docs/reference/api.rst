@@ -132,6 +132,8 @@ Distributions
    MixtureModel
    ProductDist
    EfficiencyProductDist
+   DensityFunctionDist
+   LogDensityFunctionDist
    CombinedDist
    composite.CombinedDistComponent
    ArrayDist
@@ -140,6 +142,7 @@ Distributions
    histogram.HistogramData
    GenericDist
    PolynomialDist
+   ChebychevDist
    BernsteinPolyDist
    CrystalBallDist
    AsymmetricCrystalBallDist
@@ -372,6 +375,7 @@ Utilities
    :nosignatures:
 
     normalization.gauss_legendre_integral
+    normalization.gauss_legendre_log_integral
     normalization.require_finite_bounds
     normalization.substitute_variable
     tensorutils.create_bounded_tensor

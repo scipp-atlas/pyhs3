@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import sys
 from collections import Counter
@@ -1572,4 +1573,41 @@ class Workspace(BaseModel):
             mode=mode,
             observables=observables,
             likelihood=likelihood_obj,
+            normalization_ranges=(
+                self._domain_normalization_ranges(context, observables)
+                if isinstance(target, Analysis)
+                else None
+            ),
         )
+
+    @staticmethod
+    def _domain_normalization_ranges(
+        context: ParameterContext, observables: Mapping[str, tuple[float, float]]
+    ) -> dict[str, tuple[float, float]]:
+        """Normalization ranges the domains of an analysis give variates without a data axis.
+
+        HS3 v0.3 section 2.1 ("Normalization range") takes the range of a
+        variate from the axis of the paired data set, and "without such an
+        axis, the range is given by the axis of that name in the domains of
+        the analysis".  Only an analysis has such domains, so the likelihood
+        and domain targets of :meth:`model` give none.  A fixed axis "gives a
+        value but no range", and an axis with neither bound gives none either,
+        so both leave the natural support.  An axis open on one side stays in,
+        so that normalizing over it raises :class:`NotImplementedError`
+        instead of silently using the natural support on the bounded side
+        too.  A distribution takes from these only the ranges of its own
+        variates (:attr:`~pyhs3.distributions.Distribution.variates`).
+
+        Args:
+            context: The parameter context of the analysis.
+            observables: The analysis's data axes, which take precedence.
+
+        Returns:
+            Dictionary mapping names to (lower, upper), ``-inf``/``inf`` for an open side.
+        """
+        return {
+            name: (lower, upper)
+            for name, (lower, upper) in context.bounds.items()
+            if name not in observables
+            and (math.isfinite(lower) or math.isfinite(upper))
+        }

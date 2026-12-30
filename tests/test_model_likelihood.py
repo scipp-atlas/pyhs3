@@ -1358,7 +1358,9 @@ def test_log_prob_product_dist_is_a_plain_product_on_every_entry():
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
     shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
-    constraint_lp = float(norm.logpdf(0.5, loc=0.0, scale=1.0))
+    # alpha has no data axis, so its domain axis [-5, 5] is the normalization
+    # range of the factor on alpha (HS3 v0.3 section 2.1).
+    constraint_lp = _truncnorm_logpdf(0.5, 0.0, 1.0, -5.0, 5.0)
 
     assert _evaluate_log_prob(model) == pytest.approx(
         shape_lp + len(events1) * constraint_lp, abs=1e-6
@@ -1433,7 +1435,9 @@ def test_log_prob_term_listed_twice_enters_twice():
 
     events1 = [1.0, 2.0, 3.0, 4.0, 5.0]
     shape_lp = sum(_truncnorm_logpdf(x, 2.0, 1.0, -10.0, 10.0) for x in events1)
-    constraint_lp = float(norm.logpdf(0.5, loc=0.0, scale=1.0))
+    # alpha has no data axis, so its domain axis [-5, 5] is the normalization
+    # range of the factor on alpha (HS3 v0.3 section 2.1).
+    constraint_lp = _truncnorm_logpdf(0.5, 0.0, 1.0, -5.0, 5.0)
 
     assert _evaluate_log_prob(model) == pytest.approx(
         shape_lp + 2 * constraint_lp, abs=1e-6
@@ -1620,9 +1624,11 @@ def test_log_prob_product_extended_mixture_with_constraint():
     val = float(fn(**model.data, **model.nominal_params).item())
 
     events = [1.0, 2.0, 3.0, 4.0, 5.0]
+    # alpha has no data axis, so its domain axis [-5, 5] is the normalization
+    # range of the factor on alpha (HS3 v0.3 section 2.1).
     expected = _extended_mixture_logprob(
         events, mean=2.0, c_sig=30.0, c_bkg=20.0
-    ) + len(events) * float(norm.logpdf(0.5, loc=0.0, scale=1.0))
+    ) + len(events) * _truncnorm_logpdf(0.5, 0.0, 1.0, -5.0, 5.0)
     assert val == pytest.approx(expected, abs=1e-6)
 
 

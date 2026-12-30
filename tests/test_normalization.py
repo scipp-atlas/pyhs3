@@ -36,7 +36,11 @@ from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.mathematical import GenericDist
 from pyhs3.distributions.physics import AsymmetricCrystalBallDist
-from pyhs3.normalization import gauss_legendre_integral, substitute_variable
+from pyhs3.normalization import (
+    gauss_legendre_integral,
+    gauss_legendre_log_integral,
+    substitute_variable,
+)
 from pyhs3.typing.aliases import TensorVar
 
 
@@ -172,6 +176,38 @@ class TestGaussLegendreIntegral:
         integral = gauss_legendre_integral(c, s, pt.constant(1.0), pt.constant(4.0))
         assert integral.ndim == 0
         np.testing.assert_allclose(function([c], integral)(2.5), 7.5, rtol=1e-12)
+
+
+class TestGaussLegendreLogIntegral:
+    """Tests for the log of a Gauss-Legendre integral of exp(log integrand)."""
+
+    # exp(800) overflows and exp(-800) underflows in float64.
+    @pytest.mark.parametrize("offset", [0.0, 800.0, -800.0])
+    def test_log_of_integral_of_exp(self, offset):
+        """log ∫exp(offset - x) dx over [0, 5] = offset + log(1 - exp(-5))"""
+        x = pt.vector("x")
+        log_integral = gauss_legendre_log_integral(
+            offset - x, x, pt.constant(0.0), pt.constant(5.0)
+        )
+        f = function([], log_integral)
+
+        np.testing.assert_allclose(f(), offset + np.log1p(-np.exp(-5.0)), rtol=1e-12)
+
+    def test_batched_parameter(self):
+        """A (N, M) log integrand of a (M,) parameter gives (M,) log integrals."""
+        x = pt.vector("x")
+        c = pt.vector("c")
+        # (N, 1) * (1, M) -> (N, M): one column per parameter value.
+        log_integrand = x[:, None] * c[None, :]
+        log_integral = gauss_legendre_log_integral(
+            log_integrand, x, pt.constant(0.0), pt.constant(1.0)
+        )
+        f = function([c], log_integral)
+
+        c_values = np.array([-2.0, -1.0, 3.0])
+        np.testing.assert_allclose(
+            f(c_values), np.log(np.expm1(c_values) / c_values), rtol=1e-12
+        )
 
 
 class TestDistributionNormalization:

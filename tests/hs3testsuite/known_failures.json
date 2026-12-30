@@ -1,7 +1,5 @@
 {
   "rf103_interprfuncs::twice_delta_nll_scan": "The generic_dist integrand has cusps from abs() and sqrt(abs()), and pyhs3 normalizes it with fixed 64-point Gauss-Legendre quadrature, which is inaccurate there. The frozen RooFit values also differ from the exact normalization integral by more than the fixture tolerance.",
-  "rf207_comptools::structure_import": "pyhs3 does not implement chebychev_dist of HS3 v0.3.",
-  "rf207_comptools::twice_delta_nll_scan": "The likelihood cannot be built without chebychev_dist.",
   "rf208_convolution_fft3::structure_import": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define.",
   "rf208_convolution_fft3::twice_delta_nll_scan": "The likelihood cannot be built without fft_convolution_dist.",
   "rf210_angularconv::structure_import": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define.",

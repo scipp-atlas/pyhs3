@@ -48,6 +48,8 @@ MixtureDist = composite.MixtureDist
 MixtureModel = composite.MixtureModel
 ProductDist = composite.ProductDist
 EfficiencyProductDist = composite.EfficiencyProductDist
+DensityFunctionDist = composite.DensityFunctionDist
+LogDensityFunctionDist = composite.LogDensityFunctionDist
 CombinedDist = composite.CombinedDist
 ArrayDist = composite.ArrayDist
 
@@ -89,6 +91,7 @@ __all__ = [
     "CombinedDist",
     "CrystalBallDist",
     "DecayDist",
+    "DensityFunctionDist",
     "Distribution",
     "Distributions",
     "EfficiencyProductDist",
@@ -102,6 +105,7 @@ __all__ = [
     "HistFactoryDistChannel",
     "HistogramDist",
     "LandauDist",
+    "LogDensityFunctionDist",
     "LogNormalDist",
     "LogProbTerms",
     "MixtureDist",

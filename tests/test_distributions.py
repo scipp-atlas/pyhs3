@@ -32,6 +32,7 @@ from pyhs3.distributions import (
     BukinDist,
     ChebychevDist,
     CrystalBallDist,
+    DensityFunctionDist,
     Distribution,
     Distributions,
     EfficiencyProductDist,
@@ -44,6 +45,7 @@ from pyhs3.distributions import (
     GGZZBackgroundDist,
     HistogramDist,
     LandauDist,
+    LogDensityFunctionDist,
     LogNormalDist,
     MixtureDist,
     NormalDist,
@@ -375,6 +377,306 @@ class TestEfficiencyProductDist:
         np.testing.assert_allclose(
             np.ravel(pdf_value), self._expected(points), rtol=1e-8
         )
+
+
+def _density_function_workspace(dist, expression):
+    """A document with ``dist`` built on the generic function ``f`` of ``t`` and ``k``.
+
+    ``t`` is the observable on [0, 5], ``k`` a parameter in [0.1, 4]; the
+    unbinned data has three entries.
+    """
+    return {
+        "metadata": {"hs3_version": "0.3"},
+        "distributions": [dist],
+        "functions": [{"name": "f", "type": "generic", "expression": expression}],
+        "data": [
+            {
+                "name": "events",
+                "type": "unbinned",
+                "axes": [{"name": "t", "min": 0.0, "max": 5.0}],
+                "entries": [[0.5], [1.5], [3.0]],
+            }
+        ],
+        "likelihoods": [
+            {"name": "nll", "distributions": [dist["name"]], "data": ["events"]}
+        ],
+        "parameter_points": [
+            {
+                "name": "default_values",
+                "parameters": [
+                    {"name": "t", "value": 2.5},
+                    {"name": "k", "value": 1.0},
+                ],
+            }
+        ],
+        "domains": [
+            {
+                "name": "default_domain",
+                "type": "product_domain",
+                "axes": [{"name": "k", "min": 0.1, "max": 4.0}],
+            }
+        ],
+    }
+
+
+def _observable_context(name, function_of_x_and_k):
+    """Context on observable ``x`` in [0, 5] with a scalar parameter ``k``.
+
+    ``function_of_x_and_k(x, k)`` builds the entry ``name``; ``x`` is a 1-D
+    vector of events, so that entry has the same ``(N,)`` shape.
+    """
+    x = pt.vector("x", dtype="float64")
+    k = pt.scalar("k", dtype="float64")
+    context = Context(
+        parameters={"x": x, "k": k, name: function_of_x_and_k(x, k)},
+        observables={"x": (pt.constant(0.0), pt.constant(5.0))},
+    )
+    return x, k, context
+
+
+class TestDensityFunctionDist:
+    """Test ``density_function_dist``, a non-normalized density, normalized over x."""
+
+    config: ClassVar[dict[str, str]] = {
+        "type": "density_function_dist",
+        "name": "dens",
+        "function": "f",
+    }
+    points = np.array([0.2, 1.0, 2.5, 4.9])
+
+    @staticmethod
+    def _f(t, k):
+        """The non-normalized density t² exp(-k t)."""
+        return t**2 * np.exp(-k * t)
+
+    def _expected(self, x, k):
+        """f(x) divided by its integral over [0, 5], from SciPy."""
+        integral, _ = integrate.quad(lambda t: self._f(t, k), 0.0, 5.0)
+        return self._f(x, k) / integral
+
+    def _context(self):
+        return _observable_context("f", lambda x, k: x**2 * pt.exp(-k * x))
+
+    def test_from_collection_round_trip(self):
+        """``density_function_dist`` loads as DensityFunctionDist and dumps unchanged."""
+        dist = Distributions([self.config])["dens"]
+
+        assert isinstance(dist, DensityFunctionDist)
+        assert DensityFunctionDist.hs3_since == "0.3"
+        assert dist.model_dump() == self.config
+        assert dist.parameters == {"f"}
+
+    @pytest.mark.parametrize("k", [0.5, 1.0, 2.0])
+    def test_expression_normalizes_function(self, k):
+        """The density is f over its integral on the observable's range."""
+        dist = DensityFunctionDist(name="dens", function="f")
+        x, k_var, context = self._context()
+        f = function([x, k_var], dist.expression(context))
+
+        np.testing.assert_allclose(
+            f(self.points, k), self._expected(self.points, k), rtol=1e-10
+        )
+
+    def test_log_expression_is_log_of_expression(self):
+        """The log-density is the log of the normalized function."""
+        dist = DensityFunctionDist(name="dens", function="f")
+        x, k_var, context = self._context()
+        f = function([x, k_var], dist.log_expression(context))
+
+        np.testing.assert_allclose(
+            f(self.points, 1.5), np.log(self._expected(self.points, 1.5)), rtol=1e-10
+        )
+
+    def test_log_expression_uses_registered_log_density(self):
+        """A log density registered for the function is used in place of log f."""
+        dist = DensityFunctionDist(name="dens", function="f")
+        x = pt.vector("x", dtype="float64")
+        context = Context(parameters={"x": x, "f": pt.exp(-(x**2))})
+        # Far in the tail exp(-x²) underflows to 0.0; the registered log does not.
+        context.add_log_density("f", -(x**2))
+        f = function([x], dist.log_expression(context))
+
+        np.testing.assert_allclose(f(np.array([40.0])), [-1600.0])
+
+    def test_gradient_matches_scipy(self):
+        """d log p(x) / dk = -x + E[t], with the expectation from SciPy."""
+        dist = DensityFunctionDist(name="dens", function="f")
+        x, k_var, context = self._context()
+        log_p = dist.log_expression(context)
+        grad = function([x, k_var], pt.grad(pt.sum(log_p), k_var))
+
+        k = 1.5
+        norm_, _ = integrate.quad(lambda t: self._f(t, k), 0.0, 5.0)
+        mean, _ = integrate.quad(lambda t: t * self._f(t, k), 0.0, 5.0)
+        expected = np.sum(-self.points + mean / norm_)
+        value = grad(self.points, k)
+        assert np.isfinite(value)
+        np.testing.assert_allclose(value, expected, rtol=1e-9)
+
+    def test_without_observables_is_plain_function(self):
+        """A model without observable bounds keeps the function unnormalized."""
+        dist = DensityFunctionDist(name="dens", function="f")
+        x = pt.vector("x", dtype="float64")
+        context = Context(parameters={"x": x, "f": x**2})
+        f = function([x], dist.expression(context))
+
+        np.testing.assert_allclose(f(self.points), self.points**2)
+
+    def test_workspace_pdf_matches_scipy(self):
+        """Through a workspace, a generic function as density matches SciPy."""
+        test_data = _density_function_workspace(self.config, "t*t*exp(-k*t)")
+        model = Workspace(**test_data).model(
+            domain="default_domain", parameter_set="default_values"
+        )
+
+        points = np.array([0.5, 1.5, 3.0])
+        pdf_value = model.pdf("dens", t=points, k=np.array(1.0))
+        np.testing.assert_allclose(
+            np.ravel(pdf_value), self._expected(points, 1.0), rtol=1e-8
+        )
+
+    def test_workspace_round_trip(self):
+        """The workspace dumps the distribution back unchanged."""
+        test_data = _density_function_workspace(self.config, "t*t*exp(-k*t)")
+        dumped = Workspace(**test_data).model_dump(mode="json")
+
+        assert dumped["distributions"] == [self.config]
+
+
+class TestLogDensityFunctionDist:
+    """Test ``log_density_function_dist``, the log of a non-normalized density."""
+
+    config: ClassVar[dict[str, str]] = {
+        "type": "log_density_function_dist",
+        "name": "logdens",
+        "function": "g",
+    }
+    points = np.array([0.2, 1.0, 2.5, 4.9])
+
+    @staticmethod
+    def _g(t, k):
+        """The log of the non-normalized density, sin(t) - k t, without offset."""
+        return np.sin(t) - k * t
+
+    def _expected_log(self, x, k):
+        """g(x) minus the log of the integral of exp(g) over [0, 5], from SciPy."""
+        integral, _ = integrate.quad(lambda t: np.exp(self._g(t, k)), 0.0, 5.0)
+        return self._g(x, k) - np.log(integral)
+
+    @staticmethod
+    def _context(offset):
+        """``g`` is sin(x) - k x + offset; the offset cancels in the normalized density."""
+        return _observable_context("g", lambda x, k: pt.sin(x) - k * x + offset)
+
+    def test_from_collection_round_trip(self):
+        """``log_density_function_dist`` loads as LogDensityFunctionDist and dumps unchanged."""
+        dist = Distributions([self.config])["logdens"]
+
+        assert isinstance(dist, LogDensityFunctionDist)
+        assert LogDensityFunctionDist.hs3_since == "0.3"
+        assert dist.model_dump() == self.config
+        assert dist.parameters == {"g"}
+
+    # exp(800) overflows and exp(-800) underflows in float64, so the offsets
+    # check that neither the density nor its integral is formed from exp(g).
+    @pytest.mark.parametrize("offset", [0.0, 800.0, -800.0])
+    def test_log_expression_normalizes_exp_of_function(self, offset):
+        """The log-density is g minus the log of the integral of exp(g)."""
+        dist = LogDensityFunctionDist(name="logdens", function="g")
+        x, k_var, context = self._context(offset)
+        f = function([x, k_var], dist.log_expression(context))
+
+        np.testing.assert_allclose(
+            f(self.points, 1.5), self._expected_log(self.points, 1.5), rtol=1e-10
+        )
+
+    @pytest.mark.parametrize("offset", [0.0, 800.0, -800.0])
+    def test_expression_is_exp_of_log_expression(self, offset):
+        """The density is exp(g) normalized, finite where exp(g) is not."""
+        dist = LogDensityFunctionDist(name="logdens", function="g")
+        x, k_var, context = self._context(offset)
+        f = function([x, k_var], dist.expression(context))
+
+        np.testing.assert_allclose(
+            f(self.points, 0.5),
+            np.exp(self._expected_log(self.points, 0.5)),
+            rtol=1e-10,
+        )
+
+    def test_gradient_matches_scipy(self):
+        """d log p(x) / dk = -x + E[t], with the expectation from SciPy."""
+        dist = LogDensityFunctionDist(name="logdens", function="g")
+        x, k_var, context = self._context(800.0)
+        log_p = dist.log_expression(context)
+        grad = function([x, k_var], pt.grad(pt.sum(log_p), k_var))
+
+        k = 1.5
+        density = lambda t: np.exp(self._g(t, k))
+        norm_, _ = integrate.quad(density, 0.0, 5.0)
+        mean, _ = integrate.quad(lambda t: t * density(t), 0.0, 5.0)
+        expected = np.sum(-self.points + mean / norm_)
+        value = grad(self.points, k)
+        assert np.isfinite(value)
+        np.testing.assert_allclose(value, expected, rtol=1e-9)
+
+    def test_without_observables_is_exp_of_function(self):
+        """A model without observable bounds gives exp(g) unnormalized."""
+        dist = LogDensityFunctionDist(name="logdens", function="g")
+        x = pt.vector("x", dtype="float64")
+        context = Context(parameters={"x": x, "g": -x})
+        f = function([x], [dist.expression(context), dist.log_expression(context)])
+
+        value, log_value = f(self.points)
+        np.testing.assert_allclose(value, np.exp(-self.points))
+        np.testing.assert_allclose(log_value, -self.points)
+
+    def test_two_observables_not_supported(self):
+        """A function of two observables needs multi-dimensional normalization."""
+        dist = LogDensityFunctionDist(name="logdens", function="g")
+        x = pt.vector("x", dtype="float64")
+        y = pt.vector("y", dtype="float64")
+        context = Context(
+            parameters={"x": x, "y": y, "g": -x - y},
+            observables={
+                "x": (pt.constant(0.0), pt.constant(1.0)),
+                "y": (pt.constant(0.0), pt.constant(1.0)),
+            },
+        )
+        with pytest.raises(NotImplementedError, match="Multi-dimensional"):
+            dist.log_expression(context)
+
+    def test_unbounded_observable_not_supported(self):
+        """An observable domain open on a side cannot be normalized over."""
+        dist = LogDensityFunctionDist(name="logdens", function="g")
+        x = pt.vector("x", dtype="float64")
+        context = Context(
+            parameters={"x": x, "g": -x},
+            observables={"x": (pt.constant(0.0), pt.constant(np.inf))},
+        )
+        with pytest.raises(NotImplementedError, match="unbounded above"):
+            dist.log_expression(context)
+
+    def test_workspace_logpdf_matches_scipy(self):
+        """Through a workspace, a generic function as log-density matches SciPy."""
+        test_data = _density_function_workspace(self.config, "sin(t) - k*t")
+        test_data["functions"][0]["name"] = "g"
+        model = Workspace(**test_data).model(
+            domain="default_domain", parameter_set="default_values"
+        )
+
+        points = np.array([0.5, 1.5, 3.0])
+        logpdf_value = model.logpdf("logdens", t=points, k=np.array(1.0))
+        np.testing.assert_allclose(
+            np.ravel(logpdf_value), self._expected_log(points, 1.0), rtol=1e-8
+        )
+
+    def test_workspace_round_trip(self):
+        """The workspace dumps the distribution back unchanged."""
+        test_data = _density_function_workspace(self.config, "sin(t) - k*t")
+        test_data["functions"][0]["name"] = "g"
+        dumped = Workspace(**test_data).model_dump(mode="json")
+
+        assert dumped["distributions"] == [self.config]
 
 
 class TestCrystalBallDist:

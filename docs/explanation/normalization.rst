@@ -167,6 +167,10 @@ subtracts :math:`\log Z` from ``log_likelihood()`` instead of taking the log
 of the normalized density, so it stays finite where the density underflows.
 :math:`Z` itself is computed in probability space: it is a sum of positive
 terms and does not underflow the way a density far from its mode does.
+The exception is :class:`~pyhs3.distributions.LogDensityFunctionDist`: it
+gives a density by its logarithm :math:`g`, and :math:`e^{g}` can overflow or
+underflow on the whole range, so it computes :math:`\log Z` in log space with
+:func:`~pyhs3.normalization.gauss_legendre_log_integral`.
 
 The bounds are fixed when the model is built, so :math:`Z` does not change
 when you evaluate the model at different data.

@@ -890,7 +890,9 @@ class CMSAsymPowFunction(Function):
         )
 
 
-class HistogramFunction(Function):
+# Abstract on purpose: pyhs3 does not evaluate the histogram function, so
+# constructing one raises TypeError and a workspace rejects the type.
+class HistogramFunction(Function):  # pylint: disable=abstract-method
     r"""
     Histogram function implementation.
 

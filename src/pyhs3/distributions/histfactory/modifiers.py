@@ -135,10 +135,6 @@ class Modifier(OptionallyNamedModel, HasDependencies, ABC):
         return set(self.parameters)
 
     @abstractmethod
-    def expression(self, context: Context) -> TensorVar:
-        """Return the modifier's contribution (additive term or multiplicative factor)."""
-
-    @abstractmethod
     def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
         """Register this modifier of sample number ``sample`` with ``kernel``.
 
@@ -354,16 +350,6 @@ class HistoSysModifier(InterpolatedModifier):
     def is_additive(self) -> bool:
         """Whether the interpolation that applies has type ``add`` (:math:`\\delta = I`)."""
         return self.effective_interpolation.is_additive
-
-    def expression(self, context: Context) -> TensorVar:
-        """Return the histosys parameter value for dependency graph evaluation.
-
-        For histosys modifiers, the actual variation calculation happens in
-        response() since it depends on the nominal rates. This method returns
-        just the parameter value for the dependency graph to track parameter
-        dependencies correctly.
-        """
-        return context[self.parameter]
 
     def response(self, context: Context, nominal: TensorVar) -> TensorVar:
         r"""The response :math:`I` in each bin: :math:`\delta` for ``add``, :math:`\kappa` for ``mult``.

@@ -213,6 +213,15 @@ The antiderivative must hold with the distribution's other inputs fixed. If
 one of them is computed from the observable, return ``None`` so the model
 falls back to numerical integration.
 
+If your density has kinks but no antiderivative, override
+``breakpoints(context, observable_name)`` to return their positions in the
+coordinate of the integrated observable. The model clips scalar points to the
+observable domain and integrates each smooth piece with 96-point
+Gauss-Legendre quadrature; non-scalar points fall back to the unsplit
+64-point rule with a warning (vector scans are tracked in `#497 <https://github.com/scipp-atlas/pyhs3/issues/497>`_). Return an
+empty list when ``observable_name`` is not the distribution's own ``x``, or
+when a breakpoint is computed from the observable.
+
 .. diataxis: how-to
 .. status: implemented
 
@@ -468,8 +477,8 @@ involves the observed event count, are declared through
 :meth:`~pyhs3.distributions.Distribution.log_prob_terms`.
 
 Not every term a distribution contributes to the joint log-likelihood is a
-per-event log-density. ``log_prob_terms(expressions, log_expressions,
-distributions)`` lets a distribution describe its contributions
+per-event log-density. ``log_prob_terms(log_expressions, distributions)``
+lets a distribution describe its contributions
 structurally, returning a :class:`~pyhs3.distributions.core.LogProbTerms`
 with two kinds of terms:
 

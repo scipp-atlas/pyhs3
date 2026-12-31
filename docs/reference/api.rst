@@ -100,6 +100,7 @@ Functions
    HistFactoryFunction
    DerivativeFunction
    HistogramFunction
+   IntegralFunction
    RooRecursiveFractionFunction
    GaussModelFunction
    TruthModelFunction

@@ -1,4 +1,4 @@
-"""Tests for Model.expected_data and Model.sample_data on HistFactory channels.
+"""Tests for Model.expected_data and Model.sample_data on binned channels.
 
 expected_data gives the expected Poisson means; sample_data draws toy
 datasets around them.
@@ -6,11 +6,13 @@ datasets around them.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
+from scipy import integrate, stats
 from scipy.stats import poisson
 
 import pyhs3
@@ -289,3 +291,214 @@ class TestSampleData:
         model = ws.model(domain="default_domain", progress=False)
         with pytest.raises(ValueError, match="no HistFactory channel"):
             model.sample_data(2, rng=np.random.default_rng(0), mu=0.0)
+
+
+# Non-uniform bins of the bin-count distributions' axis ``mass``.
+BINCOUNTS_EDGES = [110.0, 118.0, 122.0, 125.0, 131.0, 140.0]
+BINCOUNTS_COUNTS = [4.0, 9.0, 13.0, 11.0, 3.0]
+
+
+def _bincounts_workspace(
+    kind: str, *, histfactory: bool = False, bincounts_in_likelihood: bool = True
+) -> pyhs3.Workspace:
+    """One bin-count distribution ``bc`` on ``mass`` in [110, 140], paired with binned data.
+
+    ``kind`` is ``"extended"`` (yield ``nsig`` of a Gaussian of mean ``m0``
+    and width ``sigma``) or ``"density"`` (rate density
+    ``a * exp(-(mass - 110) / tau)``).  With ``histfactory``, the likelihood
+    also holds the HistFactory channel SR of :func:`_workspace` first.
+    Without ``bincounts_in_likelihood``, the likelihood leaves ``bc`` out.
+    """
+    axes = [{"name": "mass", "edges": BINCOUNTS_EDGES}]
+    functions: list[dict[str, Any]] = []
+    if kind == "extended":
+        distributions: list[dict[str, Any]] = [
+            {
+                "name": "bc",
+                "type": "bincounts_extended_dist",
+                "rate": "nsig",
+                "dist": "signal",
+                "axes": axes,
+            },
+            {
+                "name": "signal",
+                "type": "gaussian_dist",
+                "x": "mass",
+                "mean": "m0",
+                "sigma": "sigma",
+            },
+        ]
+        parameters = [
+            {"name": "m0", "value": 124.0},
+            {"name": "sigma", "value": 4.0},
+            {"name": "nsig", "value": 40.0},
+        ]
+    else:
+        distributions = [
+            {
+                "name": "bc",
+                "type": "bincounts_density_dist",
+                "x": "mass",
+                "density": "f",
+                "axes": axes,
+            }
+        ]
+        functions = [
+            {
+                "name": "f",
+                "type": "generic",
+                "expression": "a * exp(-(mass - 110) / tau)",
+            }
+        ]
+        parameters = [{"name": "a", "value": 3.0}, {"name": "tau", "value": 12.0}]
+    data: list[dict[str, Any]] = [
+        {
+            "name": "binned_obs",
+            "type": "binned",
+            "contents": BINCOUNTS_COUNTS,
+            "axes": axes,
+        }
+    ]
+    likelihood_distributions = ["bc"] if bincounts_in_likelihood else []
+    likelihood_data = ["binned_obs"] if bincounts_in_likelihood else []
+    if histfactory:
+        distributions.append(_channel("SR", [5.0, 10.0], [50.0, 60.0]))
+        data.append(_binned("SR", [110.0, 135.0]))
+        likelihood_distributions.insert(0, "SR")
+        likelihood_data.insert(0, "obs_data_SR")
+        parameters += [
+            {"name": "mu", "value": 1.0},
+            {"name": "alpha", "value": 0.0},
+            {"name": "k", "value": 2.0, "const": True},
+        ]
+    return pyhs3.Workspace(
+        metadata={"hs3_version": "0.3"},
+        distributions=distributions,
+        functions=functions,
+        data=data,
+        domains=[
+            {
+                "name": "main",
+                "type": "product_domain",
+                # Every non-const parameter, with a range wide enough for the tests.
+                "axes": [
+                    {"name": p["name"], "min": -1000.0, "max": 1000.0}
+                    for p in parameters
+                    if not p.get("const")
+                ],
+            }
+        ],
+        parameter_points=[{"name": "init", "parameters": parameters}],
+        likelihoods=[
+            {
+                "name": "L",
+                "distributions": likelihood_distributions,
+                "data": likelihood_data,
+            }
+        ],
+        analyses=[
+            {"name": "A", "likelihood": "L", "domains": ["main"], "init": "init"}
+        ],
+    )
+
+
+def _bincounts_reference(kind: str, params: dict[str, float]) -> np.ndarray:
+    """Expected count of each bin of ``bc``, shape (5,), from SciPy integrals."""
+    if kind == "extended":
+        m0, sigma, nsig = params["m0"], params["sigma"], params["nsig"]
+        # The Gaussian enters normalized over the axis range [110, 140].
+        norm = stats.norm.cdf(140.0, m0, sigma) - stats.norm.cdf(110.0, m0, sigma)
+        integrals = [
+            integrate.quad(lambda t: stats.norm.pdf(t, m0, sigma) / norm, lo, hi)[0]
+            for lo, hi in pairwise(BINCOUNTS_EDGES)
+        ]
+        return nsig * np.array(integrals)
+    a, tau = params["a"], params["tau"]
+    return np.array(
+        [
+            integrate.quad(lambda t: a * np.exp(-(t - 110.0) / tau), lo, hi)[0]
+            for lo, hi in pairwise(BINCOUNTS_EDGES)
+        ]
+    )
+
+
+BINCOUNTS_POINTS = {
+    "extended": {"m0": 123.0, "sigma": 5.0, "nsig": 60.0},
+    "density": {"a": 2.0, "tau": 15.0},
+}
+
+
+@pytest.mark.parametrize("kind", ["extended", "density"])
+class TestBinCountsExpectedData:
+    def test_bin_integrals(self, kind):
+        model = _bincounts_workspace(kind).model("A", progress=False)
+        params = BINCOUNTS_POINTS[kind]
+        expected = model.expected_data(**params)
+        assert list(expected) == ["bc"]
+        # One expected count per bin: shape (B,) = (5,).
+        assert expected["bc"].shape == (5,)
+        assert expected["bc"].dtype == np.float64
+        assert_allclose(expected["bc"], _bincounts_reference(kind, params), rtol=1e-9)
+
+    def test_model_without_likelihood(self, kind):
+        ws = _bincounts_workspace(kind)
+        model = ws.model(domain="main", parameter_set="init", progress=False)
+        params = BINCOUNTS_POINTS[kind]
+        assert_allclose(
+            model.expected_data(**params)["bc"],
+            _bincounts_reference(kind, params),
+            rtol=1e-9,
+        )
+
+    def test_with_histfactory_channel(self, kind):
+        model = _bincounts_workspace(kind, histfactory=True).model("A", progress=False)
+        params = {**BINCOUNTS_POINTS[kind], "mu": 3.0, "alpha": 1.0}
+        expected = model.expected_data(**params)
+        # Keyed in the order of the workspace's distributions.
+        assert list(expected) == ["bc", "SR"]
+        assert_allclose(expected["SR"], [3 * 5.0 + 2.2 * 50.0, 3 * 10.0 + 2.2 * 60.0])
+        assert_allclose(expected["bc"], _bincounts_reference(kind, params), rtol=1e-9)
+
+    def test_distribution_outside_the_likelihood_is_skipped(self, kind):
+        ws = _bincounts_workspace(kind, histfactory=True, bincounts_in_likelihood=False)
+        model = ws.model("A", progress=False)
+        assert list(model.expected_data(mu=1.0, alpha=0.0)) == ["SR"]
+
+
+@pytest.mark.parametrize("kind", ["extended", "density"])
+class TestBinCountsSampleData:
+    def test_mean_approaches_expected_data(self, kind):
+        model = _bincounts_workspace(kind).model("A", progress=False)
+        n = 20_000
+        params = BINCOUNTS_POINTS[kind]
+        toys = model.sample_data(n, rng=np.random.default_rng(3), **params)
+        expected = model.expected_data(**params)["bc"]
+        # (n, B): n toys of 5 whole-number counts.
+        assert toys["bc"].shape == (n, 5)
+        assert_array_equal(toys["bc"], np.round(toys["bc"]))
+        # Each bin is an independent Poisson draw, also in the density form:
+        # standard error of the mean sqrt(nu / n), shape (B,).
+        stderr = np.sqrt(expected / n)
+        assert np.all(np.abs(toys["bc"].mean(axis=0) - expected) < 5 * stderr)
+        assert_allclose(toys["bc"].var(axis=0), expected, rtol=0.05)
+
+    def test_toys_feed_compiled_nll(self, kind):
+        model = _bincounts_workspace(kind, histfactory=True).model("A", progress=False)
+        nll = model.compile_nll(data_inputs=True)
+        x = np.array(nll.initial)
+        params = dict(zip(nll.parameter_names, x, strict=True))
+        toys = model.sample_data(2, rng=np.random.default_rng(4), **params)
+        assert list(toys) == list(model.observed_data) == ["bc", "SR"]
+        rates = model.expected_data(**params)
+        observed = model.observed_data
+        reference = nll.value(x)
+        for i in range(2):
+            toy = {name: counts[i] for name, counts in toys.items()}
+            # Only the main Poisson terms depend on the data; the continuous
+            # Poisson log-pmf of a whole-number count is SciPy's.
+            shift = sum(
+                poisson.logpmf(observed[name], rates[name]).sum()
+                - poisson.logpmf(toy[name], rates[name]).sum()
+                for name in toy
+            )
+            assert nll.value(x, data=toy) == pytest.approx(reference + shift, rel=1e-9)

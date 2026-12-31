@@ -676,17 +676,27 @@ class Model:
     def expected_data(
         self, **parametervalues: float | npt.NDArray[np.float64]
     ) -> dict[str, npt.NDArray[np.float64]]:
-        """Expected Poisson mean of every bin of each HistFactory channel.
+        """Expected Poisson mean of every bin of each binned channel.
 
-        These are the rates the main Poisson terms of :attr:`log_prob` compare
-        the observed bin counts with, evaluated at the given parameter values:
-        the Asimov data of the main measurement.  Every ``const`` parameter is
-        baked in at its parameter-set value.
+        The binned channels are the HistFactory channels and the bin-count
+        distributions (:class:`~pyhs3.distributions.BinCountsDistribution`)
+        built in the model.  These are the rates the main Poisson terms of
+        :attr:`log_prob` compare the observed bin counts with, evaluated at
+        the given parameter values: the Asimov data of the main measurement.
+        Every ``const`` parameter is baked in at its parameter-set value.
+
+        HS3 v0.3 makes both forms of bin-count distribution a product of
+        independent Poisson distributions, one per bin
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md).
+        A bin's expected count is its rate: for ``bincounts_extended_dist``
+        the global rate times the underlying distribution's integral over
+        the bin, for ``bincounts_density_dist`` the rate density's integral
+        over the bin.  Neither depends on the observed counts.
 
         The result covers only the main measurement.  It holds no auxiliary
         data (the Asimov values of the constraint terms' global observables,
-        see :attr:`auxdata`).  Channels other than HistFactory
-        channels have no expected bin counts and are left out.
+        see :attr:`auxdata`).  Other distributions have no expected bin
+        counts and are left out.
 
         The first call compiles one function for all channels, which later
         calls reuse.
@@ -700,15 +710,15 @@ class Model:
                 as is.
 
         Returns:
-            dict[str, numpy.ndarray]: For each HistFactory channel built in
-            the model, keyed by distribution name in the order of the
+            dict[str, numpy.ndarray]: For each binned channel built in the
+            model, keyed by distribution name in the order of the
             workspace's distributions, a float64 array of shape ``(B,)``,
             ``B`` the channel's total number of bins.
 
         Raises:
-            ValueError: If the model has no HistFactory channel, or if a free
-                parameter a channel depends on has no value (the message
-                lists every such name).
+            ValueError: If the model has no HistFactory channel or bin-count
+                distribution, or if a free parameter a channel depends on
+                has no value (the message lists every such name).
 
         Examples:
             >>> import pyhs3
@@ -738,29 +748,51 @@ class Model:
             >>> model.expected_data(mu=2.0)["model_SR"]  # shape (2,): one mean per bin
             array([60., 80.])
         """
-        if not self._hfdc_expected_rates:
-            msg = (
-                "The model has no HistFactory channel; expected data is defined "
-                "only for the bins of HistFactory channels."
-            )
-            raise ValueError(msg)
         if self._expected_data_function is None:
-            # Workspace order; the build order is the dependency graph's.
-            channels = [
-                dist.name
-                for dist in self._distribution_objects
-                if dist.name in self._hfdc_expected_rates
-            ]
-            outputs = [self._hfdc_expected_rates[name] for name in channels]
+            rates = self._expected_bin_rates()
+            if not rates:
+                msg = (
+                    "The model has no HistFactory channel or bin-count "
+                    "distribution; expected data is defined only for the bins "
+                    "of those channels."
+                )
+                raise ValueError(msg)
             self._expected_data_function = (
-                *self._compile_parameter_function(outputs, "expected_data"),
-                channels,
+                *self._compile_parameter_function(
+                    list(rates.values()), "expected_data"
+                ),
+                list(rates),
             )
         compiled_function, names, channels = self._expected_data_function
         values = self._call_parameter_function(
             compiled_function, names, parametervalues
         )
         return dict(zip(channels, values, strict=True))
+
+    def _expected_bin_rates(self) -> dict[str, TensorVar]:
+        """Expected Poisson mean of every bin of each binned channel built in the model.
+
+        Keyed by distribution name in the order of the workspace's
+        distributions (the build order is the dependency graph's); each
+        entry has shape ``(B,)``.  A HistFactory channel's rates are recorded
+        when it is built; a bin-count distribution's are built here, in the
+        context the graph was built in.
+        """
+        assert self._build_context is not None
+        rates: dict[str, TensorVar] = {}
+        for dist in self._distribution_objects:
+            if dist.name in self._hfdc_expected_rates:
+                rates[dist.name] = self._hfdc_expected_rates[dist.name]
+            elif (
+                isinstance(dist, BinCountsDistribution)
+                and dist.name in self.log_distributions
+            ):
+                counts = dist.expected_counts(self._build_context)
+                # (B,), or (B, 1) for a density on an observable's (N, 1)
+                # view; reshaping to (B,) fails at evaluation for parameters
+                # batched over M > 1 points, which expected_data does not take.
+                rates[dist.name] = cast(TensorVar, counts.reshape((counts.shape[0],)))
+        return rates
 
     def _compile_parameter_function(
         self, outputs: Sequence[TensorVar], name: str
@@ -807,9 +839,12 @@ class Model:
     ) -> dict[str, npt.NDArray[np.float64]]:
         """Toy datasets: Poisson draws around :meth:`expected_data`, and optionally auxiliary data.
 
-        Each bin of each HistFactory channel is drawn independently from a
-        Poisson distribution whose mean is the bin's :meth:`expected_data` at
-        the given parameter values.  Row ``i`` of every array together is
+        Each bin of each binned channel (each HistFactory channel and
+        bin-count distribution) is drawn independently from a Poisson
+        distribution whose mean is the bin's :meth:`expected_data` at the
+        given parameter values; HS3 v0.3 defines both forms of bin-count
+        distribution as such a product of Poisson distributions, so the
+        density form is not a multinomial draw at a fixed total.  Row ``i`` of every array together is
         one toy dataset, keyed like :attr:`observed_data`, so it can be passed
         as the ``data`` of a likelihood compiled with
         ``compile_nll(data_inputs=True)``::
@@ -840,7 +875,7 @@ class Model:
                 :meth:`expected_data`.
 
         Returns:
-            dict[str, numpy.ndarray]: For each HistFactory channel, keyed as
+            dict[str, numpy.ndarray]: For each binned channel, keyed as
             :meth:`expected_data`, a float64 array of whole-number counts of
             shape ``(n, B)``, ``B`` the channel's total number of bins.  With
             ``include_auxdata=True``, also a float64 array per entry of

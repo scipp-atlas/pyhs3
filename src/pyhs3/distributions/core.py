@@ -200,7 +200,7 @@ class Distribution(Evaluable, ABC):
         """
         return None
 
-    def breakpoints(self, _context: Context, _observable_name: str) -> list[TensorVar]:
+    def breakpoints(self, context: Context, observable_name: str) -> list[TensorVar]:
         """
         Return symbolic breakpoints for numerical normalization.
 
@@ -220,6 +220,7 @@ class Distribution(Evaluable, ABC):
         Returns:
             Breakpoints in increasing order, or an empty list.
         """
+        del context, observable_name
         return []
 
     def _normalization_integral(

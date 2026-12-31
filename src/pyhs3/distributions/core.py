@@ -908,6 +908,43 @@ class BatchableDistribution(Distribution, ABC):
         return outputs
 
     @classmethod
+    def _family_layout(
+        cls, members: Sequence[Self], context: Context
+    ) -> tuple[str | None, dict[str, list[str]], int]:
+        """Work out how members of one shape stack (see :meth:`_batch_log_expressions_of_one_shape`).
+
+        Returns ``(reason, differing, shared_ndim)``: why the members cannot be
+        batched (``None`` if they can), the input names of each field that
+        differs between members, and the largest ``ndim`` of their shared inputs.
+        """
+        keys = list(members[0]._parameters)  # pylint: disable=protected-access
+        differing: dict[str, list[str]] = {}
+        # Every group has a shared non-scalar input (batch_log_expressions
+        # builds the others member by member), so this ends up >= 2.
+        shared_ndim = 0
+        if not all(_FIELD_KEY.fullmatch(key) for key in keys):
+            return "it has nested fields", differing, shared_ndim
+        for key in keys:
+            names = [m._parameters[key] for m in members]  # pylint: disable=protected-access
+            if len(set(names)) > 1:
+                differing[key] = names
+                continue
+            tensor = context[names[0]]
+            if tensor.ndim == 1 or (
+                tensor.ndim > 1 and not tensor.type.broadcastable[-1]
+            ):
+                reason = f"its shared '{key}' input has no length-1 batch axis"
+                return reason, differing, shared_ndim
+            shared_ndim = max(shared_ndim, tensor.ndim)
+        # A stacked variate has no name in context.normalization_ranges, so
+        # the stand-in would drop the members' ranges from their normalization.
+        ranges, variates = context.normalization_ranges, members[0].variates
+        if any(name in ranges for key in variates for name in differing.get(key, ())):
+            reason = "a variate has a normalization range from the domains"
+            return reason, differing, shared_ndim
+        return None, differing, shared_ndim
+
+    @classmethod
     def _batch_log_expressions_of_one_shape(
         cls, members: Sequence[Self], context: Context
     ) -> dict[str, TensorVar]:
@@ -916,34 +953,7 @@ class BatchableDistribution(Distribution, ABC):
         # their non-scalar inputs, so every member has the same keys, and a
         # field whose input names differ between members is scalar for each.
         first = members[0]
-        keys = list(first._parameters)  # pylint: disable=protected-access
-        reason = None
-        if not all(_FIELD_KEY.fullmatch(key) for key in keys):
-            reason = "it has nested fields"
-        differing: dict[str, list[str]] = {}
-        # Every group has a shared non-scalar input (batch_log_expressions
-        # builds the others member by member), so this ends up >= 2.
-        shared_ndim = 0
-        if reason is None:
-            for key in keys:
-                names = [m._parameters[key] for m in members]  # pylint: disable=protected-access
-                if len(set(names)) == 1:
-                    tensor = context[names[0]]
-                    if tensor.ndim == 1 or (
-                        tensor.ndim > 1 and not tensor.type.broadcastable[-1]
-                    ):
-                        reason = f"its shared '{key}' input has no length-1 batch axis"
-                        break
-                    shared_ndim = max(shared_ndim, tensor.ndim)
-                else:
-                    differing[key] = names
-        # A stacked variate has no name in context.normalization_ranges, so
-        # the stand-in would drop the members' ranges from their normalization.
-        ranges = context.normalization_ranges
-        if reason is None and any(
-            name in ranges for key in first.variates for name in differing.get(key, ())
-        ):
-            reason = "a variate has a normalization range from the domains"
+        reason, differing, shared_ndim = cls._family_layout(members, context)
         if reason is not None:
             for member in members:
                 log.debug(

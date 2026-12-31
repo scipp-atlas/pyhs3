@@ -218,7 +218,7 @@ If your density has kinks but no antiderivative, override
 coordinate of the integrated observable. The model clips scalar points to the
 observable domain and integrates each smooth piece with 96-point
 Gauss-Legendre quadrature; non-scalar points fall back to the unsplit
-64-point rule with a warning (vector scans are tracked in #497). Return an
+64-point rule with a warning (vector scans are tracked in :issue:`497`). Return an
 empty list when ``observable_name`` is not the distribution's own ``x``, or
 when a breakpoint is computed from the observable.
 

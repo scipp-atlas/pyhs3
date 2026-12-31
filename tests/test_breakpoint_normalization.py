@@ -223,15 +223,28 @@ def test_bukin_normalization_worst_cases(params, domain, expected):
     assert _integral(BukinDist, params, domain) == pytest.approx(expected, rel=1e-8)
 
 
-def test_ninety_six_nodes_integrate_exp():
+def test_ninety_six_nodes_integrate_runge():
     """The n argument really switches the quadrature order."""
     x = pt.vector("x")
-    expr = pt.exp(x)
-    integral = gauss_legendre_integral(
-        expr, x, pt.constant(0.0), pt.constant(1.0), n=96
+    expr = 1.0 / (1.0 + 25.0 * x**2)
+    expected = 2.0 * np.arctan(5.0) / 5.0
+    lower, upper = pt.constant(-1.0), pt.constant(1.0)
+
+    fn96 = function(
+        [],
+        gauss_legendre_integral(expr, x, lower, upper, n=96),
+        mode="FAST_COMPILE",
+        on_unused_input="ignore",
     )
-    fn = function([], integral, mode="FAST_COMPILE", on_unused_input="ignore")
-    assert float(fn()) == pytest.approx(np.e - 1.0, rel=1e-12)
+    fn64 = function(
+        [],
+        gauss_legendre_integral(expr, x, lower, upper, n=64),
+        mode="FAST_COMPILE",
+        on_unused_input="ignore",
+    )
+
+    assert float(fn96()) == pytest.approx(expected, rel=1e-13)
+    assert abs(float(fn64()) - expected) > 1e-13 * abs(expected)
 
 
 def test_distribution_without_breakpoints_is_unchanged():
@@ -239,14 +252,18 @@ def test_distribution_without_breakpoints_is_unchanged():
     x = pt.vector("x")
     context = Context(
         parameters={"x": x},
-        observables={"x": (pt.constant(0.0), pt.constant(3.0))},
+        observables={"x": (pt.constant(-1.0), pt.constant(1.0))},
     )
-    dist = GenericDist(name="g", expression="exp(-0.5*x^2)")
+    dist = GenericDist(name="g", expression="1/(1+25*x^2)")
     raw = dist.likelihood(context)
     matching = dist._matching_observables(context)
     actual = dist._normalization_integral_for(raw, context, matching)
     expected = gauss_legendre_integral(
-        raw, context.parameters["x"], pt.constant(0.0), pt.constant(3.0)
+        raw,
+        context.parameters["x"],
+        pt.constant(-1.0),
+        pt.constant(1.0),
+        n=64,
     )
     fa = function([], actual, mode="FAST_COMPILE", on_unused_input="ignore")
     fe = function([], expected, mode="FAST_COMPILE", on_unused_input="ignore")

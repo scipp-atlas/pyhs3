@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from pyhs3 import Workspace
 from pyhs3.distributions import Distributions, GaussianDist
-from pyhs3.exceptions import WorkspaceValidationError, object_label
+from pyhs3.exceptions import WorkspaceValidationError, object_label, object_path
 
 METADATA = {"hs3_version": "0.3"}
 GAUSSIAN = {"name": "g", "type": "gaussian_dist", "x": "x", "mean": "m", "sigma": "s"}
@@ -50,6 +50,18 @@ class TestObjectLabel:
         assert (
             object_label("modifiers", None, "normfactor", index=2)
             == "modifiers[2] (normfactor)"
+        )
+
+
+class TestObjectPath:
+    """A location the document cannot follow is shown as pydantic gives it."""
+
+    def test_position_in_a_value_that_is_no_list(self):
+        assert object_path(("misc", 0), {"misc": 5}) == "misc[0]"
+
+    def test_position_past_the_end_of_a_list(self):
+        assert object_path(("distributions", 3), {"distributions": []}) == (
+            "distributions[3]"
         )
 
 
@@ -181,15 +193,15 @@ class TestPydanticErrorsNameTheObject:
         ):
             Distributions([GAUSSIAN, GAUSSIAN])
 
-    def test_validated_objects_are_named_from_their_fields(self):
-        dists = Distributions([GaussianDist(name="g", x="x", mean="m", sigma="s")])
+    def test_list_mixing_validated_objects_and_mappings(self):
+        gaussian = GaussianDist(name="f", x="x", mean="m", sigma="s")
         with pytest.raises(ValidationError) as excinfo:
             Workspace(
-                metadata=METADATA,
-                distributions=dists,
-                functions=[{"name": "f", "type": "sum", "summands": ["a"], "foo": 1}],
+                metadata=METADATA, distributions=[gaussian, {**GAUSSIAN, "width": 1}]
             )
-        assert messages(excinfo.value) == ["functions['f'] (sum): unknown key 'foo'"]
+        assert messages(excinfo.value) == [
+            "distributions['g'] (gaussian_dist): unknown key 'width'"
+        ]
 
     def test_model_validate_json(self):
         spec = {"metadata": METADATA, "distributions": [{**GAUSSIAN, "width": 1}]}
@@ -211,3 +223,4 @@ class TestPydanticErrorsNameTheObject:
         assert "  1. distributions['g'] (gaussian_dist): unknown key 'width'\n" in str(
             excinfo.value
         )
+

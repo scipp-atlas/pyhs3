@@ -10,8 +10,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from pydantic import (
-    BaseModel,
-    RootModel,
     ValidationError,
     ValidationInfo,
     WrapValidator,
@@ -187,20 +185,16 @@ _ABSENT = object()
 def _child(value: Any, key: str | int) -> Any:
     """The entry of ``value`` at ``key``, or :data:`_ABSENT`.
 
-    ``value`` is part of a document being validated: a mapping or a list as
-    the JSON gives them, or an object already validated, such as a
-    :class:`~pyhs3.collections.NamedCollection`.
+    ``value`` is part of a document being validated, a mapping or a list as
+    the JSON gives them. An object given already validated passes validation
+    unchanged, so no error leads into it, and it is not entered.
     """
-    if isinstance(value, RootModel):
-        value = value.root
     if isinstance(key, int):
         if isinstance(value, Sequence) and not isinstance(value, str):
             return value[key] if 0 <= key < len(value) else _ABSENT
         return _ABSENT
     if isinstance(value, Mapping):
         return value.get(key, _ABSENT)
-    if isinstance(value, BaseModel):
-        return getattr(value, key, _ABSENT)
     return _ABSENT
 
 
@@ -208,11 +202,6 @@ def _string_field(value: Any, key: str) -> str | None:
     """The string ``value`` holds at ``key``, or ``None``."""
     field = _child(value, key)
     return field if isinstance(field, str) else None
-
-
-def _is_object(value: Any) -> bool:
-    """Whether ``value`` is an object of the document, not a number or a list."""
-    return isinstance(value, Mapping | BaseModel) and not isinstance(value, RootModel)
 
 
 def object_path(loc: tuple[str | int, ...], data: Any) -> str:
@@ -240,7 +229,7 @@ def object_path(loc: tuple[str | int, ...], data: Any) -> str:
             continue
         if (
             isinstance(key, int)
-            and _is_object(child)
+            and isinstance(child, Mapping)
             and parts
             and isinstance(parts[-1], str)
         ):

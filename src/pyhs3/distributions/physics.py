@@ -24,7 +24,8 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from pyhs3.base import DecayType, ResolutionModel, balanced_sum
 from pyhs3.context import Context
-from pyhs3.distributions.core import BatchableDistribution, Distribution
+from pyhs3.distributions.batching import BatchableDistribution
+from pyhs3.distributions.core import Distribution
 from pyhs3.typing.aliases import TensorVar
 
 # Lower bound applied to Crystal Ball shape parameters (alpha, n, sigma) inside

@@ -26,13 +26,16 @@ from pytensor.tensor import linalg
 from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.context import Context
+from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import (
-    BatchableDistribution,
     Distribution,
     SampleableDistribution,
-    multidimensional_normalization_error,
 )
-from pyhs3.normalization import substitute_variable
+from pyhs3.normalization import (
+    bound_tensors,
+    multidimensional_normalization_error,
+    substitute_variable,
+)
 from pyhs3.typing.aliases import TensorVar
 
 
@@ -230,7 +233,7 @@ class GaussianDist(SampleableDistribution, BatchableDistribution):
         scale = sigma * math.sqrt(2.0)
 
         # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
-        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
+        lower_t, upper_t = bound_tensors(leaf, lower, upper)
         z_lower = (substitute_variable(view, leaf, lower_t) - mean) / scale
         z_upper = (substitute_variable(view, leaf, upper_t) - mean) / scale
 
@@ -534,7 +537,7 @@ class PoissonDist(SampleableDistribution):
         mean = context[self._parameters["mean"]]
 
         # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
-        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
+        lower_t, upper_t = bound_tensors(leaf, lower, upper)
         k_lo = pt.maximum(pt.ceil(substitute_variable(view, leaf, lower_t)), 0.0)
         k_hi = pt.floor(substitute_variable(view, leaf, upper_t))
         # P(K > k_hi); upstream sf has a NaN d/d(mean) at k_hi = inf, so a

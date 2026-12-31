@@ -56,7 +56,9 @@ Distributions
 ^^^^^^^^^^^^^
 
 Distributions represent probability densities. The abstract base classes live
-in ``src/pyhs3/distributions/core.py``; concrete types are grouped by theme in
+in ``src/pyhs3/distributions/core.py``, except ``BatchableDistribution``, which
+lives with the code that batches a family's members in
+``src/pyhs3/distributions/batching.py``; concrete types are grouped by theme in
 the other modules of ``src/pyhs3/distributions/``, with HistFactory in its own
 subpackage. :doc:`defining_components` describes the methods a distribution
 implements and how they combine into the main and extended likelihood terms.

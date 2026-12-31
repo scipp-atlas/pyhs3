@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 
 import numpy as np
 import pytensor.tensor as pt
@@ -246,8 +247,14 @@ def test_combine_long_exercise_logpdf_evaluation(datadir):
     assert default_logpdf_val > logpdf_val_r20  # r=1.0 closer to optimum than r=2.0
 
 
-def test_workspace_validation_error(tmp_path):
-    """Test that WorkspaceValidationError is raised for invalid workspace JSON."""
+def test_workspace_validation_error(tmp_path, monkeypatch):
+    """Test that WorkspaceValidationError is raised for invalid workspace JSON.
+
+    The failure leaves ``sys.tracebacklimit`` as it was, so later errors
+    in the same process still print their tracebacks.
+    """
+    # Start without a limit; monkeypatch restores the original afterwards.
+    monkeypatch.delattr(sys, "tracebacklimit", raising=False)
     # Create an invalid workspace JSON that will trigger validation errors
     invalid_workspace = {
         # Missing required 'metadata' field
@@ -278,13 +285,10 @@ def test_workspace_validation_error(tmp_path):
     with invalid_json_path.open("w") as f:
         json.dump(invalid_workspace, f)
 
-    # Test with default suppress_traceback=True
     with pytest.raises(WorkspaceValidationError, match="Workspace validation failed"):
         Workspace.load(invalid_json_path)
 
-    # Test with suppress_traceback=False to cover that branch
-    with pytest.raises(WorkspaceValidationError, match="Workspace validation failed"):
-        Workspace.load(invalid_json_path, suppress_traceback=False)
+    assert not hasattr(sys, "tracebacklimit")
 
 
 def test_workspace_validation_error_with_named_fields(tmp_path):

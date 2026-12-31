@@ -1181,7 +1181,6 @@ class Model:
             # Distribution.log_prob_terms; the model owns the channel-dataset
             # pairing and applies event weights and sums over events.
             contrib = self._distribution_objects[dist_name].log_prob_terms(
-                self.distributions,
                 self.log_distributions,
                 self._distribution_objects,
             )
@@ -1189,9 +1188,8 @@ class Model:
             # Sum the per-event log-density over events.  Weighted:
             # Σᵢ wᵢ log f(xᵢ); unweighted: Σᵢ log f(xᵢ).  No /total_weight:
             # that would give an average NLL (wrong scale).  The weighted form
-            # follows RooFit; HS3 does not define the weighted likelihood — see
-            # https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/92
-            # and https://github.com/scipp-atlas/pyhs3/issues/241.
+            # is the HS3 pairing table's (densities raised to the weights), see
+            # https://hep-statistics-serialization-standard.github.io/chapters/2.4_likelihoods/#sec:likelihood-pairings
             if contrib.per_event:
                 log_pdf: TensorVar = (
                     pt.add(*contrib.per_event)

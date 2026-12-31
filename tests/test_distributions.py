@@ -4116,6 +4116,35 @@ class TestBernsteinPolyDist:
         expected = 1.0 * b_0_2 + 2.0 * b_1_2 + 1.5 * b_2_2
         np.testing.assert_allclose(result_val, expected, rtol=1e-6)
 
+    def test_bernstein_poly_high_degree_binomials_float64(self):
+        """Binomial coefficients at degree 15 match the exact integers.
+
+        C(15, 7) = 6435 is not representable through a float32
+        exp(gammaln(...)) round trip, so this pins double precision.
+        """
+        n = 15
+        coefficients = [float(i + 1) for i in range(n + 1)]
+        names = [f"c{i}" for i in range(n + 1)]
+        dist = BernsteinPolyDist(
+            name="bernstein_deg15",
+            x="x",
+            coefficients=names,
+        )
+        x_val = 0.37
+        context = {
+            name: pt.constant(c) for name, c in zip(names, coefficients, strict=True)
+        }
+        context["x"] = pt.constant(x_val)
+        result = dist.expression(Context(context))
+        result_val = function([], result)()
+
+        expected = sum(
+            c * math.comb(n, i) * x_val**i * (1 - x_val) ** (n - i)
+            for i, c in enumerate(coefficients)
+        )
+        assert result.dtype == "float64"
+        np.testing.assert_allclose(result_val, expected, rtol=1e-12)
+
     def test_bernstein_poly_boundary_values(self):
         """Test BernsteinPolyDist at boundary values x=0 and x=1."""
         dist = BernsteinPolyDist(

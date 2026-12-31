@@ -16,7 +16,7 @@ distributions are.
 
 from __future__ import annotations
 
-from typing import Literal, cast
+from typing import ClassVar, Literal, cast
 
 import numpy as np
 import pytensor.tensor as pt
@@ -131,6 +131,8 @@ class CrystalBallDist(Distribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.crystal-ball-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("m",)
 
     type: Literal["crystalball_dist"] = "crystalball_dist"
     alpha: str | float
@@ -286,6 +288,8 @@ class AsymmetricCrystalBallDist(Distribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.double-sided-crystal-ball-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("m",)
 
     type: Literal["crystalball_doublesided_dist"] = "crystalball_doublesided_dist"
     alpha_L: str | float
@@ -602,6 +606,8 @@ class ArgusDist(Distribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.argus-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("mass",)
+
     type: Literal["argus_dist"] = "argus_dist"
     mass: str | float | int
     resonance: str | float | int
@@ -749,6 +755,8 @@ class BukinDist(Distribution):
         I/O exports no key for ``RooBukinPdf``; ``bukin_dist`` is a pyhs3
         extension.
     """
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["bukin_dist"] = "bukin_dist"
     x: str
@@ -1043,6 +1051,8 @@ class RelativisticBreitWignerDist(Distribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.relativistic-breit-wigner-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("mass",)
+
     type: Literal["relativistic_breit_wigner_dist"] = "relativistic_breit_wigner_dist"
     mass: str | float | int
     resonance: str | float | int
@@ -1197,6 +1207,8 @@ class DecayDist(Distribution):
 
     hs3_since = "0.3"
     hs3_ref = "hs3.decay-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("t",)
 
     type: Literal["decay_dist"] = "decay_dist"
     t: str

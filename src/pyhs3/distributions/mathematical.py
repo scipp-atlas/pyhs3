@@ -143,6 +143,8 @@ class PolynomialDist(Distribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.polynomial-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["polynomial_dist"] = "polynomial_dist"
     x: str | float | int
     coefficients: list[str | float | int]
@@ -363,6 +365,8 @@ class BernsteinPolyDist(Distribution):
         negative or zero over parts of the domain — its logarithm is
         undefined/NaN there regardless of which form computes it.
     """
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["bernstein_poly_dist"] = "bernstein_poly_dist"
     x: str | float | int

@@ -89,7 +89,10 @@ class TestGlobalNamespace:
         spec[collection] = [*spec[collection], item]
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"'model' is defined 2 times: as distribution 'model' and as ",
+            match=(
+                r"'model' is defined 2 times: as distributions\['model'\] \(\w+\) "
+                rf"and as {collection}\['model'\]"
+            ),
         ):
             Workspace(**spec)
 
@@ -120,8 +123,8 @@ class TestGlobalNamespace:
         spec["domains"][0]["axes"].append({"name": "mu_shift", "min": 0.0, "max": 1.0})
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"'mu_shift' is defined 2 times: as function 'mu_shift' and as parameter "
-            r"or variable 'mu_shift' \(axis of domain 'dom'\)",
+            match=r"'mu_shift' is defined 2 times: as functions\['mu_shift'\] \(\w+\) and as parameter "
+            r"or variable 'mu_shift' \(axis of domains\['dom'\] \(product_domain\)\)",
         ):
             Workspace(**spec)
 

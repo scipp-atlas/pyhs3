@@ -224,3 +224,132 @@ class TestPydanticErrorsNameTheObject:
             excinfo.value
         )
 
+
+def reference_spec(**overrides: object) -> dict:
+    """A document with a Gaussian ``g``, a likelihood ``L`` and an analysis ``A``."""
+    spec: dict = {
+        "metadata": METADATA,
+        "distributions": [GAUSSIAN],
+        "data": [{"name": "obs", "type": "point", "value": 1.0}],
+        "likelihoods": [{"name": "L", "distributions": ["g"], "data": ["obs"]}],
+        "domains": [
+            {
+                "name": "d",
+                "type": "product_domain",
+                "axes": [
+                    {"name": "x", "min": -5.0, "max": 5.0},
+                    {"name": "m", "min": -5.0, "max": 5.0},
+                    {"name": "s", "min": 0.1, "max": 5.0},
+                ],
+            }
+        ],
+        "parameter_points": [
+            {
+                "name": "init",
+                "parameters": [
+                    {"name": "x", "value": 0.0},
+                    {"name": "m", "value": 0.0},
+                    {"name": "s", "value": 1.0},
+                ],
+            }
+        ],
+        "analyses": [
+            {"name": "A", "likelihood": "L", "domains": ["d"], "init": "init"}
+        ],
+    }
+    spec.update(overrides)
+    return spec
+
+
+class TestReferenceChecksNameTheObject:
+    """The checks a workspace runs after pydantic name objects the same way."""
+
+    def test_likelihood_references_unknown_distribution(self):
+        spec = reference_spec(
+            likelihoods=[{"name": "L", "distributions": ["nope"], "data": ["obs"]}]
+        )
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=re.escape("likelihoods['L']: references unknown distribution 'nope'"),
+        ):
+            Workspace(**spec)
+
+    def test_analysis_references_unknown_likelihood(self):
+        spec = reference_spec(
+            analyses=[{"name": "A", "likelihood": "nope", "domains": ["d"]}]
+        )
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=re.escape("analyses['A']: references unknown likelihood 'nope'"),
+        ):
+            Workspace(**spec)
+
+    def test_combined_dist_references_unknown_distribution(self):
+        combined = {
+            "name": "c",
+            "type": "combined_dist",
+            "columns": [],
+            "components": [{"key": [], "dist": "nope"}],
+        }
+        spec = reference_spec(distributions=[GAUSSIAN, combined])
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=re.escape(
+                "distributions['c'] (combined_dist): references unknown distribution 'nope'"
+            ),
+        ):
+            Workspace(**spec)
+
+    def test_global_namespace_clash(self):
+        spec = reference_spec(
+            functions=[{"name": "g", "type": "sum", "summands": ["m"]}]
+        )
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=re.escape(
+                "'g' is defined 2 times: as distributions['g'] (gaussian_dist) "
+                "and as functions['g'] (sum)"
+            ),
+        ):
+            Workspace(**spec)
+
+    def test_modifier_names_unknown_constraint(self):
+        modifier = {
+            "name": "alpha",
+            "type": "normsys",
+            "parameters": ["alpha"],
+            "constraints": ["nope"],
+            "interpolation": {"type": "mult", "in": "exp", "out": None},
+            "data": {"hi": 1.1, "lo": 0.9},
+        }
+        spec = reference_spec(distributions=[GAUSSIAN, histfactory(modifier)])
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=re.escape(
+                "distributions['h'] (histfactory_dist) > samples['s1'] > "
+                "modifiers['alpha'] (normsys): names unknown constraint "
+                "distribution 'nope'"
+            ),
+        ):
+            Workspace(**spec)
+
+    def test_model_of_analysis_with_unknown_init(self):
+        ws = Workspace(**reference_spec())
+        ws.analyses["A"].init = "nope"
+        with pytest.raises(
+            ValueError,
+            match=re.escape("analyses['A']: references unknown parameter set 'nope'"),
+        ):
+            ws.model("A")
+
+    def test_model_of_analysis_with_missing_initial_value(self):
+        spec = reference_spec()
+        spec["parameter_points"][0]["parameters"].pop()
+        ws = Workspace(**spec)
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=re.escape(
+                "analyses['A']: 1 free parameter(s) with no starting value"
+            ),
+        ):
+            ws.model("A")

@@ -7,6 +7,8 @@ covering branches in core.py model_post_init.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -189,8 +191,8 @@ class TestWorkspaceFKResolutionWithNoneCollections:
         """Test error when analysis references likelihood but likelihoods=None."""
         with pytest.raises(
             WorkspaceValidationError,
-            match=(
-                "Analysis 'ana1' references unknown likelihood 'lk1'; "
+            match=re.escape(
+                "analyses['ana1']: references unknown likelihood 'lk1'; "
                 "the workspace lists no likelihoods"
             ),
         ):
@@ -648,7 +650,7 @@ class TestDataDomainRange:
             Workspace(**spec)
         assert str(excinfo.value) == (
             "Workspace has unresolved references:\n"
-            "  - Analysis 'A0' references unknown likelihood 'L_missing'; "
+            "  - analyses['A0']: references unknown likelihood 'L_missing'; "
             "the workspace lists the likelihoods 'L'"
         )
 
@@ -863,7 +865,7 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
         likelihood = Likelihood(name="L", distributions=["g"], data=["missing"])
         with pytest.raises(
             WorkspaceValidationError,
-            match="Likelihood 'L' references unknown data 'missing'",
+            match=re.escape("likelihoods['L']: references unknown data 'missing'"),
         ):
             Workspace(**{**self._doc(0.5), "likelihoods": [likelihood], "analyses": []})
         assert likelihood.distributions == ["g"]
@@ -877,7 +879,7 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
             Workspace(**{**self._doc(0.5), "likelihoods": [likelihood], "analyses": []})
         assert str(excinfo.value) == (
             "Workspace has unresolved references:\n"
-            "  - Likelihood 'L' references unknown distribution 'g_other'"
+            "  - likelihoods['L']: references unknown distribution 'g_other'"
         )
 
     def test_caller_analysis_unchanged(self):

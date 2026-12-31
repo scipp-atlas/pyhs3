@@ -287,6 +287,8 @@ class UniformDist(Distribution):
     Note:
         The bounds are derived from the observable domain, not from distribution
         parameters, matching both the HS3 specification and ROOT's RooUniform.
+        An ``x`` without a data axis takes its range from the analysis domain
+        (HS3 v0.3 section 2.1, "Normalization range").
         A variable with no domain/observable bounds has no well-defined uniform
         density, so :meth:`likelihood` and :meth:`log_likelihood` raise
         ``ValueError`` naming that variable rather than returning a wrong density.
@@ -294,6 +296,8 @@ class UniformDist(Distribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.uniform-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["uniform_dist"] = "uniform_dist"
     x: str

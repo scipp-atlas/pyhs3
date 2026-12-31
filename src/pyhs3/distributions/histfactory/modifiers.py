@@ -13,9 +13,12 @@ from pydantic import (
     Field,
     PrivateAttr,
     RootModel,
+    ValidationInfo,
+    field_validator,
     model_validator,
 )
 from pytensor.configdefaults import config
+from pytensor.graph.traversal import ancestors
 
 from pyhs3.base import HasDependencies
 from pyhs3.collections import OptionallyNamedModel
@@ -462,13 +465,85 @@ class StatErrorModifier(ParametersModifier):
     type: Literal["staterror"] = "staterror"
 
 
+class CustomModifier(Modifier):
+    """Scales the sample by the value of a function of the workspace.
+
+    HS3 v0.3: "A ``custom`` modifier is a multiplicative modifier that scales
+    the sample with the value of an arbitrary function f defined in the
+    top-level component ``functions``. The ``name`` of the modifier is the
+    name of f. If f depends on the observables, it acts as a shape factor,
+    otherwise as a normalization factor. Its parameters are the parameters of
+    f; the components ``parameters``, ``data`` and ``constraints`` are not
+    used for this type." Only the normalization factor is supported: a
+    function of the observables raises :class:`NotImplementedError`.
+    """
+
+    hs3_since = "0.3"
+
+    type: Literal["custom"] = "custom"
+    # Required here, unlike for the other types: it names the function.
+    name: str
+    # The function's parameters are the modifier's, so the document gives
+    # neither parameters nor constraints; either key is rejected.
+    parameters: list[str] = Field(default_factory=list, exclude=True, frozen=True)
+    constraints: None = Field(default=None, exclude=True, frozen=True)
+    application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
+
+    @field_validator("parameters", "constraints", mode="before")
+    @classmethod
+    def _reject_unused_keys(cls, _value: Any, info: ValidationInfo) -> Any:
+        msg = (
+            f"a custom modifier gives {info.field_name}, which HS3 does not use "
+            "for this type: its parameters are those of its function"
+        )
+        raise ValueError(msg)
+
+    @property
+    def dependencies(self) -> set[str]:
+        """The function this modifier scales its sample by."""
+        return {self.name}
+
+    def expression(self, context: Context) -> TensorVar:
+        """Return the function's value, the factor of the sample.
+
+        Raises:
+            NotImplementedError: If the function depends on an observable,
+                the shape-factor case of HS3.
+        """
+        value = context[self.name]
+        graph = set(ancestors([value]))
+        leaves = context.parameters
+        observables = sorted(
+            name
+            for name in context.observables
+            if name in leaves and leaves[name] in graph
+        )
+        if observables:
+            msg = (
+                f"custom modifier {self.name!r} depends on the observable "
+                f"{', '.join(observables)}; pyhs3 supports custom modifiers "
+                "whose function scales the whole sample only"
+            )
+            raise NotImplementedError(msg)
+        return value
+
+    def apply(self, context: Context, rates: TensorVar) -> TensorVar:
+        """Scale ``rates``, shape (B,), by the function's value."""
+        return cast("TensorVar", rates * self.expression(context))
+
+    def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
+        """Register the function as a factor of the sample."""
+        kernel.add_normfactor(sample, self.name)
+
+
 # Discriminated union of all modifier types.
 ModifierType = Annotated[
     NormFactorModifier
     | NormSysModifier
     | HistoSysModifier
     | ShapeFactorModifier
-    | StatErrorModifier,
+    | StatErrorModifier
+    | CustomModifier,
     Field(discriminator="type"),
     custom_error_msg(
         {

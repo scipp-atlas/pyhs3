@@ -30,7 +30,32 @@ class Function(Evaluable, ABC):
 
     Inherits parameter processing functionality from Evaluable.
     Subclasses must implement _expression() to define computation logic.
+
+    A function that is a density, and so may stand in for a distribution (e.g.
+    as a summand of a ``mixture_model``), overrides
+    :meth:`log_density_expression` to give its log in closed form.
     """
+
+    def log_density_expression(self, context: Context) -> TensorVar | None:
+        """
+        The log of :meth:`~pyhs3.base.Evaluable.expression`, in closed form.
+
+        The model builder registers it with
+        :meth:`~pyhs3.context.Context.add_log_density`, so that composite
+        distributions read it through :meth:`~pyhs3.context.Context.log_density`
+        instead of ``pt.log`` of the function's value, which is ``-inf``
+        wherever that value underflows to 0.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+
+        Returns:
+            TensorVar | None: The log, with the shape of the function's
+            expression; ``None`` for a function without one in closed form,
+            which leaves ``Context.log_density`` to take ``pt.log`` of the
+            function's value.
+        """
+        del context
 
 
 class BatchableFunction(Function, ABC):

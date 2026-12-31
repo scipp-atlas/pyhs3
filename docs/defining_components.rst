@@ -128,6 +128,13 @@ a Pydantic validator:
     >>> sorted(norm.parameters)
     ['a', 'constant_norm_factors[1]']
 
+If your function is a density that can stand in for a distribution, for
+example as a summand of a ``mixture_dist``, and its log has a closed form,
+also override
+:meth:`~pyhs3.functions.Function.log_density_expression`. Composite
+distributions read that log instead of the log of ``expression()``, which
+underflows to ``-inf`` far from the mode.
+
 .. diataxis: how-to
 .. status: implemented
 

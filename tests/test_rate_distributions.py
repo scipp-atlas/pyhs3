@@ -115,7 +115,7 @@ class TestRateExtendedDist:
             "ppp": dist.log_expression(context),
             "model": pt.log(context["model"]),
         }
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([dist]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([dist]))
 
         assert len(terms.channel) == 1
         per_event = pt.add(*terms.per_event)
@@ -131,7 +131,7 @@ class TestRateExtendedDist:
         """The terms read the rate the expression's build records."""
         dist = RateExtendedDist(**self.config)
         with pytest.raises(RuntimeError, match="log_expression"):
-            dist.log_prob_terms({}, {}, Distributions([dist]))
+            dist.log_prob_terms({}, Distributions([dist]))
 
 
 class TestRateDensityDist:
@@ -200,7 +200,7 @@ class TestRateDensityDist:
         context, x, a, tau = self._context()
         dist = RateDensityDist(**self.config)
         log_expressions = {"ppp": dist.log_expression(context)}
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([dist]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([dist]))
 
         assert len(terms.per_event) == 1
         assert len(terms.channel) == 1
@@ -218,7 +218,7 @@ class TestRateDensityDist:
         """The terms read the rate and log density the expression's build records."""
         dist = RateDensityDist(**self.config)
         with pytest.raises(RuntimeError, match="log_expression"):
-            dist.log_prob_terms({}, {}, Distributions([dist]))
+            dist.log_prob_terms({}, Distributions([dist]))
 
     def test_without_range_the_rate_is_undefined(self):
         """Without a range for ``x``, the integral of f has no bounds to be taken over."""
@@ -226,7 +226,7 @@ class TestRateDensityDist:
         dist = RateDensityDist(**self.config)
         dist.log_expression(context)
         with pytest.raises(ValueError, match="range"):
-            dist.log_prob_terms({}, {}, Distributions([dist]))
+            dist.log_prob_terms({}, Distributions([dist]))
 
     def test_rebuild_without_range_forgets_the_rate(self):
         """A later build without a range does not reuse the rate of an earlier one."""
@@ -234,4 +234,4 @@ class TestRateDensityDist:
         dist.log_expression(self._context()[0])
         dist.log_expression(self._context(observables=False)[0])
         with pytest.raises(ValueError, match="range"):
-            dist.log_prob_terms({}, {}, Distributions([dist]))
+            dist.log_prob_terms({}, Distributions([dist]))

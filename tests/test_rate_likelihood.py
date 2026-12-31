@@ -199,9 +199,7 @@ class TestRateExtendedLikelihood:
     def test_rate_is_fitted_to_the_number_of_events(self):
         """The rate that minimizes the NLL at fixed shape is the number of events."""
         nll = _nll(_extended_workspace())
-        values = [
-            _value(nll, {"c": 0.6, "nsig": nsig}) for nsig in (5.0, 6.0, 7.0)
-        ]
+        values = [_value(nll, {"c": 0.6, "nsig": nsig}) for nsig in (5.0, 6.0, 7.0)]
         assert values[1] < values[0]
         assert values[1] < values[2]
 

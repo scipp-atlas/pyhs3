@@ -1050,11 +1050,10 @@ class RateExtendedDist(Distribution):
         self._cached_rate = context[self._parameters["rate"]]
         return context.log_density(self.dist)
 
-    def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
+    def log_prob_terms(
         self,
-        expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
-        distributions: Distributions,
+        _distributions: Distributions,
     ) -> LogProbTerms:
         r"""
         The Poisson point process's contribution to the log-likelihood.
@@ -1199,11 +1198,10 @@ class RateDensityDist(Distribution):
         self._cached_rate = rate
         return cast(TensorVar, pt.log(rate))
 
-    def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
+    def log_prob_terms(
         self,
-        expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
-        distributions: Distributions,
+        _distributions: Distributions,
     ) -> LogProbTerms:
         r"""
         The Poisson point process's contribution to the log-likelihood.
@@ -1233,6 +1231,9 @@ class RateDensityDist(Distribution):
             ValueError: If ``x`` had no range when it was built, so the global
                 rate is not defined.
         """
+        # The per-entry term is log f(x), recorded by the build; log m(x) in
+        # log_expressions would bring ln(lambda) into the graph.
+        del log_expressions
         if self._cached_log_density is None:
             msg = (
                 f"log_prob_terms for '{self.name}' requires log_expression() to "

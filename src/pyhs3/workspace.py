@@ -288,8 +288,11 @@ class Workspace(BaseModel):
         count = len(errors)
         self._resolve_combined_components(errors)
         self._resolve_resolution_models(errors)
-        self._check_underlying_distributions_unshared(errors)
-        referenced_names = self._reference_walk()
+        # One list of components for the whole pass: collecting it reads the
+        # internal nodes of every distribution that holds some.
+        components = self._components()
+        self._check_underlying_distributions_unshared(components, errors)
+        referenced_names = self._reference_walk(components)
         try:
             self._validate_selection_columns()
             for dist in self.distributions or []:
@@ -476,7 +479,9 @@ class Workspace(BaseModel):
         for likelihood in likelihoods:
             self._check_constraints_listed_once(likelihood, named, referenced_names)
 
-    def _reference_walk(self) -> ReferencedNames:
+    def _reference_walk(
+        self, components: list[Evaluable] | None = None
+    ) -> ReferencedNames:
         """:meth:`_referenced_names` over the components of the workspace as it is.
 
         Builds the map from name to component once, for every walk of one
@@ -484,10 +489,13 @@ class Workspace(BaseModel):
         the distributions, and the distributions a component holds as
         internal nodes, such as the factors of an ``array_dist``. The
         workspace can be edited in place, so an operation builds its own
-        walk and does not keep it.
+        walk and does not keep it. A pass that collected the components
+        already (:meth:`_components`) passes them in.
         """
-        components = {component.name: component for component in self._components()}
-        return partial(self._referenced_names, components)
+        if components is None:
+            components = self._components()
+        by_name = {component.name: component for component in components}
+        return partial(self._referenced_names, by_name)
 
     def _components(self) -> list[Evaluable]:
         """The functions, the distributions, and the distributions they hold as internal nodes."""
@@ -504,7 +512,9 @@ class Workspace(BaseModel):
             ),
         ]
 
-    def _check_underlying_distributions_unshared(self, errors: list[str]) -> None:
+    def _check_underlying_distributions_unshared(
+        self, components: list[Evaluable], errors: list[str]
+    ) -> None:
         """Require each Poisson point process to be the only reference to its underlying distribution.
 
         HS3 v0.3, Poisson point process
@@ -513,9 +523,9 @@ class Workspace(BaseModel):
         be referred to from other components of the statistical model." A
         function or distribution refers to it through one of its fields, a
         likelihood by listing it in ``distributions`` or
-        ``aux_distributions``.
+        ``aux_distributions``. ``components`` are those of
+        :meth:`_components`.
         """
-        components = self._components()
         for dist in self.distributions or []:
             if not isinstance(dist, RateExtendedDist):
                 continue

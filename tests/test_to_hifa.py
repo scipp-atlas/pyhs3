@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from pyhs3 import Workspace, from_hifa, hifa_modifier_settings, to_hifa
+from pyhs3.exceptions import WorkspaceValidationError
 
 MU = {"name": "mu", "type": "normfactor", "data": None}
 NORMSYS = {"name": "bkg_norm", "type": "normsys", "data": {"hi": 1.1, "lo": 0.9}}
@@ -1229,7 +1230,22 @@ class TestParameterSet:
         ):
             convert(hs3, parameter_set="categorical")
 
-    def test_bounds_intersect_over_the_analysis_domains(self):
+    def test_bounds_of_a_parameter_in_several_domains(self):
+        hs3 = hs3_of(make_spec())
+        axis(hs3, "mu")["max"] = 3.0
+        hs3["domains"].append(
+            {
+                "name": "again",
+                "type": "product_domain",
+                "axes": [{"name": "mu", "min": 0.0, "max": 3.0}],
+            }
+        )
+        hs3["analyses"][0]["domains"].append("again")
+        assert config(convert(hs3))["parameters"] == [
+            {"name": "mu", "bounds": [[0.0, 3.0]]}
+        ]
+
+    def test_domains_giving_a_parameter_different_axes_raise(self):
         hs3 = hs3_of(make_spec())
         hs3["domains"].append(
             {
@@ -1239,9 +1255,10 @@ class TestParameterSet:
             }
         )
         hs3["analyses"][0]["domains"].append("narrow")
-        assert config(convert(hs3))["parameters"] == [
-            {"name": "mu", "bounds": [[0.0, 3.0]]}
-        ]
+        with pytest.raises(
+            WorkspaceValidationError, match=r"parameter 'mu' different axes"
+        ):
+            convert(hs3)
 
     def test_open_bound_raises(self):
         hs3 = hs3_of(make_spec())

@@ -41,8 +41,6 @@ from pyhs3.distributions.basic import (
     UniformDist,
 )
 from pyhs3.distributions.cms import (
-    FastVerticalInterpHistPdf2D2Dist,
-    FastVerticalInterpHistPdf2Dist,
     GGZZBackgroundDist,
     QQZZBackgroundDist,
 )
@@ -1023,8 +1021,8 @@ class TestBernsteinPolyDistLogLikelihood:
 # --------------------------------------------------------------------------
 # Phase 3.5 of #254: analytic log_likelihood() on the CMS ggZZ/qqZZ background
 # distributions (products of a power-law and an exponential decay, so the log
-# is a clean sum). The CMS FastVerticalInterp placeholders stay on the base
-# pt.log(likelihood()) fallback (see class docstrings for why).
+# is a clean sum). The CMS FastVerticalInterp morphs are not implemented and
+# raise on likelihood() (see class docstrings).
 # --------------------------------------------------------------------------
 
 
@@ -1120,31 +1118,6 @@ class TestQQZZBackgroundLogLikelihood:
         assert math.isfinite(log_val)
         expected = math.log(a1) + a3 * math.log(m4l + a2) - a4 * m4l
         assert log_val == pytest.approx(expected, rel=1e-10)
-
-
-class TestFastVerticalInterpPlaceholdersUseBaseDefault:
-    """The FastVerticalInterp morphs are simplified placeholders (per their
-    docstrings) with no analytic log form; both stay on the base
-    pt.log(likelihood()) fallback until a real morphing implementation lands.
-    """
-
-    def test_fastverticalinterphistpdf2_matches_base_default(self):
-        dist = FastVerticalInterpHistPdf2Dist(
-            name="fvh2", x="x", coefList=["coef0", "coef1"]
-        )
-        context = Context({"x": _c(1.0), "coef0": _c(0.2), "coef1": _c(-0.3)})
-        log_val = float(pytensor.function([], dist.log_likelihood(context))())
-        prob_val = float(pytensor.function([], dist.likelihood(context))())
-        assert log_val == pytest.approx(np.log(prob_val), rel=1e-12)
-
-    def test_fastverticalinterphistpdf2d2_matches_base_default(self):
-        dist = FastVerticalInterpHistPdf2D2Dist(
-            name="fvh2d2", x="x", y="y", coefList=["coef0"]
-        )
-        context = Context({"x": _c(1.0), "y": _c(2.0), "coef0": _c(0.4)})
-        log_val = float(pytensor.function([], dist.log_likelihood(context))())
-        prob_val = float(pytensor.function([], dist.likelihood(context))())
-        assert log_val == pytest.approx(np.log(prob_val), rel=1e-12)
 
 
 # --------------------------------------------------------------------------

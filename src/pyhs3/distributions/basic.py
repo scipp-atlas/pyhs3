@@ -21,10 +21,16 @@ import pytensor_distributions.lognormal as LogNormal
 import pytensor_distributions.normal as Normal
 import pytensor_distributions.poisson as Poisson
 import pytensor_distributions.uniform as Uniform
-from pydantic import PrivateAttr
+from pydantic import Field, PrivateAttr, model_validator
+from pytensor.tensor import linalg
+from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.context import Context
-from pyhs3.distributions.core import Distribution, SampleableDistribution
+from pyhs3.distributions.core import (
+    Distribution,
+    SampleableDistribution,
+    multidimensional_normalization_error,
+)
 from pyhs3.normalization import substitute_variable
 from pyhs3.typing.aliases import TensorVar
 
@@ -378,6 +384,8 @@ class PoissonDist(SampleableDistribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.dist:poisson"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["poisson_dist"] = "poisson_dist"
     mean: str | float | int
     x: str | float | int
@@ -587,6 +595,8 @@ class ExponentialDist(Distribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.exponential-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["exponential_dist"] = "exponential_dist"
     x: str | float | int
     c: str | float | int
@@ -669,6 +679,8 @@ class LogNormalDist(SampleableDistribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.log-normal-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["lognormal_dist"] = "lognormal_dist"
     x: str | float | int
@@ -930,6 +942,8 @@ class LandauDist(Distribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.landau-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["landau_dist"] = "landau_dist"
     x: str | float | int
     mu: str | float | int
@@ -1009,6 +1023,8 @@ class GenNormalDist(Distribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.generalized-normal-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["generalized_normal_dist"] = "generalized_normal_dist"
     x: str | float | int
@@ -1137,6 +1153,235 @@ class GenNormalDist(Distribution):
         )
 
 
+class MultivariateNormalDist(Distribution):
+    r"""
+    Multivariate normal (Gaussian) probability distribution.
+
+    The density of the :math:`k` variates :math:`\mathbf{x}` is
+
+    .. math::
+
+        f(\mathbf{x}; \boldsymbol\mu, \boldsymbol\Sigma) =
+        \frac{1}{\sqrt{(2\pi)^k \det\boldsymbol\Sigma}}
+        \exp\left(-\frac{1}{2}(\mathbf{x}-\boldsymbol\mu)^{\mathsf{T}}
+        \boldsymbol\Sigma^{-1}(\mathbf{x}-\boldsymbol\mu)\right)
+
+    with a symmetric, positive-definite :math:`k \times k` covariance matrix
+    :math:`\boldsymbol\Sigma`.
+
+    Every entry of ``x``, ``mean`` and ``covariances`` is a parameter name or a
+    number. ``covariances`` must be symmetric entry by entry: entry
+    :math:`(i, j)` and entry :math:`(j, i)` are the same number or the same
+    name, and only the lower triangle enters the density. A numeric
+    ``covariances`` must be positive-definite. One whose entries come from
+    parameters is checked only when evaluated: where it is not
+    positive-definite, the log density is NaN.
+
+    The density is normalized over :math:`\mathbb{R}^k`, which is the
+    normalization when no variate has a bounded range. A variate with a
+    bounded range (a data axis with a finite ``min`` or ``max``, or a range
+    from the analysis domains) needs normalization over a box, which has no
+    closed form for a correlated :math:`\boldsymbol\Sigma`; pyhs3 then raises
+    the ``NotImplementedError`` of multi-dimensional normalization
+    (`#214 <https://github.com/scipp-atlas/pyhs3/issues/214>`_). ROOT's
+    ``RooMultiVarGaussian`` ignores the variables' ranges and normalizes over
+    :math:`\mathbb{R}^k` in that case.
+
+    Parameters:
+        x (list[str | float]): The :math:`k` variates :math:`\mathbf{x}`.
+        mean (list[str | float]): The :math:`k` means :math:`\boldsymbol\mu`.
+        covariances (list[list[str | float]]): The :math:`k` rows of
+            :math:`\boldsymbol\Sigma`, each of length :math:`k`.
+
+    ROOT Reference:
+        :root:`RooMultiVarGaussian`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.multivariate-normal-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
+    type: Literal["multivariate_normal_dist"] = "multivariate_normal_dist"
+    x: list[str | float | int] = Field(min_length=1)
+    mean: list[str | float | int]
+    covariances: list[list[str | float | int]] = Field(
+        json_schema_extra={"preprocess": False}
+    )
+
+    @model_validator(mode="after")
+    def _register_covariances(self) -> MultivariateNormalDist:
+        """Check the shapes and symmetry of the fields; register the lower triangle of ``covariances``."""
+        k = len(self.x)
+        if len(self.mean) != k:
+            msg = f"mean has {len(self.mean)} entries, but x has {k}"
+            raise ValueError(msg)
+        if len(self.covariances) != k or any(len(row) != k for row in self.covariances):
+            msg = f"covariances must be {k} rows of {k} entries, one per variate"
+            raise ValueError(msg)
+        for i in range(k):
+            for j in range(i):
+                if self.covariances[i][j] != self.covariances[j][i]:
+                    msg = (
+                        f"covariances must be symmetric: entry ({i}, {j}) is "
+                        f"{self.covariances[i][j]!r} but entry ({j}, {i}) is "
+                        f"{self.covariances[j][i]!r}"
+                    )
+                    raise ValueError(msg)
+        if not any(isinstance(v, str) for row in self.covariances for v in row):
+            try:
+                np.linalg.cholesky(np.array(self.covariances, dtype=np.float64))
+            except np.linalg.LinAlgError:
+                msg = "covariances must be positive-definite"
+                raise ValueError(msg) from None
+        # Only the lower triangle enters the density; the upper one equals it.
+        for i in range(k):
+            for j in range(i + 1):
+                key = f"covariances[{i}][{j}]"
+                value = self.covariances[i][j]
+                if isinstance(value, str):
+                    self._parameters[key] = value
+                    continue
+                constant_name = f"constant_{self.name}_{key}"
+                self._parameters[key] = constant_name
+                self._constants_values[constant_name] = value
+        return self
+
+    def likelihood(self, context: Context) -> TensorVar:
+        """
+        Builds a symbolic expression for the multivariate normal PDF.
+
+        Args:
+            context (dict): Mapping of names to pytensor variables.
+
+        Returns:
+            pytensor.tensor.variable.TensorVariable: The exponential of :meth:`log_likelihood`.
+        """
+        return cast(TensorVar, pt.exp(self.log_likelihood(context)))
+
+    def log_likelihood(self, context: Context) -> TensorVar:
+        r"""
+        Builds a symbolic expression for the multivariate normal log-PDF.
+
+        With the Cholesky factor :math:`\boldsymbol\Sigma = LL^{\mathsf{T}}`
+        and :math:`\mathbf{z}` the solution of the triangular system
+        :math:`L\mathbf{z} = \mathbf{x} - \boldsymbol\mu`,
+
+        .. math::
+
+            \log f = -\frac{1}{2}\mathbf{z}^{\mathsf{T}}\mathbf{z}
+            - \sum_i \log L_{ii} - \frac{k}{2}\log(2\pi),
+
+        so no inverse or determinant of :math:`\boldsymbol\Sigma` is formed.
+
+        Shapes: each variate, mean and covariance entry broadcasts against
+        the others, e.g. an observable's ``(N, 1)`` view of N events against a
+        parameter batch's ``(1, M)`` view. The residuals are stacked on a last
+        axis of length k, shape ``S + (k,)``, and :math:`\boldsymbol\Sigma`
+        on two, shape ``B + (k, k)``; the Cholesky factor and triangular
+        solve act on those last axes and broadcast ``S`` against ``B``. The
+        result has the broadcast shape of ``S`` and ``B``: a scalar for scalar
+        inputs, ``(N, 1)`` for observables, ``(N, M)`` with a batch.
+
+        Args:
+            context (dict): Mapping of names to pytensor variables.
+
+        Returns:
+            pytensor.tensor.variable.TensorVariable: Symbolic representation of the
+            multivariate normal log-PDF.
+        """
+        k = len(self.x)
+        x = self.get_parameter_list(context, "x")
+        mean = self.get_parameter_list(context, "mean")
+        # S + (k,)
+        residuals = pt.stack(
+            pt.broadcast_arrays(*(xi - mi for xi, mi in zip(x, mean, strict=True))),
+            axis=-1,
+        )
+        entries = [
+            [
+                context[self._parameters[f"covariances[{max(i, j)}][{min(i, j)}]"]]
+                for j in range(k)
+            ]
+            for i in range(k)
+        ]
+        flat = pt.broadcast_arrays(*(entry for row in entries for entry in row))
+        # B + (k, k)
+        covariance = pt.stack(
+            [pt.stack(flat[i * k : (i + 1) * k], axis=-1) for i in range(k)], axis=-2
+        )
+        # NaN, not an exception, where the covariance is not positive-definite.
+        lower = linalg.cholesky(covariance, lower=True, on_error="nan")
+        z = linalg.solve_triangular(lower, residuals, lower=True, b_ndim=1)
+        log_det_half = pt.sum(pt.log(pt.diagonal(lower, axis1=-2, axis2=-1)), axis=-1)
+        return cast(
+            TensorVar,
+            -0.5 * pt.sum(z**2, axis=-1)
+            - log_det_half
+            - 0.5 * k * math.log(2.0 * math.pi),
+        )
+
+    def _closed_form_normalization(
+        self, matching: list[tuple[str, TensorVar, TensorVar]]
+    ) -> None:
+        """Require that the closed-form density is normalized over ``matching``.
+
+        It is when every matching name is a variate whose range is the whole
+        real line, given by constant infinite bounds.
+
+        Args:
+            matching: (name, lower, upper), as returned by _matching_observables().
+
+        Raises:
+            NotImplementedError: If a variate has a bounded range, or an
+                observable reaches the density through another field, so the
+                normalization is multi-dimensional.
+        """
+        variates = set(self.variate_names())
+        if not all(
+            name in variates
+            and isinstance(lower, TensorConstant)
+            and isinstance(upper, TensorConstant)
+            and np.all(np.isneginf(lower.data))
+            and np.all(np.isposinf(upper.data))
+            for name, lower, upper in matching
+        ):
+            raise multidimensional_normalization_error(
+                [name for name, _, _ in matching]
+            )
+
+    def _normalization_integral_for(
+        self,
+        raw: TensorVar,
+        context: Context,
+        matching: list[tuple[str, TensorVar, TensorVar]],
+    ) -> TensorVar:
+        """1, the integral of the closed-form density over the real line in every variate.
+
+        Raises:
+            NotImplementedError: Where the normalization is multi-dimensional
+                (see ``_closed_form_normalization``).
+        """
+        del raw, context
+        self._closed_form_normalization(matching)
+        return cast(TensorVar, pt.constant(1.0, dtype="float64"))
+
+    def _log_normalization_integral_for(
+        self,
+        context: Context,
+        matching: list[tuple[str, TensorVar, TensorVar]],
+    ) -> TensorVar:
+        """0, the log of :meth:`_normalization_integral_for`.
+
+        Raises:
+            NotImplementedError: Where the normalization is multi-dimensional
+                (see ``_closed_form_normalization``).
+        """
+        del context
+        self._closed_form_normalization(matching)
+        return cast(TensorVar, pt.constant(0.0, dtype="float64"))
+
+
 # Registry of basic distributions
 distributions: dict[str, type[Distribution]] = {
     "gaussian_dist": GaussianDist,
@@ -1148,6 +1393,7 @@ distributions: dict[str, type[Distribution]] = {
     "lognormal_dist": LogNormalDist,
     "generalized_normal_dist": GenNormalDist,
     "landau_dist": LandauDist,
+    "multivariate_normal_dist": MultivariateNormalDist,
 }
 
 # Define what should be exported from this module
@@ -1157,6 +1403,7 @@ __all__ = [
     "GenNormalDist",
     "LandauDist",
     "LogNormalDist",
+    "MultivariateNormalDist",
     "NormalDist",
     "PoissonContinuousDist",
     "PoissonDist",

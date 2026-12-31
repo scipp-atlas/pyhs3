@@ -469,7 +469,7 @@ class TestPathChoice:
             nbins=2,
         )
         _, context = scalar_context(dist)
-        chosen = dist._compute_expected_rates(context, 2)
+        chosen = dist._compute_expected_rates(context)
         vectorised = dist._compute_expected_rates_vectorised(context)
         assert equal_computations([chosen], [vectorised])
 
@@ -489,7 +489,7 @@ class TestPathChoice:
         context = Context(
             parameters={"mu": pt.dvector("mu"), "alpha": pt.dscalar("alpha")}
         )
-        chosen = dist._compute_expected_rates(context, 2)
+        chosen = dist._compute_expected_rates(context)
         per_entry = dist._compute_expected_rates_per_entry(context, 2)
         assert equal_computations([chosen], [per_entry])
 

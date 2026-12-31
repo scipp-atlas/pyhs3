@@ -429,6 +429,41 @@ class TestElementwiseMinMax:
         assert np.isclose(f(5.0, 0.0), 2.0)
 
 
+class TestLambdifyCache:
+    """``sympy_to_pytensor`` generates code for an expression once."""
+
+    def test_same_expression_is_lambdified_once(self, monkeypatch):
+        """Evaluating one expression twice runs ``sympy.lambdify`` once and
+        gives the same values."""
+        calls = []
+        lambdify = sp.lambdify
+
+        def spy(*args, **kwargs):
+            calls.append(args)
+            return lambdify(*args, **kwargs)
+
+        monkeypatch.setattr(sp, "lambdify", spy)
+        expr = parse_expression("lambdify_cache_a * 2.5 + exp(lambdify_cache_b)")
+
+        values = []
+        for _ in range(2):
+            a, b = pt.dscalar("lambdify_cache_a"), pt.dscalar("lambdify_cache_b")
+            values.append(function([a, b], sympy_to_pytensor(expr, [a, b]))(1.5, 0.25))
+
+        assert len(calls) == 1
+        assert values[0] == values[1] == pytest.approx(1.5 * 2.5 + np.exp(0.25))
+
+    def test_variables_of_other_names_are_lambdified_again(self):
+        """The generated code binds variables by name, so variables named
+        differently are not served code generated for others."""
+        expr = parse_expression("lambdify_cache_c + 1")
+        x = pt.dscalar("lambdify_cache_c")
+        sympy_to_pytensor(expr, [x])
+
+        with pytest.raises(ExpressionEvaluationError):
+            sympy_to_pytensor(expr, [pt.dscalar("lambdify_cache_other")])
+
+
 class TestExceptionHandling:
     """Test exception handling in parse_expression and sympy_to_pytensor."""
 

@@ -461,7 +461,7 @@ class TestPyhfPrecisionValidation:
         )
 
         # Get pyhs3 results
-        expected_rates = dist._compute_expected_rates(context, 1)
+        expected_rates = dist._compute_expected_rates(context)
         total_expr = dist.log_expression(context)
 
         rates_func = function([mu_var, bkg_norm_var], expected_rates)
@@ -569,7 +569,7 @@ class TestPyhfPrecisionValidation:
         )
 
         # Get pyhs3 results
-        expected_rates = dist._compute_expected_rates(context, 1)
+        expected_rates = dist._compute_expected_rates(context)
         total_expr = dist.log_expression(context)
 
         rates_func = function([mu_var, alpha_var], expected_rates)
@@ -673,7 +673,7 @@ class TestPyhfPrecisionValidation:
         )
 
         # Get pyhs3 results
-        expected_rates = dist._compute_expected_rates(context, 1)
+        expected_rates = dist._compute_expected_rates(context)
         total_expr = dist.log_expression(context)
 
         rates_func = function([mu_var, staterror_bin_0_var], expected_rates)
@@ -805,7 +805,7 @@ class TestPyhfPrecisionValidation:
             }
         )
 
-        expected_rates = dist._compute_expected_rates(context, 1)
+        expected_rates = dist._compute_expected_rates(context)
         total_expr = dist.log_expression(context)
 
         rates_func = function([mu_var, gamma_var], expected_rates)
@@ -900,7 +900,7 @@ class TestPyhfPrecisionValidation:
         )
 
         # Get pyhs3 results
-        expected_rates = dist._compute_expected_rates(context, 1)
+        expected_rates = dist._compute_expected_rates(context)
         total_expr = dist.log_expression(context)
 
         rates_func = function([mu_var, gamma_0_var], expected_rates)
@@ -1690,7 +1690,7 @@ class TestHistoSysNominalRates:
         alpha_var = pt.dscalar("alpha")
         context = Context({"mu": mu_var, "alpha": alpha_var})
 
-        expr = dist._compute_expected_rates(context, 2)
+        expr = dist._compute_expected_rates(context)
         f = function([mu_var, alpha_var], expr)
         result = f(2.0, 0.5)
 
@@ -1742,7 +1742,7 @@ class TestHistoSysNominalRates:
         alpha2_var = pt.dscalar("alpha2")
         context = Context({"alpha1": alpha1_var, "alpha2": alpha2_var})
 
-        expr = dist._compute_expected_rates(context, 1)
+        expr = dist._compute_expected_rates(context)
         f = function([alpha1_var, alpha2_var], expr)
         result = f(0.5, 0.5)
 
@@ -1781,8 +1781,8 @@ class TestHistoSysNominalRates:
         alpha_var = pt.dscalar("alpha")
         context = Context({"mu": mu_var, "alpha": alpha_var})
 
-        expr_hf = dist_hf_first._compute_expected_rates(context, 2)
-        expr_nf = dist_nf_first._compute_expected_rates(context, 2)
+        expr_hf = dist_hf_first._compute_expected_rates(context)
+        expr_nf = dist_nf_first._compute_expected_rates(context)
 
         f_hf = function([mu_var, alpha_var], expr_hf)
         f_nf = function([mu_var, alpha_var], expr_nf)
@@ -1797,8 +1797,8 @@ class TestHistoSysNominalRates:
         dist_ns_first = self._make_channel([normsys_spec, histosys_spec])
         dist_sn_first = self._make_channel([histosys_spec, normsys_spec])
 
-        expr_ns = dist_ns_first._compute_expected_rates(context, 2)
-        expr_sn = dist_sn_first._compute_expected_rates(context, 2)
+        expr_ns = dist_ns_first._compute_expected_rates(context)
+        expr_sn = dist_sn_first._compute_expected_rates(context)
 
         f_ns = function([mu_var, alpha_var], expr_ns)
         f_sn = function([mu_var, alpha_var], expr_sn)

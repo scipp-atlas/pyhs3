@@ -7,6 +7,8 @@ of analysis specifications and collection management.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from pyhs3 import Workspace
@@ -461,3 +463,86 @@ class TestWorkspaceFKResolution:
         assert analysis.likelihood is workspace.likelihoods["test_likelihood"]
         assert analysis.likelihood is not likelihood1
         assert analysis.domains[0] is domain1
+
+
+class TestAnalysisDomain:
+    """Analysis.domain joins the analysis's domains into one.
+
+    The domains of one analysis are not meant to share parameters
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/180):
+    a parameter repeated with an identical axis is listed once, and one
+    repeated with a different axis is an error.
+    """
+
+    @staticmethod
+    def analysis(*axes_per_domain: list[dict]) -> Analysis:
+        """An analysis over one product domain per entry of ``axes_per_domain``."""
+        return Analysis(
+            name="A",
+            likelihood="L",
+            domains=[
+                ProductDomain(name=f"d{i}", axes=axes)
+                for i, axes in enumerate(axes_per_domain)
+            ],
+        )
+
+    def test_single_domain_is_returned(self):
+        analysis = self.analysis([{"name": "x", "min": 0.0, "max": 1.0}])
+        assert analysis.domain() is analysis.domains[0]
+
+    def test_disjoint_domains_are_joined(self):
+        analysis = self.analysis(
+            [{"name": "x", "min": 0.0, "max": 1.0}],
+            [{"name": "y", "value": 2.0}, {"name": "c", "categories": ["SR"]}],
+        )
+        domain = analysis.domain()
+        assert domain.name == "A_merged"
+        assert domain.axis_names == ["x", "y", "c"]
+        assert analysis.domain_conflict_errors() == []
+
+    @pytest.mark.parametrize(
+        "axis",
+        [
+            pytest.param({"name": "r", "min": 0.0, "max": 1.0}, id="continuous"),
+            pytest.param({"name": "r", "value": 2.0}, id="fixed"),
+            pytest.param({"name": "r", "categories": ["SR", "CR"]}, id="categorical"),
+        ],
+    )
+    def test_identical_axis_is_listed_once(self, axis):
+        analysis = self.analysis([axis], [{"name": "x", "min": 0.0}, axis])
+        assert analysis.domain().axis_names == ["r", "x"]
+        assert analysis.domain_conflict_errors() == []
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            pytest.param(
+                {"name": "r", "min": 0.0, "max": 1.0},
+                {"name": "r", "min": 0.0, "max": 2.0},
+                id="range",
+            ),
+            pytest.param(
+                {"name": "r", "min": 0.0, "max": 1.0},
+                {"name": "r", "value": 0.5},
+                id="type",
+            ),
+            pytest.param(
+                {"name": "r", "value": 1.0}, {"name": "r", "value": 2.0}, id="fixed"
+            ),
+            pytest.param(
+                {"name": "r", "categories": ["SR", "CR"]},
+                {"name": "r", "categories": ["SR"]},
+                id="categories",
+            ),
+        ],
+    )
+    def test_different_axis_is_an_error(self, first, second):
+        analysis = self.analysis([first], [second])
+        message = (
+            "analyses['A']: domains 'd0' and 'd1' give parameter 'r' "
+            "different axes; the domains of an analysis may share a "
+            "parameter only with an identical axis"
+        )
+        assert analysis.domain_conflict_errors() == [message]
+        with pytest.raises(ValueError, match=re.escape(message)):
+            analysis.domain()

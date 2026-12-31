@@ -512,6 +512,54 @@ def test_model_from_analysis_multi_domain_merges():
     assert "sigma_nuis" in model.context.bounds
 
 
+def _ws_two_domains_sharing_mean(second_axis: dict) -> dict:
+    """A workspace whose analysis lists two domains that both have ``mean``."""
+    return {
+        **_WS_DICT,
+        "domains": [
+            {
+                "name": "main",
+                "type": "product_domain",
+                "axes": [{"name": "mean", "min": -10.0, "max": 10.0}],
+            },
+            {
+                "name": "nuis",
+                "type": "product_domain",
+                "axes": [second_axis, {"name": "sigma_nuis", "min": -5.0, "max": 5.0}],
+            },
+        ],
+        "analyses": [
+            {
+                "name": "A",
+                "likelihood": "L",
+                "domains": ["main", "nuis"],
+                "init": "params",
+            }
+        ],
+    }
+
+
+def test_model_from_analysis_domains_sharing_an_identical_axis():
+    """A parameter two domains give the identical axis is bounded once."""
+    ws = Workspace(
+        **_ws_two_domains_sharing_mean({"name": "mean", "min": -10.0, "max": 10.0})
+    )
+    model = ws.model("A", progress=False)
+    assert model.context.bounds["mean"] == (-10.0, 10.0)
+    assert "sigma_nuis" in model.context.bounds
+
+
+def test_workspace_rejects_domains_giving_a_parameter_different_axes():
+    """Two domains of one analysis may not give a parameter different axes."""
+    with pytest.raises(
+        WorkspaceValidationError,
+        match=r"analyses\['A'\]: domains 'main' and 'nuis' give parameter 'mean' different axes",
+    ):
+        Workspace(
+            **_ws_two_domains_sharing_mean({"name": "mean", "min": 0.0, "max": 1.0})
+        )
+
+
 # ---------------------------------------------------------------------------
 # data and nominal_params properties
 # ---------------------------------------------------------------------------

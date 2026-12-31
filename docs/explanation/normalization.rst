@@ -34,6 +34,14 @@ that depends on an observable only through a function, where it is not
 decided whether to normalize over that observable or condition on it
 (`#396 <https://github.com/scipp-atlas/pyhs3/issues/396>`_).
 
+:class:`~pyhs3.distributions.MultivariateNormalDist` is the one
+distribution with several variates. Its density is normalized in closed form
+over the real line in every variate, so it needs no integral when none of
+its variates has a bounded range: give its data axes neither ``min`` nor
+``max``. A bounded range on any variate raises the same
+``NotImplementedError``, since the integral of a correlated normal density
+over a box has no closed form.
+
 When normalization applies
 ==========================
 
@@ -203,7 +211,9 @@ support of the distribution on that side (`Normalization range
 the real line for a Gaussian and the non-negative reals for an exponential.
 pyhs3 does not model the natural support of a distribution, so normalizing
 over an unbounded observable raises ``NotImplementedError``: give the axis
-both bounds. See :func:`~pyhs3.normalization.require_finite_bounds`.
+both bounds. See :func:`~pyhs3.normalization.require_finite_bounds`. The
+exception is ``multivariate_normal_dist``, whose natural support pyhs3 does
+model: its axes need neither bound.
 
 Ranges from the analysis domains
 ================================
@@ -217,23 +227,32 @@ names stay scalar inputs.
 
 The domain range applies only to a field the distribution declares as a
 variate, in :attr:`~pyhs3.distributions.Distribution.variates`, so the domain
-axis of a Gaussian's ``mean`` never enters its normalization. Only
-:class:`~pyhs3.distributions.GaussianDist` and
-:class:`~pyhs3.distributions.NormalDist` declare their variates; every other
-distribution is normalized over its observables only. A fixed axis, or an
+axis of a Gaussian's ``mean`` never enters its normalization. Every built-in
+one-dimensional distribution declares its variate, such as the ``x`` of
+``poisson_dist`` or the ``m`` of ``crystalball_dist``, and
+``multivariate_normal_dist`` declares each entry of its ``x``. Composite,
+HistFactory, bin-count and other multi-dimensional distributions, and
+``generic_dist`` and ``density_function_dist``, declare none and are
+normalized over their observables only. A ``poisson_dist`` or
+``poisson_continuous_dist`` sums its mass over the integers in the range
+instead of integrating it. Every other distribution computes :math:`Z` over
+the range as it does over an observable, analytically or by quadrature (see
+`How pyhs3 computes the integral`_). A fixed axis, or an
 axis with neither bound, gives no range, and the distribution keeps its
 natural support. An axis bounded on one side only raises
 ``NotImplementedError``, as an unbounded data axis does. The likelihood and
 domain targets of :meth:`~pyhs3.Workspace.model` have no analysis, so they
 take no ranges from domains.
 
-A constraint term normalized over a domain range still sums with the other
-constraint terms of its type from one evaluation on stacked inputs (see
+A constraint term normalized over a domain range by an analytic integral,
+such as a ``gaussian_dist`` or ``poisson_dist`` term, still sums with the
+other constraint terms of its type from one evaluation on stacked inputs (see
 :meth:`~pyhs3.distributions.Distribution.stackable`): each ranged term
 subtracts the log of its own analytic normalization integral, a scalar like
 the term, and the model lifts the matching operations of the terms,
 normalization included, into operations on stacked inputs. A term without a
-range subtracts nothing.
+range subtracts nothing. A ranged term normalized by quadrature, such as a
+``lognormal_dist`` term, is built on its own.
 
 See also
 ========

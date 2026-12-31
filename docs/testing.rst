@@ -494,9 +494,11 @@ this runner, so write any setup as ``>>>`` lines too.
 Test Markers
 ------------
 
-``pyproject.toml`` registers two markers and runs pytest with
+``pyproject.toml`` registers three markers and runs pytest with
 ``--strict-markers``, so any other marker is an error. ``tests/conftest.py``
-skips marked tests unless you pass the matching option:
+skips ``slow`` and ``pydot`` tests unless you pass the matching option; an
+``llvm`` test carries its own ``skipif`` and runs wherever the backend is
+installed:
 
 .. list-table::
    :header-rows: 1
@@ -510,6 +512,9 @@ skips marked tests unless you pass the matching option:
    * - ``pydot``
      - Needs pydot and the Graphviz ``dot`` executable
      - ``--runpydot`` (``test-pydot``, ``test-all``)
+   * - ``llvm``
+     - Needs PyTensor's LLVM backend, in no PyTensor release yet
+     - none; ``-m llvm`` selects them (the optional **LLVM backend** CI job)
 
 Other pytest settings in ``pyproject.toml``: warnings are errors
 (``filterwarnings = ["error"]``), an unexpected pass of an ``xfail`` test fails
@@ -551,6 +556,10 @@ pushes to ``main``:
   ``test-docs`` and ``test-docstrings``
 - **HS3TestSuite conformance**: ``test-hs3suite`` in ``py312`` against the
   pinned suite (see `HS3TestSuite Conformance`_)
+- **LLVM backend** (optional, ``continue-on-error``): installs PyTensor from
+  its main branch and the ``pytensor-llvm`` wheel that PyTensor's CI built for
+  the same commit, with pip, and runs the ``llvm`` tests; its failure does not
+  fail the workflow
 
 ``.github/workflows/docs.yml`` checks docstrings (``check-docstrings``), checks
 links (``docs-linkcheck``), builds the documentation with warnings as errors

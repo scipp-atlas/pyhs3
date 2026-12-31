@@ -37,6 +37,23 @@ def balanced_sum(terms: list[TensorVar], default: TensorVar) -> TensorVar:
     return cast(TensorVar, pt.add(*terms))
 
 
+def balanced_product(factors: list[TensorVar], default: TensorVar) -> TensorVar:
+    """Multiply ``factors`` as a single n-ary ``pt.mul`` rather than a
+    left-deep chain of binary multiplications (``((a*b)*c)*d`` vs
+    ``pt.mul(a,b,c,d)``), the multiplicative counterpart of
+    :func:`balanced_sum`. Falls back to ``default`` when ``factors`` is
+    empty, and returns the lone factor unwrapped when there is exactly one.
+
+    An elementwise ``Mul`` rather than ``pt.prod`` of a stack, since
+    ``pt.prod`` has no second derivative.
+    """
+    if not factors:
+        return default
+    if len(factors) == 1:
+        return factors[0]
+    return cast(TensorVar, pt.mul(*factors))
+
+
 #: Limit the width of the C Hessian's column joins for Clang.
 _STACK_CHUNK = 128
 

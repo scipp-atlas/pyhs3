@@ -286,11 +286,9 @@ class TestHFDCSubgraphBuildCounts:
         calls: list[str] = []
         original = HistFactoryDistChannel._compute_expected_rates
 
-        def counted(
-            self: HistFactoryDistChannel, context: Context, total_bins: int
-        ) -> object:
+        def counted(self: HistFactoryDistChannel, context: Context) -> object:
             calls.append(self.name)
-            return original(self, context, total_bins)
+            return original(self, context)
 
         monkeypatch.setattr(HistFactoryDistChannel, "_compute_expected_rates", counted)
 
@@ -327,13 +325,13 @@ class TestHFDCSubgraphBuildCounts:
 
 
 class TestHFDCContextGuardedCache:
-    """``_cached_expected_rates``/``_cached_bin_log_probs`` must only be reused
-    for the exact :class:`Context` object that populated them.
+    """``_cached_expected_rates`` must only be reused for the exact
+    :class:`Context` object that populated it.
 
     ``Workspace.model()`` passes the same ``HistFactoryDistChannel`` instances
     into every ``Model`` built from that workspace (distributions are not
     copied), and each ``Model`` build supplies its own fresh ``Context`` with
-    new parameter tensors.  ``likelihood()``/``log_likelihood()`` happen to be
+    new parameter tensors.  ``log_likelihood()``/``expected_rates()`` are
     called back-to-back for the same context during a single ``Model`` build,
     which masks the problem when driven only through ``Workspace.model()`` +
     ``Model.logpdf()`` -- both builds still evaluate correctly because each
@@ -384,13 +382,12 @@ class TestHFDCContextGuardedCache:
         build a graph over *that* context's tensors, not silently reuse a
         previous build's cached graph.
 
-        Before the context-identity guard, ``log_likelihood`` reused
-        ``_cached_bin_log_probs`` whenever it was non-``None``, regardless of
-        which context built it. Two prior ``Model`` builds leave the shared
+        Without the context-identity guard, the channel would reuse its
+        cached graph whenever it was non-``None``, regardless of which
+        context built it. Two prior ``Model`` builds leave the shared
         ``HistFactoryDistChannel`` instance's cache populated with the second
         build's tensors; calling ``log_likelihood`` for a brand new context
-        that was never passed to ``likelihood()`` must not return a graph
-        wired to those old tensors.
+        must not return a graph wired to those old tensors.
         """
         ws = _single_channel_normsys_workspace()
         likelihood = next(iter(ws.likelihoods))
@@ -415,20 +412,17 @@ class TestHFDCContextGuardedCache:
         assert fresh_lumi in inputs
         assert fresh_observed in inputs
 
-    def test_log_likelihood_reuses_its_bin_log_probs_for_the_same_context(
+    def test_log_likelihood_reuses_its_expected_rates_for_the_same_context(
         self, monkeypatch
     ):
         """A second ``log_likelihood`` call for the context that populated the
-        cache reuses the cached per-bin log-probabilities instead of rebuilding
-        the expected rates."""
+        cache reuses the cached expected rates instead of rebuilding them."""
         calls: list[str] = []
         original = HistFactoryDistChannel._compute_expected_rates
 
-        def counted(
-            self: HistFactoryDistChannel, context: Context, total_bins: int
-        ) -> object:
+        def counted(self: HistFactoryDistChannel, context: Context) -> object:
             calls.append(self.name)
-            return original(self, context, total_bins)
+            return original(self, context)
 
         monkeypatch.setattr(HistFactoryDistChannel, "_compute_expected_rates", counted)
 
@@ -453,22 +447,19 @@ class TestHFDCContextGuardedCache:
         ``_cached_expected_rates``/``_cached_context`` and then still fail:
         ``_compute_expected_rates`` only needs ``lumi``, so it succeeds and
         populates the cache, but ``_bin_log_probs`` then raises because
-        ``SR_observed`` is missing from the context, so ``_cached_bin_log_probs``
-        is never set. A second call for the *same* context object -- once the
-        missing observed data is added in place via ``Context.add_parameter``
-        -- fails the outer cache check (``_cached_bin_log_probs`` is still
-        ``None``) but passes the inner one (``_cached_context is context`` and
-        ``_cached_expected_rates is not None``), so the cached expected rates
-        are reused instead of recomputed.
+        ``SR_observed`` is missing from the context. A second call for the
+        *same* context object -- once the missing observed data is added in
+        place via ``Context.add_parameter`` -- passes the cache check
+        (``_cached_context is context`` and ``_cached_expected_rates is not
+        None``), so the cached expected rates are reused instead of
+        recomputed.
         """
         calls: list[str] = []
         original = HistFactoryDistChannel._compute_expected_rates
 
-        def counted(
-            self: HistFactoryDistChannel, context: Context, total_bins: int
-        ) -> object:
+        def counted(self: HistFactoryDistChannel, context: Context) -> object:
             calls.append(self.name)
-            return original(self, context, total_bins)
+            return original(self, context)
 
         monkeypatch.setattr(HistFactoryDistChannel, "_compute_expected_rates", counted)
 

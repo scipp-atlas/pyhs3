@@ -98,11 +98,11 @@ def polynomial(x: TensorVar, coefficients: list[TensorVar]) -> TensorVar:
         TensorVar: The polynomial, with the shape of ``x``.
     """
     # Build polynomial: sum(a_i * x^i)
-    result = pt.constant(0.0)
-    for i, coef in enumerate(coefficients):
-        result = result + coef if i == 0 else result + coef * x**i  # a_i * x^i
-
-    return cast(TensorVar, result)
+    terms = [
+        coef if i == 0 else cast(TensorVar, coef * x**i)  # a_i * x^i
+        for i, coef in enumerate(coefficients)
+    ]
+    return balanced_sum(terms, cast(TensorVar, pt.constant(0.0)))
 
 
 class PolynomialDist(BatchableDistribution):
@@ -142,6 +142,8 @@ class PolynomialDist(BatchableDistribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.polynomial-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["polynomial_dist"] = "polynomial_dist"
     x: str | float | int
@@ -250,10 +252,16 @@ class ChebychevDist(BatchableDistribution):
         coefficients = self.get_parameter_list(context, "coefficients")
         polynomials = self._polynomials(z, len(coefficients))
 
-        result = polynomials[0]
-        for coef, t_k in zip(coefficients, polynomials[1:], strict=True):
-            result = result + coef * t_k
-        return result
+        return balanced_sum(
+            [
+                polynomials[0],
+                *(
+                    cast(TensorVar, coef * t_k)
+                    for coef, t_k in zip(coefficients, polynomials[1:], strict=True)
+                ),
+            ],
+            polynomials[0],
+        )
 
     def _normalization_integral(
         self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
@@ -312,16 +320,22 @@ class ChebychevDist(BatchableDistribution):
             # view, and a scalar for a scalar variate.
             z = self._mapped(context, substitute_variable(view, leaf, bound_t))
             polynomials = self._polynomials(z, len(coefficients) + 1)
-            result = polynomials[1]
+            terms = [polynomials[1]]
             for i, coef in enumerate(coefficients, start=1):
                 if i == 1:
-                    result = result + coef * z**2 / 2.0
+                    terms.append(cast(TensorVar, coef * z**2 / 2.0))
                 else:
-                    result = result + coef * (
-                        polynomials[i + 1] / (2.0 * (i + 1))
-                        - polynomials[i - 1] / (2.0 * (i - 1))
+                    terms.append(
+                        cast(
+                            TensorVar,
+                            coef
+                            * (
+                                polynomials[i + 1] / (2.0 * (i + 1))
+                                - polynomials[i - 1] / (2.0 * (i - 1))
+                            ),
+                        )
                     )
-            return result
+            return balanced_sum(terms, polynomials[1])
 
         return cast(
             TensorVar,
@@ -363,6 +377,8 @@ class BernsteinPolyDist(BatchableDistribution):
         negative or zero over parts of the domain — its logarithm is
         undefined/NaN there regardless of which form computes it.
     """
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["bernstein_poly_dist"] = "bernstein_poly_dist"
     x: str | float | int

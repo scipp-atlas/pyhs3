@@ -916,6 +916,7 @@ class Workspace(BaseModel):
                 errors,
             )
             analysis.domains = Domains(cast(list[DomainType], resolved))
+            errors.extend(analysis.domain_conflict_errors())
             if analysis.init is not None and self.parameter_points is not None:
                 init = self.parameter_points.get(analysis.init)
                 # An unknown init is reported when the analysis's model is built.
@@ -1388,14 +1389,7 @@ class Workspace(BaseModel):
         """
         # _resolve_foreign_keys guarantees both are resolved objects by construction.
         likelihood_obj = self._factor_likelihood(cast(Likelihood, target.likelihood))
-        domains = cast(Domains, target.domains)
-
-        if len(domains) == 1:
-            analysis_domain: Domain = domains[0]
-        else:
-            # Merge all domain axes into one ProductDomain
-            all_axes = [ax for d in domains for ax in getattr(d, "axes", [])]
-            analysis_domain = ProductDomain(name=f"{target.name}_merged", axes=all_axes)
+        analysis_domain = target.domain()
 
         if target.init:
             if self.parameter_points is None:

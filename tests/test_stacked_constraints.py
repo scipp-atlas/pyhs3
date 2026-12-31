@@ -376,3 +376,84 @@ class TestStackedGaussiansWithRanges:
             },
         )
         assert not member.stackable(context)
+
+
+#: Poisson constraints, as ``(x, mean, range)``, with a range from the
+#: analysis domains on some variates: one holding most of the mass, one far
+#: above its mean (upper tail), and one without a range.
+RANGED_POISSONS = [
+    (3.0, 3.5, (0.0, 10.0)),
+    (12.0, 4.0, (10.0, 30.0)),
+    (5.0, 6.0, None),
+]
+
+
+class TestStackedPoissonsWithRanges:
+    """Poisson constraints summed over the integers of a range from the domains still stack."""
+
+    @staticmethod
+    def _members() -> tuple[list[PoissonDist], Context, list[str]]:
+        members = [
+            PoissonDist(name=f"c{i}", x=f"x_{i}", mean=f"mean_{i}")
+            for i in range(len(RANGED_POISSONS))
+        ]
+        names = [
+            f"{field}_{i}"
+            for i in range(len(RANGED_POISSONS))
+            for field in ("x", "mean")
+        ]
+        ranges = {
+            f"x_{i}": (
+                pt.constant(bounds[0], dtype="float64"),
+                pt.constant(bounds[1], dtype="float64"),
+            )
+            for i, (*_, bounds) in enumerate(RANGED_POISSONS)
+            if bounds is not None
+        }
+        context = Context(
+            parameters={n: pt.dscalar(n) for n in names}, normalization_ranges=ranges
+        )
+        return members, context, names
+
+    def test_ranged_members_are_stackable(self):
+        members, context, _ = self._members()
+        assert all(m.stackable(context) for m in members)
+
+    def test_is_the_sum_of_the_members_log_densities(self):
+        members, context, names = self._members()
+        stacked = stacked_sum(members, context)
+        reference = pt.add(*(pt.sum(m.log_expression(context)) for m in members))
+        inputs = [context[n] for n in names]
+        fn = pytensor.function(
+            inputs, [stacked, reference, *pt.grad(stacked, inputs[1::2])]
+        )
+        values = [v for x, mean, _ in RANGED_POISSONS for v in (x, mean)]
+        got, want, *grads = fn(*values)
+        expected = sum(
+            stats.poisson.logpmf(x, mean)
+            - (
+                0.0
+                if bounds is None
+                else np.log(
+                    stats.poisson.cdf(bounds[1], mean)
+                    - stats.poisson.cdf(bounds[0] - 1, mean)
+                )
+            )
+            for x, mean, bounds in RANGED_POISSONS
+        )
+        assert stacked.ndim == 0
+        np.testing.assert_allclose(got, want, rtol=1e-12)
+        np.testing.assert_allclose(got, expected, rtol=1e-10)
+        assert np.all(np.isfinite(grads))
+
+
+def test_ranged_lognormal_is_not_stackable():
+    """A lognormal_dist has no analytic normalization, so a ranged one is built on its own."""
+    member = LogNormalDist(name="c", x="x", mu="mu", sigma="s")
+    context = Context(
+        parameters={n: pt.dscalar(n) for n in ("x", "mu", "s")},
+        normalization_ranges={
+            "x": (pt.constant(0.5, dtype="float64"), pt.constant(2.0, dtype="float64"))
+        },
+    )
+    assert not member.stackable(context)

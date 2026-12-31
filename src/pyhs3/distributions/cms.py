@@ -33,14 +33,10 @@ class FastVerticalInterpHistPdf2Dist(Distribution):
         coefList (list[str]): List of coefficient parameter names for morphing.
 
     Note:
-        This is a simplified implementation. The actual CMS implementation uses
-        sophisticated interpolation algorithms and caching for performance.
-        Because the morphing here is a placeholder rather than the real
-        interpolation algorithm, there is no analytic log form to derive yet:
-        this class uses the probability-space :meth:`likelihood` as primary
-        and inherits the base class's ``pt.log(likelihood())`` fallback for
-        :meth:`~pyhs3.distributions.Distribution.log_likelihood`, pending
-        a real morphing implementation.
+        The morphing is not implemented: the type is registered so a workspace
+        that references it loads, but building its likelihood raises
+        :class:`NotImplementedError`. See
+        https://github.com/scipp-atlas/pyhs3/issues/578.
     """
 
     type: Literal["CMS::fastverticalinterphistpdf2"] = "CMS::fastverticalinterphistpdf2"
@@ -54,25 +50,15 @@ class FastVerticalInterpHistPdf2Dist(Distribution):
         Args:
             context (dict): Mapping of names to pytensor variables.
 
-        Returns:
-            pytensor.tensor.variable.TensorVariable: Symbolic representation of interpolated histogram PDF.
-
-        Note:
-            This implementation provides a simplified approximation.
-            The actual CMS implementation uses more sophisticated algorithms.
+        Raises:
+            NotImplementedError: Always; the CMS combine morphing is not implemented.
         """
-        _x = context[self._parameters["x"]]
-
-        # Start with a base histogram value
-        result = pt.constant(1.0)
-
-        # Apply morphing for each coefficient parameter
-        for coef_name in self.coefList:
-            coef = context[coef_name]
-            # Simple linear combination with coefficients
-            result = result * (1.0 + 0.1 * coef)  # Simplified morphing
-
-        return cast(TensorVar, result)
+        msg = (
+            f"{self.type} ('{self.name}') is not implemented: pyhs3 does not "
+            f"compute the CMS combine vertical template morphing. "
+            f"See https://github.com/scipp-atlas/pyhs3/issues/578"
+        )
+        raise NotImplementedError(msg)
 
 
 class GGZZBackgroundDist(Distribution):
@@ -257,13 +243,10 @@ class FastVerticalInterpHistPdf2D2Dist(Distribution):
         coefList (list[str]): List of coefficient parameter names for morphing.
 
     Note:
-        This is a simplified implementation for 2D histogram morphing.
-        Because the morphing here is a placeholder rather than the real
-        interpolation algorithm, there is no analytic log form to derive yet:
-        this class uses the probability-space :meth:`likelihood` as primary
-        and inherits the base class's ``pt.log(likelihood())`` fallback for
-        :meth:`~pyhs3.distributions.Distribution.log_likelihood`, pending
-        a real morphing implementation.
+        The morphing is not implemented: the type is registered so a workspace
+        that references it loads, but building its likelihood raises
+        :class:`NotImplementedError`. See
+        https://github.com/scipp-atlas/pyhs3/issues/579.
     """
 
     type: Literal["CMS::FastVerticalInterpHistPdf2D2"] = (
@@ -280,25 +263,15 @@ class FastVerticalInterpHistPdf2D2Dist(Distribution):
         Args:
             context (dict): Mapping of names to pytensor variables.
 
-        Returns:
-            pytensor.tensor.variable.TensorVariable: Symbolic representation of 2D interpolated histogram PDF.
-
-        Note:
-            This implementation provides a simplified 2D morphing approximation.
+        Raises:
+            NotImplementedError: Always; the CMS combine morphing is not implemented.
         """
-        _x = context[self._parameters["x"]]
-        _y = context[self._parameters["y"]]
-
-        # Start with a base 2D histogram value
-        result = pt.constant(1.0)
-
-        # Apply morphing for each coefficient parameter
-        for coef_name in self.coefList:
-            coef = context[coef_name]
-            # Simple 2D morphing with coefficients
-            result = result * (1.0 + 0.1 * coef)  # Simplified morphing
-
-        return cast(TensorVar, result)
+        msg = (
+            f"{self.type} ('{self.name}') is not implemented: pyhs3 does not "
+            f"compute the CMS combine two-dimensional vertical template "
+            f"morphing. See https://github.com/scipp-atlas/pyhs3/issues/579"
+        )
+        raise NotImplementedError(msg)
 
 
 # Registry of CMS-specific distributions

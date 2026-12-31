@@ -135,6 +135,8 @@ Distributions
    EfficiencyProductDist
    DensityFunctionDist
    LogDensityFunctionDist
+   RateExtendedDist
+   RateDensityDist
    CombinedDist
    composite.CombinedDistComponent
    ArrayDist

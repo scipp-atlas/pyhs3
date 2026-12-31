@@ -1,7 +1,5 @@
 {
   "rf103_interprfuncs::twice_delta_nll_scan": "The generic_dist integrand has cusps from abs() and sqrt(abs()), and pyhs3 normalizes it with fixed 64-point Gauss-Legendre quadrature, which is inaccurate there. The frozen RooFit values also differ from the exact normalization integral by more than the fixture tolerance.",
-  "rf110_normintegration::structure_import": "pyhs3 does not implement the integral function of HS3 v0.3.",
-  "rf110_normintegration::twice_delta_nll_scan": "The likelihood cannot be built without the integral function.",
   "rf208_convolution_fft3::structure_import": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define.",
   "rf208_convolution_fft3::twice_delta_nll_scan": "The likelihood cannot be built without fft_convolution_dist.",
   "rf210_angularconv::structure_import": "pyhs3 does not implement fft_convolution_dist, a ROOT type that HS3 v0.3 does not define.",
@@ -10,8 +8,6 @@
   "rf302_utilfuncs::twice_delta_nll_scan": "Building the model raises NotImplementedError: the Gaussian means depend on y through the functions fy_1 to fy_4, so the PDFs need normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396).",
   "rf303_conditional::twice_delta_nll_scan": "Building the model raises NotImplementedError: the Gaussian mean depends on y through fy(y), so the PDF needs normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396).",
   "rf305_condcorrprod::twice_delta_nll_scan": "Building the model raises NotImplementedError: the Gaussian mean depends on y through fy(y), so the PDF needs normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396).",
-  "rf308_normintegration2d::structure_import": "pyhs3 does not implement the integral function of HS3 v0.3.",
-  "rf308_normintegration2d::twice_delta_nll_scan": "The likelihood cannot be built without the integral function.",
   "rf309_ndimplot::twice_delta_nll_scan": "Building the model raises NotImplementedError: the Gaussian mean depends on y through fy(y), so the PDF needs normalization over both x and y, and pyhs3 does not support multi-dimensional normalization (issue #214, issue #396).",
   "rf703_effpdfprod::twice_delta_nll_scan": "pyhs3 matches 2*delta NLL computed with an exact integral of pdf*eff (SciPy quad) to 1e-11, but the reference differs from both by up to 7e-4. That is a relative error of about 2e-7 in the normalization integral, which is consistent with RooEffProd being integrated numerically in ROOT; 2000 events amplify it beyond the check's tolerance (atol 1e-7, rtol 1e-8)."
 }

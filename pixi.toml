@@ -103,6 +103,7 @@ test-docs = { cmd = "pytest README.rst docs", description = "Run doctests in doc
 test-slow = { cmd = "pytest --runslow", description = "Run tests including slow tests" }
 test-pydot = { cmd = "pytest --runpydot", description = "Run tests including pydot tests" }
 test-all = { cmd = "pytest -n auto --dist worksteal --runslow --runpydot --cov=pyhs3", description = "Run all tests with coverage (slow + pydot)" }
+test-quick-cov = { cmd = "pytest -n auto --dist worksteal -m 'not slow and not pydot' --cov=pyhs3", description = "Run quick tests with coverage (skip slow and pydot), as most CI jobs do" }
 test-hs3suite = { cmd = "pytest tests/test_hs3testsuite.py -ra", description = "Run the pinned HS3TestSuite conformance tests" }
 
 [feature.docs.dependencies]

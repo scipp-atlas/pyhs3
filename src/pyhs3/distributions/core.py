@@ -247,8 +247,7 @@ class Distribution(Evaluable, ABC):
         # replacement propagates through every ExpandDims(leaf) view in the
         # expression.
         leaf = context.parameters[obs_name]
-        upper_t = pt.as_tensor_variable([upper], dtype=leaf.dtype)
-        lower_t = pt.as_tensor_variable([lower], dtype=leaf.dtype)
+        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
         # substitute_variable rebuilds only the nodes downstream of x and
         # infers their types again from the (1,) bound, so the integral's
         # former event axis is statically length 1 (broadcastable,
@@ -257,6 +256,36 @@ class Distribution(Evaluable, ABC):
         upper_val = substitute_variable(expr, leaf, upper_t)
         lower_val = substitute_variable(expr, leaf, lower_t)
         return cast(TensorVar, upper_val - lower_val)
+
+    @staticmethod
+    def _bound_tensors(
+        leaf: TensorVar, lower: TensorVar, upper: TensorVar
+    ) -> tuple[TensorVar, TensorVar]:
+        """
+        ``(lower, upper)`` as tensors to substitute for ``leaf``.
+
+        An observable's leaf is a vector, so each bound becomes a list of one,
+        shape ``(1,)``. A scalar leaf (a variate with a range from the
+        analysis domains) takes the bounds as scalars, so the integral is a
+        scalar like the variate and gains no length-1 event axis.
+
+        Args:
+            leaf: The variable the bounds are substituted for.
+            lower: Lower integration bound.
+            upper: Upper integration bound.
+
+        Returns:
+            The bounds, with ``leaf``'s dtype.
+        """
+        if leaf.ndim == 0:
+            return (
+                pt.as_tensor_variable(lower, dtype=leaf.dtype),
+                pt.as_tensor_variable(upper, dtype=leaf.dtype),
+            )
+        return (
+            pt.as_tensor_variable([lower], dtype=leaf.dtype),
+            pt.as_tensor_variable([upper], dtype=leaf.dtype),
+        )
 
     def _resolved_bounds(self, context: Context) -> tuple[TensorVar, TensorVar]:
         """

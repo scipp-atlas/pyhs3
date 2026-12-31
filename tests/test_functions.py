@@ -21,14 +21,19 @@ from pytensor.tensor.elemwise import Elemwise
 from pytensor.tensor.rewriting.elemwise import (
     local_upcast_elemwise_constant_inputs,
 )
+from scipy import stats
 
 from pyhs3 import Workspace
+from pyhs3.context import Context
+from pyhs3.domains import ProductDomain
+from pyhs3.exceptions import WorkspaceValidationError
 from pyhs3.functions import (
     DerivativeFunction,
     Function,
     Functions,
     GenericFunction,
     HistogramFunction,
+    IntegralFunction,
     InterpolationFunction,
     PolynomialFunction,
     ProcessNormalizationFunction,
@@ -2459,6 +2464,368 @@ class TestFunctionsUniqueness:
         }
         with pytest.raises(ValidationError, match="histogram"):
             Workspace(**ws_json)
+
+
+def _gaussian_density(x, mean, sigma):
+    """The normalized Gaussian density of ``x``, broadcasting its arguments."""
+    return pt.exp(-0.5 * ((x - mean) / sigma) ** 2) / (np.sqrt(2 * np.pi) * sigma)
+
+
+def _observable_context(lower, upper, **parameters):
+    """A context with the observable ``x`` on [lower, upper], as the model builds it.
+
+    ``x`` is a (N,) leaf with an (N, 1) view; the keyword arguments are added
+    as parameters.
+    """
+    x = pt.vector("x")
+    return Context(
+        parameters={"x": x, **parameters},
+        observables={"x": (pt.constant(lower), pt.constant(upper))},
+        views={"x": x[:, None]},
+    )
+
+
+class TestIntegralFunction:
+    """IntegralFunction: a definite integral of another entity over one variable."""
+
+    #: As ROOT exports them in the HS3TestSuite fixture ``rf110_normintegration``.
+    FULL_RANGE: ClassVar[dict[str, Any]] = {
+        "name": "gx_Int_x",
+        "type": "integral",
+        "integrand": "gx",
+        "variables": ["x"],
+    }
+    SUBRANGE_NORMALIZED: ClassVar[dict[str, Any]] = {
+        "name": "gx_Int_x_signal_Norm_x",
+        "type": "integral",
+        "integrand": "gx",
+        "variables": ["x"],
+        "domain": "signal",
+        "normalization": ["x"],
+    }
+
+    #: The domain ``signal`` of the fixture, restricting x to [-5, 5].
+    SIGNAL = ProductDomain(name="signal", axes=[{"name": "x", "edges": [-5.0, 5.0]}])
+
+    def test_registered(self):
+        assert registered_functions["integral"] is IntegralFunction
+
+    def test_depends_on_integrand_and_variables(self):
+        """The domain and the normalization set are not parameters."""
+        func = IntegralFunction(**self.SUBRANGE_NORMALIZED)
+        assert func.parameters == {"gx", "x"}
+        assert func.constants == {}
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param(FULL_RANGE, id="full_range"),
+            pytest.param(SUBRANGE_NORMALIZED, id="subrange_normalized"),
+        ],
+    )
+    def test_round_trip(self, config):
+        assert IntegralFunction(**config).model_dump() == config
+
+    def test_round_trip_of_a_resolved_domain(self):
+        """A domain given as an object is written back as its name."""
+        func = IntegralFunction(**{**self.SUBRANGE_NORMALIZED, "domain": self.SIGNAL})
+        assert func.model_dump() == self.SUBRANGE_NORMALIZED
+
+    def test_observable_over_its_bounds(self):
+        """Without a domain, an observable is integrated over its bounds."""
+        mean = pt.scalar("mean")
+        context = _observable_context(-1.0, 2.0, mean=mean)
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 1.5))
+        func = IntegralFunction(**self.FULL_RANGE)
+        result = func.expression(context)
+        # The (N, 1) density loses its event axis: (1,), the parameter-batch
+        # axis of an unbatched model.
+        assert result.type.shape == (1,)
+
+        expected = stats.norm.cdf(2.0, 0.5, 1.5) - stats.norm.cdf(-1.0, 0.5, 1.5)
+        np.testing.assert_allclose(function([mean], result)(0.5), [expected])
+
+    def test_observable_without_a_built_leaf_is_ignored(self):
+        """An observable of data the graph never builds has no leaf to check."""
+        mean = pt.scalar("mean")
+        x = pt.vector("x")
+        context = Context(
+            parameters={"x": x, "mean": mean},
+            observables={
+                "x": (pt.constant(-1.0), pt.constant(2.0)),
+                "y": (pt.constant(0.0), pt.constant(1.0)),
+            },
+            views={"x": x[:, None]},
+        )
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 1.5))
+        result = IntegralFunction(**self.FULL_RANGE).expression(context)
+        expected = stats.norm.cdf(2.0, 0.5, 1.5) - stats.norm.cdf(-1.0, 0.5, 1.5)
+        np.testing.assert_allclose(function([mean], result)(0.5), [expected])
+
+    def test_observable_batched_over_parameter_points(self):
+        """A (N, M) integrand of M parameter points gives M integrals."""
+        means = pt.vector("mean")
+        context = _observable_context(-1.0, 2.0, mean=means)
+        # (N, M): N events against the (1, M) row of means
+        context.add_parameter(
+            "gx", _gaussian_density(context["x"], means[None, :], 1.5)
+        )
+        result = IntegralFunction(**self.FULL_RANGE).expression(context)
+        assert result.ndim == 1
+
+        values = np.array([-0.5, 0.5, 1.5])
+        expected = stats.norm.cdf(2.0, values, 1.5) - stats.norm.cdf(-1.0, values, 1.5)
+        np.testing.assert_allclose(function([means], result)(values), expected)
+
+    def test_domain_sets_the_range(self):
+        """The axis of the named domain is the range: here [-5, 5] of [-10, 10]."""
+        mean = pt.scalar("mean")
+        context = _observable_context(-10.0, 10.0, mean=mean)
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 3.0))
+        func = IntegralFunction(**{**self.FULL_RANGE, "domain": self.SIGNAL})
+        result = func.expression(context)
+        expected = stats.norm.cdf(5.0, -2.0, 3.0) - stats.norm.cdf(-5.0, -2.0, 3.0)
+        np.testing.assert_allclose(function([mean], result)(-2.0), [expected])
+
+    def test_normalization_divides_by_the_full_range(self):
+        """∫ over the domain of f, divided by ∫ of f over the variable's full range.
+
+        The integrand is unnormalized, so the normalization set alone gives
+        the fraction of the Gaussian on [-5, 5] out of [-10, 10].
+        """
+        mean = pt.scalar("mean")
+        context = _observable_context(-10.0, 10.0, mean=mean)
+        context.add_parameter("gx", pt.exp(-0.5 * ((context["x"] - mean) / 3.0) ** 2))
+        func = IntegralFunction(**{**self.SUBRANGE_NORMALIZED, "domain": self.SIGNAL})
+        result = func.expression(context)
+
+        cdf = stats.norm(-2.0, 3.0).cdf
+        expected = (cdf(5.0) - cdf(-5.0)) / (cdf(10.0) - cdf(-10.0))
+        np.testing.assert_allclose(function([mean], result)(-2.0), [expected])
+
+    def test_scalar_parameter_over_a_domain(self):
+        """A scalar variable, e.g. a CDF in x_prime up to 0 over [-10, 0]."""
+        x_prime = pt.scalar("x_prime")
+        mean = pt.scalar("mean")
+        context = Context(parameters={"x_prime": x_prime, "mean": mean})
+        context.add_parameter("gx_cdf", _gaussian_density(x_prime, mean, 3.0))
+        cdf_domain = ProductDomain(
+            name="CDF", axes=[{"name": "x_prime", "min": -10.0, "max": 0.0}]
+        )
+        func = IntegralFunction(
+            name="gx_cdf_Int",
+            integrand="gx_cdf",
+            variables=["x_prime"],
+            domain=cdf_domain,
+        )
+        result = func.expression(context)
+        assert result.ndim == 0
+
+        cdf = stats.norm(-2.0, 3.0).cdf
+        np.testing.assert_allclose(
+            function([mean], result)(-2.0), cdf(0.0) - cdf(-10.0)
+        )
+
+    def test_scalar_parameter_without_a_domain_raises(self):
+        """A variable that is not an observable has no range without a domain."""
+        s = pt.scalar("s")
+        context = Context(parameters={"s": s})
+        context.add_parameter("f", s**2)
+        func = IntegralFunction(name="f_Int_s", integrand="f", variables=["s"])
+        with pytest.raises(NotImplementedError, match=r"f_Int_s.*'s'.*domain"):
+            func.expression(context)
+
+    def test_normalization_of_a_parameter_raises(self):
+        """The full range of a variable that is not an observable is unknown."""
+        s = pt.scalar("s")
+        context = Context(parameters={"s": s})
+        context.add_parameter("f", s**2)
+        domain = ProductDomain(name="d", axes=[{"name": "s", "min": 0.0, "max": 1.0}])
+        func = IntegralFunction(
+            name="f_Int_s",
+            integrand="f",
+            variables=["s"],
+            domain=domain,
+            normalization=["s"],
+        )
+        with pytest.raises(NotImplementedError, match=r"f_Int_s.*'s'.*full range"):
+            func.expression(context)
+
+    def test_batched_parameter_raises(self):
+        """A (M,) parameter of M scan points is not a variable to integrate over."""
+        s = pt.vector("s")
+        context = Context(parameters={"s": s})
+        context.add_parameter("f", s**2)
+        domain = ProductDomain(name="d", axes=[{"name": "s", "min": 0.0, "max": 1.0}])
+        func = IntegralFunction(
+            name="f_Int_s", integrand="f", variables=["s"], domain=domain
+        )
+        with pytest.raises(NotImplementedError, match=r"f_Int_s.*'s'.*batched"):
+            func.expression(context)
+
+    def test_observable_without_finite_bounds_raises(self):
+        """Quadrature needs a finite range, so open observable bounds raise."""
+        mean = pt.scalar("mean")
+        context = _observable_context(-np.inf, np.inf, mean=mean)
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 1.5))
+        func = IntegralFunction(**self.FULL_RANGE)
+        with pytest.raises(ValueError, match=r"gx_Int_x.*no finite range.*'x'"):
+            func.expression(context)
+
+    def test_integrand_reading_another_observable_raises(self):
+        """Integrating over x an integrand that also reads the observable y raises."""
+        x, y = pt.vector("x"), pt.vector("y")
+        context = Context(
+            parameters={"x": x, "y": y},
+            observables={
+                "x": (pt.constant(0.0), pt.constant(1.0)),
+                "y": (pt.constant(0.0), pt.constant(1.0)),
+            },
+            views={"x": x[:, None], "y": y[:, None]},
+        )
+        context.add_parameter("gx", context["x"] + context["y"])
+        func = IntegralFunction(**self.FULL_RANGE)
+        with pytest.raises(NotImplementedError, match=r"gx_Int_x.*'y'"):
+            func.expression(context)
+
+    def test_variable_missing_from_domain_raises(self):
+        mean = pt.scalar("mean")
+        context = _observable_context(-10.0, 10.0, mean=mean)
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 3.0))
+        other = ProductDomain(
+            name="other", axes=[{"name": "y", "min": 0.0, "max": 1.0}]
+        )
+        func = IntegralFunction(**{**self.FULL_RANGE, "domain": other})
+        with pytest.raises(ValueError, match=r"gx_Int_x.*'other'.*'x'"):
+            func.expression(context)
+
+    def test_unresolved_domain_raises(self):
+        """A domain named by a string is resolved by the workspace, not here."""
+        mean = pt.scalar("mean")
+        context = _observable_context(-10.0, 10.0, mean=mean)
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 3.0))
+        func = IntegralFunction(**self.SUBRANGE_NORMALIZED)
+        with pytest.raises(TypeError, match=r"gx_Int_x_signal_Norm_x.*'signal'"):
+            func.expression(context)
+
+    def test_normalization_other_than_the_variables_raises(self):
+        mean = pt.scalar("mean")
+        context = _observable_context(-10.0, 10.0, mean=mean)
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 3.0))
+        func = IntegralFunction(**{**self.FULL_RANGE, "normalization": ["y"]})
+        with pytest.raises(NotImplementedError, match="normalization"):
+            func.expression(context)
+
+    def test_several_variables_raise(self):
+        """Integrals over more than one variable need N-D quadrature (#214)."""
+        func = IntegralFunction(
+            name="gxy_Int_x_y", integrand="gxy", variables=["y", "x"]
+        )
+        with pytest.raises(NotImplementedError, match="issues/214"):
+            func.expression(Context(parameters={}))
+
+
+class TestIntegralFunctionWorkspace:
+    """IntegralFunction in a workspace modeled on the fixture ``rf110_normintegration``."""
+
+    @staticmethod
+    def document() -> dict[str, Any]:
+        """Gaussian ``gx`` in ``x`` and its integrals, with x on [-10, 10]."""
+        return {
+            "metadata": {"hs3_version": "0.3"},
+            "distributions": [
+                {
+                    "name": "gx",
+                    "type": "gaussian_dist",
+                    "x": "x",
+                    "mean": "mean",
+                    "sigma": "sigma",
+                }
+            ],
+            "functions": [
+                {
+                    "name": "gx_Int_x_signal_Norm_x",
+                    "type": "integral",
+                    "integrand": "gx",
+                    "variables": ["x"],
+                    "domain": "signal",
+                    "normalization": ["x"],
+                }
+            ],
+            "data": [
+                {
+                    "name": "gxData",
+                    "type": "unbinned",
+                    "axes": [{"name": "x", "min": -10.0, "max": 10.0}],
+                    "entries": [[-1.0], [0.5], [2.0]],
+                }
+            ],
+            "likelihoods": [{"name": "L", "distributions": ["gx"], "data": ["gxData"]}],
+            "domains": [
+                {
+                    "name": "default_domain",
+                    "type": "product_domain",
+                    "axes": [
+                        {"name": "mean", "min": -10.0, "max": 10.0},
+                        {"name": "sigma", "min": 0.1, "max": 10.0},
+                    ],
+                },
+                {
+                    "name": "signal",
+                    "type": "product_domain",
+                    "axes": [{"name": "x", "edges": [-5.0, 5.0]}],
+                },
+            ],
+            "parameter_points": [
+                {
+                    "name": "default_values",
+                    "parameters": [
+                        {"name": "mean", "value": -2.0},
+                        {"name": "sigma", "value": 3.0},
+                    ],
+                }
+            ],
+        }
+
+    def test_workspace_resolves_the_domain(self):
+        ws = Workspace(**self.document())
+        func = ws.functions["gx_Int_x_signal_Norm_x"]
+        assert func.domain is ws.domains["signal"]
+
+    def test_workspace_leaves_the_callers_function_unresolved(self):
+        func = IntegralFunction(**self.document()["functions"][0])
+        Workspace(**{**self.document(), "functions": [func]})
+        assert func.domain == "signal"
+
+    def test_unknown_domain_is_an_unresolved_reference(self):
+        document = self.document()
+        document["functions"][0]["domain"] = "nowhere"
+        with pytest.raises(
+            WorkspaceValidationError,
+            match="Function 'gx_Int_x_signal_Norm_x' references unknown domain 'nowhere'",
+        ):
+            Workspace(**document)
+
+    def test_workspace_round_trip(self):
+        ws = Workspace(**self.document())
+        dumped = ws.model_dump(mode="json", exclude_none=True)
+        assert dumped["functions"] == self.document()["functions"]
+
+    def test_fraction_of_the_density_in_the_signal_domain(self):
+        """The model evaluates the fraction of gx on [-5, 5] at each mean.
+
+        A likelihood's model builds only what its terms reference, so the
+        complete workspace graph is built, with x an observable of gxData.
+        """
+        ws = Workspace(**self.document())
+        model = ws.model(domain="default_domain", progress=False, mode="FAST_COMPILE")
+        integral = model.functions["gx_Int_x_signal_Norm_x"]
+        inputs = [model.parameters["mean"], model.parameters["sigma"]]
+        evaluate = function(inputs, integral, on_unused_input="ignore")
+        for mean in (-4.0, -2.0, 1.0):
+            cdf = stats.norm(mean, 3.0).cdf
+            expected = (cdf(5.0) - cdf(-5.0)) / (cdf(10.0) - cdf(-10.0))
+            np.testing.assert_allclose(evaluate(mean, 3.0), [expected], rtol=1e-12)
 
 
 class TestDerivativeFunction:

@@ -56,6 +56,14 @@ class TestWorkspaceNoneCollections:
         )
         assert workspace.data is None
 
+    def test_workspace_with_functions_none(self):
+        """Test Workspace with functions=None (branch coverage of _own_rebound_objects)."""
+        workspace = Workspace(
+            metadata=Metadata(hs3_version="0.3"),
+            functions=None,
+        )
+        assert workspace.functions is None
+
     def test_workspace_with_domains_none(self):
         """Test Workspace with domains=None (branch coverage for line 182)."""
         workspace = Workspace(

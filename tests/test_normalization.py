@@ -610,6 +610,32 @@ class TestContextObservables:
         assert context_copy.observables == context.observables
         assert "x" in context_copy.observables
 
+    @pytest.mark.parametrize(
+        "accessor", ["parameters", "observables", "normalization_ranges"]
+    )
+    def test_context_accessors_are_read_only_views(self, accessor):
+        """The accessors return live read-only views rather than copies."""
+        x_var = pt.vector("x")
+        bounds = (pt.constant(0.0), pt.constant(10.0))
+        context = Context(
+            parameters={"x": x_var},
+            observables={"x": bounds},
+            normalization_ranges={"y": bounds},
+        )
+
+        view = getattr(context, accessor)
+        with pytest.raises(TypeError):
+            view["z"] = x_var
+
+    def test_context_parameters_view_sees_later_insertions(self):
+        """``Context.parameters`` is a view of the store, not a snapshot."""
+        x_var = pt.vector("x")
+        context = Context(parameters={"x": x_var})
+
+        view = context.parameters
+        context.add_parameter("z", x_var)
+        assert view["z"] is x_var
+
 
 def _no_fusion_mode() -> Mode:
     """FAST_RUN rewrites without elemwise fusion, on the C linker.

@@ -8,6 +8,7 @@ and lists of parameter names for accessing PyTensor variables.
 from __future__ import annotations
 
 from collections.abc import ItemsView, KeysView, Mapping, ValuesView
+from types import MappingProxyType
 from typing import cast
 
 import pytensor.tensor as pt
@@ -153,19 +154,21 @@ class Context:
         return cast(TensorVar, pt.log(self[key]))
 
     @property
-    def parameters(self) -> dict[str, TensorVar]:
+    def parameters(self) -> Mapping[str, TensorVar]:
         """Get read-only view of parameters."""
-        return self._parameters.copy()
+        # A view rather than a copy: the model builder grows this store with
+        # every built node and reads it several times per distribution.
+        return MappingProxyType(self._parameters)
 
     @property
-    def observables(self) -> dict[str, tuple[TensorVar, TensorVar]]:
+    def observables(self) -> Mapping[str, tuple[TensorVar, TensorVar]]:
         """Observable names mapped to (lower, upper) bound PyTensor expressions."""
-        return self._observables.copy()
+        return MappingProxyType(self._observables)
 
     @property
-    def normalization_ranges(self) -> dict[str, tuple[TensorVar, TensorVar]]:
+    def normalization_ranges(self) -> Mapping[str, tuple[TensorVar, TensorVar]]:
         """Variate names that are not observables mapped to (lower, upper) normalization bounds."""
-        return self._normalization_ranges.copy()
+        return MappingProxyType(self._normalization_ranges)
 
     def keys(self) -> KeysView[str]:
         """Get all parameter names."""

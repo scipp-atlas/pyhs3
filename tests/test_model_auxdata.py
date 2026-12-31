@@ -21,7 +21,7 @@ from scipy.special import gammaln
 from scipy.stats import norm
 
 import pyhs3
-from pyhs3 import model as model_module
+from pyhs3.model import core as model_module
 
 # SR and CR share the normsys bkg_norm; SR has a staterror group, CR a
 # Poisson shapesys with one unconstrained (zero-uncertainty) bin, and every

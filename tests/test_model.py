@@ -1274,13 +1274,13 @@ class TestModelParameterOrdering:
         assert "gauss" in model._compiled_input_names
 
         # Simulate a divergent input list for the probability-space compile.
-        original = hs3.model.explicit_graph_inputs
+        original = hs3.model.core.explicit_graph_inputs
 
         def fake_explicit_graph_inputs(exprs):
             return [var for var in original(exprs) if var.name != "sigma"]
 
         monkeypatch.setattr(
-            hs3.model, "explicit_graph_inputs", fake_explicit_graph_inputs
+            hs3.model.core, "explicit_graph_inputs", fake_explicit_graph_inputs
         )
 
         with pytest.raises(RuntimeError, match="input mismatch"):

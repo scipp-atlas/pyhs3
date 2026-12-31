@@ -16,7 +16,7 @@ from scipy import integrate, stats
 from scipy.stats import poisson
 
 import pyhs3
-from pyhs3 import model as model_module
+from pyhs3.model import core as model_module
 
 
 def _channel(name: str, signal: list[float], background: list[float]) -> dict:

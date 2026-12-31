@@ -13,8 +13,8 @@ from pytensor.graph.traversal import explicit_graph_inputs, io_toposort
 from pytensor.tensor.basic import Split
 
 import pyhs3
-from pyhs3 import model as model_module
 from pyhs3.distributions import GaussianDist
+from pyhs3.model import core as model_module
 
 
 def _workspace(duplicates: tuple[tuple[str, str], ...] = ()) -> pyhs3.Workspace:

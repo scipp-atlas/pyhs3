@@ -6,7 +6,7 @@ import pytest
 from test_model_function_families import _workspace as _family_workspace
 
 import pyhs3
-from pyhs3 import model as model_module
+from pyhs3.model import core as model_module
 
 
 @pytest.fixture

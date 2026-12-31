@@ -23,7 +23,7 @@ from pyhs3.distributions import BinCountsDistribution, Distributions
 from pyhs3.typing.aliases import TensorVar
 
 if TYPE_CHECKING:
-    from pyhs3.model.core import _AuxdataTerm
+    from pyhs3.model.log_prob import AuxdataTerm
 
 # A function compiled by compile_parameter_function, with the names of its
 # inputs in positional order.
@@ -165,7 +165,7 @@ def poisson_toys(
 
 
 def sample_auxdata(
-    auxdata_terms: Mapping[str, _AuxdataTerm],
+    auxdata_terms: Mapping[str, AuxdataTerm],
     unsampleable_auxdata_terms: Mapping[str, str],
     parameters_function: ParameterFunction | None,
     mode: str,

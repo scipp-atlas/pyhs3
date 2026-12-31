@@ -965,13 +965,13 @@ class TestJointLikelihood:
         """A channel whose parameter is a vector stays out of the joint
         kernel and keeps its own Poisson term."""
         joined = []
-        build = pyhs3.model.core.joint_log_likelihood
+        build = pyhs3.model.log_prob.joint_log_likelihood
 
         def recording(channels, context):
             joined.extend(channels)
             return build(channels, context)
 
-        monkeypatch.setattr(pyhs3.model.core, "joint_log_likelihood", recording)
+        monkeypatch.setattr(pyhs3.model.log_prob, "joint_log_likelihood", recording)
         ws = pyhs3.from_hifa(hifa_spec([3, 2]))
         model = ws.model("meas", vectorize=vectorize, progress=False)
         assert model.log_prob is not None

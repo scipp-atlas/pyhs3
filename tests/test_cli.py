@@ -27,6 +27,7 @@ from pyhs3.cli._shared import _stdin_is_tty, read_spec, stdout_is_interactive
 from pyhs3.cli.infer import _select_target
 from pyhs3.cli.spec import _render_table
 from pyhs3.hifa import from_hifa
+from pyhs3.model import Model
 from pyhs3.workspace import Workspace
 
 runner = CliRunner()
@@ -463,13 +464,13 @@ def test_nll_default_params(good_workspace):
     assert value == pytest.approx(_expected_nll(2.0), rel=1e-6)
 
 
-def test_nll_ignores_categorical_parameter_values(tmp_path):
-    """A category name in another parameter point is not a number to layer in."""
+def test_nll_takes_values_from_the_model_parameter_set_only(tmp_path):
+    """Other parameter points of the workspace give no values, wherever they are listed."""
     ws_dict = {
         **_WS_DICT,
         "parameter_points": [
             *_WS_DICT["parameter_points"],
-            {"name": "selection", "parameters": [{"name": "channel", "value": "SR"}]},
+            {"name": "other", "parameters": [{"name": "mean", "value": 5.0}]},
         ],
     }
     path = tmp_path / "workspace.json"
@@ -478,6 +479,23 @@ def test_nll_ignores_categorical_parameter_values(tmp_path):
     assert result.exit_code == 0, result.output
     value = float(result.output.strip().splitlines()[-1])
     assert value == pytest.approx(_expected_nll(2.0), rel=1e-6)
+
+
+def test_nll_evaluates_with_compile_nll(good_workspace, monkeypatch):
+    """The CLI evaluates the likelihood Model.compile_nll compiles."""
+    compiled = []
+    original = Model.compile_nll
+
+    def spy(self, **kwargs):
+        compiled.append(kwargs)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(Model, "compile_nll", spy)
+    result = runner.invoke(app, ["nll", str(good_workspace), "--param", "mean=1.5"])
+    assert result.exit_code == 0, result.output
+    assert len(compiled) == 1
+    value = float(result.output.strip().splitlines()[-1])
+    assert value == pytest.approx(_expected_nll(1.5), rel=1e-6)
 
 
 def test_nll_param_override(good_workspace):
@@ -879,16 +897,43 @@ def test_nll_missing_free_parameter_value(tmp_path):
 
 
 def test_nll_likelihood_target_missing_parameter_value(tmp_path):
-    """A likelihood target selects no parameter set, so a parameter with no
-    value in any parameter point is reported when the NLL is evaluated."""
+    """A likelihood target takes the workspace's first parameter point; a value
+    only a later point gives is not used, and the error lists the sets."""
     spec = json.loads(json.dumps(_WS_DICT))
     del spec["analyses"]
-    spec["parameter_points"][0]["parameters"] = []
+    spec["parameter_points"].insert(0, {"name": "empty", "parameters": []})
     path = tmp_path / "likelihood_no_mean_value.json"
     path.write_text(json.dumps(spec), encoding="utf-8")
     result = runner.invoke(app, ["nll", str(path)])
     assert result.exit_code != 0
-    assert "no value available for model input(s): mean" in _plain(result.output)
+    message = _plain(result.output)
+    assert "no value for free parameter(s): mean" in message
+    assert "--parameter-set NAME (available: empty, params)" in message
+
+
+def test_nll_without_parameter_points_lists_none(tmp_path):
+    """With no parameter points at all, the error says no set is available."""
+    spec = json.loads(json.dumps(_WS_DICT))
+    del spec["analyses"]
+    del spec["parameter_points"]
+    path = tmp_path / "no_points.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    result = runner.invoke(app, ["nll", str(path)])
+    assert result.exit_code != 0
+    assert "(available: none)" in _plain(result.output)
+
+
+def test_nll_param_gives_a_value_without_parameter_set(tmp_path):
+    """--param alone can give every free parameter a value."""
+    spec = json.loads(json.dumps(_WS_DICT))
+    del spec["analyses"]
+    del spec["parameter_points"]
+    path = tmp_path / "no_points.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    result = runner.invoke(app, ["nll", str(path), "--param", "mean=1.5"])
+    assert result.exit_code == 0, result.output
+    value = float(result.output.strip().splitlines()[-1])
+    assert value == pytest.approx(_expected_nll(1.5), rel=1e-6)
 
 
 # ---------------------------------------------------------------------------

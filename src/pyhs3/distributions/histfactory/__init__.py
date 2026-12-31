@@ -155,18 +155,27 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abs
 
     @model_validator(mode="after")
     def _validate_per_bin_parameters(self) -> HistFactoryPrediction:
-        """A ``shapefactor`` or ``staterror`` has one parameter for each bin."""
+        """A ``shapefactor`` or ``staterror`` has one parameter for each bin,
+        and a ``histosys`` one ``hi`` and one ``lo`` entry for each bin.
+
+        A ``histosys`` array of length 1 would otherwise broadcast to every
+        bin when the graph is built.
+        """
         total_bins = self.axes.get_total_bins()
         for sample, label in zip(self.samples, self.samples.labels(), strict=True):
             for mod in sample.modifiers:
-                if (
-                    isinstance(mod, ParametersModifier)
-                    and len(mod.parameters) != total_bins
-                ):
+                if isinstance(mod, ParametersModifier):
+                    count, what = len(mod.parameters), "parameters"
+                elif isinstance(mod, HistoSysModifier):
+                    # HistoSysData already requires len(hi) == len(lo).
+                    count, what = len(mod.data.hi.contents), "hi/lo entries"
+                else:
+                    continue
+                if count != total_bins:
                     msg = (
                         f"{mod.type} modifier {mod.label} in sample "
                         f"{label!r} of channel '{self.name}' has "
-                        f"{len(mod.parameters)} parameters for {total_bins} bins"
+                        f"{count} {what} for {total_bins} bins"
                     )
                     raise ValueError(msg)
         return self

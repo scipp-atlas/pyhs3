@@ -145,7 +145,7 @@ class NamedCollection(RootModel[list[T]]):
         """Initialize computed collections after Pydantic validation.
 
         Raises:
-            PydanticCustomError: A ``duplicate_name`` error, if
+            ValueError: A ``duplicate_name`` ``PydanticCustomError``, if
                 ``_enforce_unique_names`` is set and two items share a
                 name. Duplicate names would otherwise silently shadow one another
                 (last-wins), so collections that opt in fail loudly instead.

@@ -367,6 +367,9 @@ Exceptions
    UnknownParameterOfInterestError
    DuplicateEntityError
    custom_error_msg
+   named_validation_error
+   object_label
+   object_path
 
 Utilities
 ---------

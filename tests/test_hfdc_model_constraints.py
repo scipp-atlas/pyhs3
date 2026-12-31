@@ -23,6 +23,7 @@ from pyhs3.distributions import Distributions, HistFactoryDistChannel
 from pyhs3.domains import Domains, ProductDomain
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata
+from pyhs3.model.graph import GraphBuilder
 from pyhs3.parameter_points import ParameterPoint, ParameterPoints, ParameterSet
 from pyhs3.workspace import Workspace
 
@@ -101,12 +102,26 @@ def _simple_workspace(channels: list[dict], params: list[dict]) -> Workspace:
 
 
 # ---------------------------------------------------------------------------
-# Unit tests: Model._try_bake_hfdc_observed
+# Unit tests: GraphBuilder._try_bake_hfdc_observed
 # ---------------------------------------------------------------------------
 
 
+def _graph_builder(ws: Workspace, likelihood: Likelihood) -> GraphBuilder:
+    """A GraphBuilder of ``ws``'s distributions for ``likelihood``."""
+    return GraphBuilder(
+        context=ws.parameter_context(likelihood="L"),
+        distributions=ws.distributions,
+        functions=ws.functions,
+        observables={},
+        normalization_ranges={},
+        likelihood=likelihood,
+        vectorize=frozenset(),
+        batch_distributions=True,
+    )
+
+
 class TestTryBakeHFDCObserved:
-    """Unit tests for Model._try_bake_hfdc_observed."""
+    """Unit tests for GraphBuilder._try_bake_hfdc_observed."""
 
     def test_skips_non_binned_data_entries(self):
         """Non-BinnedData likelihood entries are skipped; matching BinnedData is baked.
@@ -118,8 +133,6 @@ class TestTryBakeHFDCObserved:
             channels=[_make_channel("SR", [10.0, 20.0], [])],
             params=[],
         )
-        model = ws.model(likelihood="L", progress=False)
-
         sr_channel = next(iter(ws.distributions))
         binned = BinnedData(
             name="SR_data",
@@ -133,13 +146,16 @@ class TestTryBakeHFDCObserved:
         )
         # Unbinned datum comes first so the loop hits `continue` at least once
         # before finding the matching BinnedData.
-        model._likelihood = Likelihood(
-            name="L",
-            distributions=["other_dist", sr_channel.name],
-            data=[unbinned, binned],
+        builder = _graph_builder(
+            ws,
+            Likelihood(
+                name="L",
+                distributions=["other_dist", sr_channel.name],
+                data=[unbinned, binned],
+            ),
         )
 
-        result = model._try_bake_hfdc_observed("SR_observed")
+        result = builder._try_bake_hfdc_observed("SR_observed")
         assert result is not None
         np.testing.assert_array_equal(result.data, [10.0, 20.0])
 
@@ -149,19 +165,17 @@ class TestTryBakeHFDCObserved:
             channels=[_make_channel("SR", [10.0, 20.0], [])],
             params=[],
         )
-        model = ws.model(likelihood="L", progress=False)
-
         sr_channel = next(iter(ws.distributions))
         binned = BinnedData(
             name="SR_data",
             axes=[{"name": "x_SR", "min": 0.0, "max": 10.0, "nbins": 2}],
             contents=[10.0, 20.0],
         )
-        model._likelihood = Likelihood(
-            name="L", distributions=[sr_channel.name], data=[binned]
+        builder = _graph_builder(
+            ws, Likelihood(name="L", distributions=[sr_channel.name], data=[binned])
         )
 
-        result = model._try_bake_hfdc_observed("other_observed")
+        result = builder._try_bake_hfdc_observed("other_observed")
 
         assert result is None
 

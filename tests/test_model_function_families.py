@@ -11,7 +11,7 @@ from pytensor.tensor.basic import Split
 
 import pyhs3
 from pyhs3.functions import InterpolationFunction
-from pyhs3.model import core as model_module
+from pyhs3.model import graph as graph_module
 
 #: HS3 v0.3 interpolation descriptors keyed by the ROOT interpolation code each
 #: reproduces.
@@ -152,7 +152,7 @@ def _workspace() -> pyhs3.Workspace:
 @pytest.fixture
 def unbatched(monkeypatch):
     """Build models without families, as the per-function reference."""
-    monkeypatch.setattr(model_module, "plan_families", lambda *_a, **_k: [])
+    monkeypatch.setattr(graph_module, "plan_families", lambda *_a, **_k: [])
 
 
 def _model():

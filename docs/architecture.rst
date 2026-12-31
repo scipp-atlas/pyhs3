@@ -42,9 +42,12 @@ component kind has its own module or package under ``src/pyhs3/`` (for example
 Model
 ^^^^^
 
-The ``Model`` (``src/pyhs3/model.py``) is built from a ``Workspace`` for a
+The ``Model`` (``src/pyhs3/model/core.py``) is built from a ``Workspace`` for a
 given analysis or likelihood and holds the symbolic PyTensor graph of the
-model. It evaluates individual distributions, holds the symbolic joint
+model. The other modules of ``src/pyhs3/model/`` do the work of its stages:
+``graph.py`` builds the graph (``GraphBuilder``), ``log_prob.py`` the joint
+log-probability, ``generate.py`` the expected and toy data, and ``summary.py``
+the summaries of a built model. It evaluates individual distributions, holds the symbolic joint
 log-probability of a likelihood as ``Model.log_prob``, and compiles the
 negative log-likelihood for minimizers with ``compile_nll()``, which returns a
 ``CompiledNLL`` (``src/pyhs3/compiled.py``) whose ``value``, ``grad`` and
@@ -149,8 +152,8 @@ The typical flow through pyhs3:
 Graph Construction
 ~~~~~~~~~~~~~~~~~~
 
-``src/pyhs3/networks.py`` and ``Model._build_dependency_graph`` in
-``src/pyhs3/model.py`` build the graph:
+``src/pyhs3/networks.py`` and ``GraphBuilder`` in
+``src/pyhs3/model/graph.py`` build the graph:
 
 1. Collect all components (distributions, functions, parameters)
 2. Build a dependency graph with rustworkx

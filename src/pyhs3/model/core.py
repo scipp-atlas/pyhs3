@@ -7,7 +7,6 @@ import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
@@ -16,7 +15,7 @@ import pytensor.tensor as pt
 from pytensor.compile.maker import function
 from pytensor.compile.mode import Mode
 from pytensor.configdefaults import config
-from pytensor.graph.traversal import ancestors, applys_between, explicit_graph_inputs
+from pytensor.graph.traversal import ancestors, explicit_graph_inputs
 from pytensor.tensor.variable import TensorConstant
 from rich.progress import (
     BarColumn,
@@ -48,8 +47,9 @@ from pyhs3.graph_viz import (
     DEFAULT_OP_PARAMS,
     ConstArrayMode,
     OpParamMode,
-    render_graph,
+    visualize_graph,
 )
+from pyhs3.model.summary import entity_type, graph_summary, model_repr
 from pyhs3.networks import Family, build_dependency_graph, plan_families
 from pyhs3.nll_graph import vectorize_stacks
 from pyhs3.parameter_context import ParameterContext
@@ -2264,25 +2264,12 @@ class Model:
         Raises:
             ImportError: If pydot is not installed.
         """
-        if name not in self.distributions:
-            msg = f"Distribution '{name}' not found in model"
-            raise ValueError(msg)
-
-        dist = self.distributions[name]
-
-        if outfile is not None:
-            filename = outfile
-        else:
-            base_filename = f"{name}_graph.{fmt}"
-            if path is not None:
-                filename = str(Path(path) / base_filename)
-            else:
-                filename = base_filename
-
-        return render_graph(
-            dist,
-            filename,
+        return visualize_graph(
+            self.distributions,
+            name,
             fmt,
+            outfile,
+            path,
             op_params=op_params,
             show_id=show_id,
             show_dtype=show_dtype,
@@ -2293,28 +2280,9 @@ class Model:
 
     def __repr__(self) -> str:
         """Provide a concise overview of the model structure."""
-        param_names = list(self.parameters.keys())
-        dist_names = list(self.distributions.keys())
-        func_names = list(self.functions.keys())
-
-        param_display = ", ".join(param_names[:5]) + (
-            "..." if len(param_names) > 5 else ""
+        return model_repr(
+            self.mode, self.parameters, self.distributions, self.functions
         )
-        dist_display = ", ".join(dist_names[:3]) + (
-            "..." if len(dist_names) > 3 else ""
-        )
-        func_display = ", ".join(func_names[:3]) + (
-            "..." if len(func_names) > 3 else ""
-        )
-
-        mode_status = self.mode
-
-        return f"""Model(
-    mode: {mode_status}
-    parameters: {len(param_names)} ({param_display})
-    distributions: {len(dist_names)} ({dist_display})
-    functions: {len(func_names)} ({func_display})
-)"""
 
     def entity_type(self, name: str) -> EntityType:
         """
@@ -2361,11 +2329,7 @@ class Model:
             >>> model.entity_type("mu")
             'parameter'
         """
-        try:
-            return self._entity_types[name]
-        except KeyError:
-            msg = f"Entity '{name}' not found in model"
-            raise ValueError(msg) from None
+        return entity_type(self._entity_types, name)
 
     def graph_summary(self, name: str) -> str:
         """
@@ -2377,25 +2341,9 @@ class Model:
         Returns:
             str: Summary of the graph structure.
         """
-        if name not in self.distributions:
-            msg = f"Distribution '{name}' not found in model"
-            raise ValueError(msg)
-
-        dist = self.distributions[name]
-        inputs = list(explicit_graph_inputs([dist]))
-
-        # Count different types of operations
-        applies = list(applys_between(inputs, [dist]))
-
-        op_types: dict[str, int] = {}
-        for apply in applies:
-            op_name = type(apply.op).__name__
-            op_types[op_name] = op_types.get(op_name, 0) + 1
-
-        compile_info = f"\n    Mode: {self.mode}\n    Compiled: {'Yes' if name in self._compiled_functions else 'No'}"
-
-        return f"""Distribution '{name}':
-    Input variables: {len(inputs)}
-    Graph operations: {len(applies)}
-    Operation types: {dict(sorted(op_types.items()))}{compile_info}
-"""
+        return graph_summary(
+            self.distributions,
+            name,
+            self.mode,
+            compiled=name in self._compiled_functions,
+        )

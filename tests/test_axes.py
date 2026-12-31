@@ -11,7 +11,6 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from pyhs3.axes import (
-    Axes,
     Axis,
     BinnedAxes,
     BinnedAxis,
@@ -543,7 +542,7 @@ class TestAxes:
             {"name": "x", "min": 0.0, "max": 10.0, "nbins": 5},
             {"name": "y", "edges": [0.0, 2.5, 5.0, 10.0]},
         ]
-        axes = Axes(axes_data)
+        axes = BinnedAxes(axes_data)
         assert len(axes) == 2
 
     def test_axes_getitem(self):
@@ -552,7 +551,7 @@ class TestAxes:
             {"name": "x", "min": 0.0, "max": 10.0, "nbins": 5},
             {"name": "y", "edges": [0.0, 2.5, 5.0, 10.0]},
         ]
-        axes = Axes(axes_data)
+        axes = BinnedAxes(axes_data)
 
         # Test access by index
         first_axis = axes[0]
@@ -567,7 +566,7 @@ class TestAxes:
             {"name": "x", "min": 0.0, "max": 10.0, "nbins": 5},
             {"name": "y", "edges": [0.0, 2.5, 5.0, 10.0]},
         ]
-        axes = Axes(axes_data)
+        axes = BinnedAxes(axes_data)
 
         names = [axis.name for axis in axes]
         assert names == ["x", "y"]

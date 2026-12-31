@@ -20,15 +20,14 @@ class Context:
     """
     Context for parameter resolution in HS3 expressions.
 
-    Provides access to both user-provided parameters and model-computed values
-    (such as auxiliary parameters used by constraints). Distinguishes between
-    parameters and computed values while providing a unified access interface.
+    Maps parameter names to the PyTensor variables a model builds, together
+    with the observables, broadcasting views and normalization ranges that
+    distribution expressions read.
     """
 
     def __init__(
         self,
         parameters: Mapping[str, TensorVar],
-        auxiliaries: Mapping[str, TensorVar] | None = None,
         observables: Mapping[str, tuple[TensorVar, TensorVar]] | None = None,
         views: Mapping[str, TensorVar] | None = None,
         normalization_ranges: Mapping[str, tuple[TensorVar, TensorVar]] | None = None,
@@ -38,7 +37,6 @@ class Context:
 
         Args:
             parameters: Dictionary of user-provided parameters (1-D leaves for vectors)
-            auxiliaries: Dictionary of model-computed auxiliary values
             observables: Dictionary mapping observable names to (lower, upper) bound tuples
             views: ExpandDims views for broadcasting — observable leaves are (N, 1),
                    non-observable vector overrides are (1, N).  When present, looking up
@@ -49,12 +47,8 @@ class Context:
                    observables to the (lower, upper) bounds a distribution with
                    that variate is normalized over (HS3 v0.3 section 2.1); unlike
                    observables, these names are not fed in event by event.
-
-        Raises:
-            ValueError: If there's any overlap between parameter and auxiliary names
         """
         self._parameters = dict(parameters)
-        self._auxiliaries = dict(auxiliaries) if auxiliaries else {}
         self._observables = dict(observables) if observables else {}
         self._views = dict(views) if views else {}
         self._normalization_ranges = (
@@ -64,66 +58,45 @@ class Context:
         # probability-space values; see add_log_density()/log_density().
         self._log_densities: dict[str, TensorVar] = {}
 
-        # Validate no key duplication between parameters and auxiliaries
-        parameter_keys = set(self._parameters.keys())
-        auxiliary_keys = set(self._auxiliaries.keys())
-        overlap = parameter_keys & auxiliary_keys
-
-        if overlap:
-            msg = f"Parameter names cannot overlap between parameters and auxiliaries. Overlapping names: {sorted(overlap)}"
-            raise ValueError(msg)
-
     def __getitem__(self, key: str) -> TensorVar:
         """
         Get parameter value from context.
 
         Returns the ExpandDims view if one is registered for ``key`` (so that
         distribution expressions receive the correct broadcast shape), otherwise
-        falls through to parameters then auxiliaries.
+        falls through to parameters.
 
         Args:
             key: Parameter name (str)
 
         Returns:
-            TensorVar: The view (if registered), or the raw parameter/auxiliary value
+            TensorVar: The view (if registered), or the raw parameter value
 
         Raises:
-            KeyError: If parameter is not found in views, parameters, or auxiliaries
+            KeyError: If parameter is not found in views or parameters
         """
         if key in self._views:
             return self._views[key]
         if key in self._parameters:
             return self._parameters[key]
-        if key in self._auxiliaries:
-            return self._auxiliaries[key]
         msg = f"Parameter '{key}' not found in context"
         raise KeyError(msg)
 
     def __contains__(self, key: str) -> bool:
         """Check if parameter name exists in context."""
-        return key in self._parameters or key in self._auxiliaries
+        return key in self._parameters
 
     def add_parameter(self, key: str, value: TensorVar) -> None:
         """Insert a single resolved parameter tensor into the context in place.
 
         Used by the model builder to grow one long-lived context incrementally
         as nodes are built in topological order, rather than reconstructing a
-        fresh context per node.  Preserves the parameter/auxiliary overlap
-        invariant enforced in :meth:`__init__`.
+        fresh context per node.
 
         Args:
             key: Parameter name to insert.
             value: Resolved PyTensor variable for the parameter.
-
-        Raises:
-            ValueError: If ``key`` already exists among the auxiliaries.
         """
-        if key in self._auxiliaries:
-            msg = (
-                "Parameter names cannot overlap between parameters and "
-                f"auxiliaries. Overlapping names: ['{key}']"
-            )
-            raise ValueError(msg)
         self._parameters[key] = value
 
     def add_view(self, key: str, view: TensorVar) -> None:
@@ -188,11 +161,6 @@ class Context:
         return MappingProxyType(self._parameters)
 
     @property
-    def auxiliaries(self) -> dict[str, TensorVar]:
-        """Get read-only view of auxiliaries."""
-        return self._auxiliaries.copy()
-
-    @property
     def observables(self) -> Mapping[str, tuple[TensorVar, TensorVar]]:
         """Observable names mapped to (lower, upper) bound PyTensor expressions."""
         return MappingProxyType(self._observables)
@@ -203,28 +171,21 @@ class Context:
         return MappingProxyType(self._normalization_ranges)
 
     def keys(self) -> KeysView[str]:
-        """Get all parameter names (both parameters and auxiliaries)."""
-        # Create a view of combined keys
-        combined = {**self._parameters, **self._auxiliaries}
-        return combined.keys()
+        """Get all parameter names."""
+        return self._parameters.keys()
 
     def values(self) -> ValuesView[TensorVar]:
-        """Get all parameter values (both parameters and auxiliaries)."""
-        # Create a view of combined values
-        combined = {**self._parameters, **self._auxiliaries}
-        return combined.values()
+        """Get all parameter values."""
+        return self._parameters.values()
 
     def items(self) -> ItemsView[str, TensorVar]:
-        """Get all parameter name-value pairs (both parameters and auxiliaries)."""
-        # Create a view of combined items
-        combined = {**self._parameters, **self._auxiliaries}
-        return combined.items()
+        """Get all parameter name-value pairs."""
+        return self._parameters.items()
 
     def copy(self) -> Context:
         """Create a copy of this context."""
         copied = Context(
             parameters=self._parameters.copy(),
-            auxiliaries=self._auxiliaries.copy(),
             observables=self._observables.copy(),
             views=self._views.copy(),
             normalization_ranges=self._normalization_ranges.copy(),

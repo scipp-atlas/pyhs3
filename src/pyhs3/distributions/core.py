@@ -574,7 +574,7 @@ class Distribution(Evaluable, ABC):
 
         The model stacks the scalar :meth:`log_expression` of the stackable
         auxiliary distributions of each type, and
-        :func:`~pyhs3.nll_graph.vectorize_stacks` lifts their matching
+        ``pyhs3.nll_graph.vectorize_stacks`` lifts their matching
         operations into operations on stacked inputs.
 
         That needs an :attr:`elementwise` type, a scalar input for every field

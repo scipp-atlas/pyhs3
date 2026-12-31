@@ -19,7 +19,6 @@ from pyhs3.distributions import (
     cms,
     composite,
     histfactory,
-    histogram,
     mathematical,
     physics,
 )
@@ -55,9 +54,6 @@ ArrayDist = composite.ArrayDist
 BinCountsDistribution = composite.BinCountsDistribution
 BinCountsExtendedDist = composite.BinCountsExtendedDist
 BinCountsDensityDist = composite.BinCountsDensityDist
-
-# Histogram distributions
-HistogramDist = histogram.HistogramDist
 
 # HistFactory distributions
 HistFactoryDistChannel = histfactory.HistFactoryDistChannel
@@ -109,7 +105,6 @@ __all__ = [
     "GenNormalDist",
     "GenericDist",
     "HistFactoryDistChannel",
-    "HistogramDist",
     "LandauDist",
     "LogDensityFunctionDist",
     "LogNormalDist",
@@ -133,7 +128,6 @@ registered_distributions: dict[str, type[Distribution]] = {
     **basic.distributions,
     **composite.distributions,
     **histfactory.distributions,
-    **histogram.distributions,
     **mathematical.distributions,
     **physics.distributions,
     **cms.distributions,

@@ -1172,7 +1172,6 @@ class Model:
             # Distribution.log_prob_terms; the model owns the channel-dataset
             # pairing and applies event weights and sums over events.
             contrib = self._distribution_objects[dist_name].log_prob_terms(
-                self.distributions,
                 self.log_distributions,
                 self._distribution_objects,
             )

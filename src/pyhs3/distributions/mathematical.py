@@ -23,7 +23,7 @@ from pyhs3.context import Context
 from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import Distribution
 from pyhs3.generic_parse import GenericExpressionMixin
-from pyhs3.normalization import substitute_variable
+from pyhs3.normalization import bound_tensors, substitute_variable
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)
@@ -314,7 +314,7 @@ class ChebychevDist(BatchableDistribution):
         coefficients = self.get_parameter_list(context, "coefficients")
         x_min, x_max = self._resolved_bounds(context)
 
-        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
+        lower_t, upper_t = bound_tensors(leaf, lower, upper)
 
         def antiderivative(bound_t: TensorVar) -> TensorVar:
             # The bound enters in the view's shape, e.g. (1, 1) for an (N, 1)

@@ -26,7 +26,9 @@ from pyhs3.context import Context
 from pyhs3.normalization import (
     _BREAKPOINT_GL_ORDER,
     _GL_ORDER,
+    bound_tensors,
     gauss_legendre_integral,
+    multidimensional_normalization_error,
     require_finite_bounds,
     substitute_variable,
 )
@@ -36,32 +38,6 @@ log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from pyhs3.distributions import Distributions
-
-
-def multidimensional_normalization_error(
-    observable_names: Sequence[str],
-) -> NotImplementedError:
-    """The error for a density that needs normalization over several observables.
-
-    pyhs3 normalizes over one observable at a time
-    (https://github.com/scipp-atlas/pyhs3/issues/214).
-
-    Args:
-        observable_names: The observables the density would be normalized over.
-
-    Returns:
-        The error to raise.
-    """
-    msg = (
-        f"Multi-dimensional normalization is not yet supported "
-        f"(observables: {list(observable_names)}). "
-        f"See https://github.com/scipp-atlas/pyhs3/issues/214. "
-        f"A distribution that depends on an observable only through "
-        f"a function is also affected: whether it is normalized over "
-        f"that observable (joint) or conditioned on it is undecided, "
-        f"see https://github.com/scipp-atlas/pyhs3/issues/396"
-    )
-    return NotImplementedError(msg)
 
 
 @dataclass
@@ -272,7 +248,7 @@ class Distribution(Evaluable, ABC):
         # replacement propagates through every ExpandDims(leaf) view in the
         # expression.
         leaf = context.parameters[obs_name]
-        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
+        lower_t, upper_t = bound_tensors(leaf, lower, upper)
         # substitute_variable rebuilds only the nodes downstream of x and
         # infers their types again from the (1,) bound, so the integral's
         # former event axis is statically length 1 (broadcastable,
@@ -281,36 +257,6 @@ class Distribution(Evaluable, ABC):
         upper_val = substitute_variable(expr, leaf, upper_t)
         lower_val = substitute_variable(expr, leaf, lower_t)
         return cast(TensorVar, upper_val - lower_val)
-
-    @staticmethod
-    def _bound_tensors(
-        leaf: TensorVar, lower: TensorVar, upper: TensorVar
-    ) -> tuple[TensorVar, TensorVar]:
-        """
-        ``(lower, upper)`` as tensors to substitute for ``leaf``.
-
-        An observable's leaf is a vector, so each bound becomes a list of one,
-        shape ``(1,)``. A scalar leaf (a variate with a range from the
-        analysis domains) takes the bounds as scalars, so the integral is a
-        scalar like the variate and gains no length-1 event axis.
-
-        Args:
-            leaf: The variable the bounds are substituted for.
-            lower: Lower integration bound.
-            upper: Upper integration bound.
-
-        Returns:
-            The bounds, with ``leaf``'s dtype.
-        """
-        if leaf.ndim == 0:
-            return (
-                pt.as_tensor_variable(lower, dtype=leaf.dtype),
-                pt.as_tensor_variable(upper, dtype=leaf.dtype),
-            )
-        return (
-            pt.as_tensor_variable([lower], dtype=leaf.dtype),
-            pt.as_tensor_variable([upper], dtype=leaf.dtype),
-        )
 
     def _resolved_bounds(self, context: Context) -> tuple[TensorVar, TensorVar]:
         """

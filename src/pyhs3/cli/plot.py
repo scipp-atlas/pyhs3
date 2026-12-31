@@ -11,42 +11,23 @@ for :class:`~pyhs3.data.UnbinnedData`. Requires the ``plot`` optional extra
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
 from pyhs3.cli._shared import load_workspace
 from pyhs3.data import BinnedData, Data, Datum, UnbinnedData
 
+try:  # matplotlib is an optional dependency, needed only for ``pyhs3 plot``.
+    from matplotlib import figure as mpl_figure
+except ImportError:  # pragma: no cover - exercised without the plot extra
+    mpl_figure = None
+
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 #: Output formats matplotlib's ``savefig`` can write directly.
 _SUPPORTED_FORMATS = ("png", "pdf", "svg")
-
-
-def _require_matplotlib_pyplot() -> Any:
-    """Import ``matplotlib.pyplot`` on the non-interactive Agg backend.
-
-    The backend must be selected before ``pyplot`` is imported, matching how
-    ``docs/conf.py`` configures the Sphinx ``.. plot::`` directive, so this
-    works headlessly (no display) in CI and other server environments.
-
-    Raises:
-        typer.BadParameter: matplotlib is not installed.
-    """
-    try:
-        import matplotlib as mpl  # noqa: PLC0415  # pylint: disable=import-outside-toplevel
-
-        mpl.use("Agg")
-        import matplotlib.pyplot as plt  # noqa: PLC0415  # pylint: disable=import-outside-toplevel
-    except ImportError as exc:
-        msg = (
-            "pyhs3 plot requires matplotlib: install it with "
-            "`pip install 'pyhs3[plot]'`"
-        )
-        raise typer.BadParameter(msg) from exc
-    return plt
 
 
 def _plot_binned(fig: Figure, data: BinnedData) -> None:
@@ -140,7 +121,12 @@ def plot(
         )
         raise typer.BadParameter(msg)
 
-    plt = _require_matplotlib_pyplot()
+    if mpl_figure is None:
+        msg = (
+            "pyhs3 plot requires matplotlib: install it with "
+            "`pip install 'pyhs3[plot]'`"
+        )
+        raise typer.BadParameter(msg)
 
     ws = load_workspace(workspace)
     data_collection = ws.data if ws.data is not None else Data([])
@@ -152,17 +138,18 @@ def plot(
     datum: Datum = data_collection[data_name]
     destination = outfile if outfile is not None else Path(f"{data_name}.{fmt}")
 
-    fig = plt.figure()
-    try:
-        if isinstance(datum, BinnedData):
-            _plot_binned(fig, datum)
-        elif isinstance(datum, UnbinnedData):
-            _plot_unbinned(fig, datum)
-        else:
-            msg = f"plotting data of type {type(datum).__name__!r} is not yet supported"
-            raise typer.BadParameter(msg)
-        fig.savefig(destination, format=fmt)
-    finally:
-        plt.close(fig)
+    # A Figure made without pyplot saves through matplotlib's file canvas for
+    # the format, whatever GUI backend is configured, so this works headlessly
+    # (no display) in CI and other server environments; pyplot holds no
+    # reference to it, so there is nothing to close.
+    fig = mpl_figure.Figure()
+    if isinstance(datum, BinnedData):
+        _plot_binned(fig, datum)
+    elif isinstance(datum, UnbinnedData):
+        _plot_unbinned(fig, datum)
+    else:
+        msg = f"plotting data of type {type(datum).__name__!r} is not yet supported"
+        raise typer.BadParameter(msg)
+    fig.savefig(destination, format=fmt)
 
     typer.echo(str(destination))

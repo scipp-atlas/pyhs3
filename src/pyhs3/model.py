@@ -2209,14 +2209,6 @@ class Model:
         Raises:
             ImportError: If pydot is not installed.
         """
-        try:
-            from pytensor.printing import (  # noqa: F401, PLC0415  # pylint: disable=import-outside-toplevel,unused-import
-                pydotprint as _pydotprint_availability_probe,
-            )
-        except ImportError as e:
-            msg = "Graph visualization requires pydot. Install with: pip install pydot"
-            raise ImportError(msg) from e
-
         if name not in self.distributions:
             msg = f"Distribution '{name}' not found in model"
             raise ValueError(msg)

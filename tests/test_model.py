@@ -507,12 +507,8 @@ class TestModelGraphVisualization:
         """Test that visualize_graph handles ImportError appropriately."""
         model = simple_workspace.model(domain="default_domain")
 
-        # Mock the import to raise ImportError
-        def mock_import(*_args, **_kwargs):
-            msg = "No module named 'pydot'"
-            raise ImportError(msg)
-
-        monkeypatch.setattr("builtins.__import__", mock_import)
+        # graph_viz holds None for pydot when its import failed.
+        monkeypatch.setattr("pyhs3.graph_viz.pydot", None)
 
         with pytest.raises(ImportError, match="Graph visualization requires pydot"):
             model.visualize_graph("gauss")

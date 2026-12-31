@@ -26,8 +26,8 @@ from pytensor.tensor import linalg
 from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.context import Context
+from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import (
-    BatchableDistribution,
     Distribution,
     SampleableDistribution,
     multidimensional_normalization_error,

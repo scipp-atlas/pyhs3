@@ -20,7 +20,8 @@ from pyhs3.distributions import (
     RelativisticBreitWignerDist,
     registered_distributions,
 )
-from pyhs3.distributions.core import BatchableDistribution, Distribution
+from pyhs3.distributions.batching import BatchableDistribution
+from pyhs3.distributions.core import Distribution
 from pyhs3.functions import Functions
 from pyhs3.networks import build_dependency_graph, plan_families
 from pyhs3.parameter_points import ParameterSet
@@ -247,7 +248,7 @@ class TestBatchedDistributionFallback:
         context, leaves = _observable_context(names=("x", "y"))
         members = [_crystal_ball("cb0", m="x"), _crystal_ball("cb1", m="y")]
         _add_crystal_ball_parameters(context, members, np.random.default_rng(3))
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
         assert "cb0" in caplog.text
         fn = pytensor.function(
@@ -265,7 +266,7 @@ class TestBatchedDistributionFallback:
         _add_crystal_ball_parameters(context, members, np.random.default_rng(4))
         scan = pt.dvector("cb0_m0")
         context.add_parameter("cb0_m0", scan[None, :])  # a (1, M) view
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
         assert "cb0" in caplog.text
         fn = pytensor.function(
@@ -281,7 +282,7 @@ class TestBatchedDistributionFallback:
         context, leaves = _observable_context()
         members = [_crystal_ball("cb0")]
         _add_crystal_ball_parameters(context, members, np.random.default_rng(5))
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
         assert "built on its own" not in caplog.text
         fn = pytensor.function(
@@ -304,7 +305,7 @@ class TestBatchedDistributionFallback:
             context.add_parameter(f"m{k}", pt.constant(1.0 + 0.1 * k))
             for key, tensor in member.constants.items():
                 context.add_parameter(key, tensor)
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
         assert "nested fields" in caplog.text
         fn = pytensor.function(
@@ -337,7 +338,7 @@ class TestBatchedDistributionFallback:
         for member in members:
             for key, tensor in member.constants.items():
                 context.add_parameter(key, tensor)
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
         assert "normalization range from the domains" in caplog.text
         fn = pytensor.function(
@@ -357,7 +358,7 @@ class TestBatchedDistributionFallback:
         for k in range(2):
             context.add_parameter(f"a{k}", pt.constant(1.0 + k))
             context.add_parameter(f"b{k}", pt.constant(0.01 * (k + 1)))
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
         assert "built on its own" not in caplog.text
         assert all(_has_split(out) for out in batched)
@@ -380,7 +381,7 @@ class TestBatchedDistributionFallback:
         context.add_parameter("mu", mu)
         for k in range(2):
             context.add_parameter(f"s{k}", pt.constant(2.0 + k))
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
         assert "has no length-1 batch axis" in caplog.text
         fn = pytensor.function(
@@ -453,7 +454,7 @@ class TestBatchedDistributionSubBatches:
             for key, tensor in member.constants.items():
                 context.add_parameter(key, tensor)
 
-        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.batching"):
             batched = _batched(members, context)
 
         assert "built on its own" not in caplog.text

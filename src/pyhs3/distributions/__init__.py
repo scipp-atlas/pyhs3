@@ -22,8 +22,8 @@ from pyhs3.distributions import (
     mathematical,
     physics,
 )
+from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import (
-    BatchableDistribution,
     Distribution,
     LogProbTerms,
     SampleableDistribution,

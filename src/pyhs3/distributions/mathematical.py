@@ -20,7 +20,8 @@ from pydantic import (
 
 from pyhs3.base import balanced_sum
 from pyhs3.context import Context
-from pyhs3.distributions.core import BatchableDistribution, Distribution
+from pyhs3.distributions.batching import BatchableDistribution
+from pyhs3.distributions.core import Distribution
 from pyhs3.generic_parse import GenericExpressionMixin
 from pyhs3.normalization import substitute_variable
 from pyhs3.typing.aliases import TensorVar

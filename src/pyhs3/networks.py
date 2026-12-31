@@ -16,7 +16,8 @@ from typing import Any, TypeVar, cast
 import rustworkx as rx
 
 from pyhs3.base import Evaluable, HasDependencies, HasInternalNodes
-from pyhs3.distributions.core import BatchableDistribution, Distribution
+from pyhs3.distributions.batching import BatchableDistribution
+from pyhs3.distributions.core import Distribution
 from pyhs3.exceptions import DuplicateEntityError
 from pyhs3.functions.core import BatchableFunction
 from pyhs3.typing.aliases import EntityType, TensorVar

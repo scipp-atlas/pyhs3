@@ -32,6 +32,7 @@ Modules
 
    compiled
    distributions
+   distributions.batching
    functions
    axes
    domains

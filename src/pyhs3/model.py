@@ -38,7 +38,8 @@ from pyhs3.distributions import (
     Distributions,
     HistFactoryDistChannel,
 )
-from pyhs3.distributions.core import BatchableDistribution, SampleableDistribution
+from pyhs3.distributions.batching import BatchableDistribution
+from pyhs3.distributions.core import SampleableDistribution
 from pyhs3.distributions.histfactory import joint_log_likelihood
 from pyhs3.exceptions import WorkspaceValidationError, object_label
 from pyhs3.functions import Functions

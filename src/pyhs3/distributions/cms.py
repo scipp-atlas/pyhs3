@@ -14,7 +14,8 @@ from typing import ClassVar, Literal, cast
 import pytensor.tensor as pt
 
 from pyhs3.context import Context
-from pyhs3.distributions.core import BatchableDistribution, Distribution
+from pyhs3.distributions.batching import BatchableDistribution
+from pyhs3.distributions.core import Distribution
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)

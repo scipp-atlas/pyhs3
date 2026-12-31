@@ -40,6 +40,7 @@ from pyhs3.distributions import (
 )
 from pyhs3.distributions.core import BatchableDistribution, SampleableDistribution
 from pyhs3.distributions.histfactory import joint_log_likelihood
+from pyhs3.exceptions import WorkspaceValidationError, object_label
 from pyhs3.functions import Functions
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.graph_viz import (
@@ -1084,7 +1085,15 @@ class Model:
             self._likelihood.distributions, self._likelihood.data, strict=True
         ):
             if isinstance(datum, str):
-                continue
+                # A Workspace replaces each data reference with the data it
+                # names; a string reaches here only from a Likelihood that no
+                # workspace resolved, and there is no data to evaluate it on.
+                msg = (
+                    f"{object_label('likelihoods', self._likelihood.name)}: data "
+                    f"'{datum}' is an unresolved reference; build the model "
+                    f"through a Workspace so its data references resolve."
+                )
+                raise WorkspaceValidationError(msg)
             entries = getattr(datum, "entries", None)
             dist_name = (
                 dist_obj.name if isinstance(dist_obj, Distribution) else str(dist_obj)
@@ -1240,8 +1249,6 @@ class Model:
         for group in stacks.values():
             terms.append(group[0] if len(group) == 1 else pt.stack(group).sum())
 
-        if not terms:
-            return pt.constant(np.float64(0.0))
         terms = [_drop_view_axis(term) for term in terms]
         joint = (
             terms[0] if len(terms) == 1 else cast(TensorVar, pt.add(*terms))  # pylint: disable=no-value-for-parameter

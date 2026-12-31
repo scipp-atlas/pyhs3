@@ -24,7 +24,6 @@ except ImportError:
 from pytensor.graph.fg import FunctionGraph
 from pytensor.graph.rewriting.basic import MergeOptimizer
 from pytensor.graph.traversal import explicit_graph_inputs
-from pytensor.tensor import TensorConstant
 
 from pyhs3 import Workspace, from_hifa, jaxify
 from pyhs3.data import PointData
@@ -1222,8 +1221,8 @@ def test_log_prob_binned_data_with_non_histfactory_dist_raises():
         _ = model.log_prob
 
 
-def test_log_prob_string_datum_skipped_returns_constant_zero():
-    """Likelihood with unresolved string datum refs skips all pairs → constant 0.0."""
+def test_log_prob_string_datum_raises():
+    """A data reference no workspace resolved has nothing to evaluate."""
     likelihood = Likelihood(name="L", distributions=["gauss1"], data=["data1"])
     model = Model(
         context=ParameterContext(
@@ -1236,10 +1235,10 @@ def test_log_prob_string_datum_skipped_returns_constant_zero():
         mode="FAST_COMPILE",
         likelihood=likelihood,
     )
-    lp = model.log_prob
-    assert isinstance(lp, TensorConstant)
-    fn = pytensor.function([], lp)
-    assert float(fn()) == pytest.approx(0.0)
+    with pytest.raises(
+        WorkspaceValidationError, match=r"likelihoods\['L'\].*'data1'.*unresolved"
+    ):
+        _ = model.log_prob
 
 
 def test_log_prob_aux_distributions_contributes_to_log_prob():

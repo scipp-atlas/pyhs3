@@ -360,7 +360,8 @@ class UniformDist(Distribution):
 # Poisson.logpdf uses, does not sum over the axes it broadcasts (pytensor
 # 3.3.8), so the gradient for a (1, K) stack of means against an (N, 1)
 # observable comes out (N, K) and the model's gradient fails to evaluate.
-# Tracked upstream as https://github.com/pymc-devs/pytensor/issues/2865.
+# Tracked in https://github.com/scipp-atlas/pyhs3/issues/600 (upstream:
+# https://github.com/pymc-devs/pytensor/issues/2865).
 class PoissonDist(SampleableDistribution):
     r"""
     Poisson probability distribution.

@@ -477,8 +477,8 @@ involves the observed event count, are declared through
 :meth:`~pyhs3.distributions.Distribution.log_prob_terms`.
 
 Not every term a distribution contributes to the joint log-likelihood is a
-per-event log-density. ``log_prob_terms(expressions, log_expressions,
-distributions)`` lets a distribution describe its contributions
+per-event log-density. ``log_prob_terms(log_expressions, distributions)``
+lets a distribution describe its contributions
 structurally, returning a :class:`~pyhs3.distributions.core.LogProbTerms`
 with two kinds of terms:
 

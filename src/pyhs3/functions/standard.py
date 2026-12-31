@@ -30,7 +30,6 @@ from pyhs3.base import DecayType, ResolutionModel, balanced_product, balanced_su
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
-from pyhs3.distributions.histogram import HistogramData
 from pyhs3.distributions.mathematical import polynomial
 from pyhs3.domains import ProductDomain
 from pyhs3.functions.core import BatchableFunction, Function
@@ -896,31 +895,6 @@ class CMSAsymPowFunction(Function):
         )
 
 
-# Abstract on purpose: pyhs3 does not evaluate the histogram function, so
-# constructing one raises TypeError and a workspace rejects the type.
-class HistogramFunction(Function):  # pylint: disable=abstract-method
-    r"""
-    Histogram function implementation.
-
-    Implements a histogram-based function that provides piecewise constant
-    values based on bin lookup. Used for non-parametric functions and
-    data-driven backgrounds.
-
-    .. math::
-
-        f(x) = h_i \quad \text{where } x \in \text{bin}_i
-
-    Parameters:
-        name: Name of the function
-        data: histogram data with binning and contents
-    """
-
-    type: Literal["histogram"] = Field(default="histogram", repr=False)
-    data: HistogramData = Field(
-        ..., json_schema_extra={"preprocess": False}, repr=False
-    )
-
-
 class HistFactoryFunction(HistFactoryPrediction, Function):
     r"""
     The HS3 ``histfactory`` function: the expected yield of each bin.
@@ -1552,9 +1526,6 @@ class DerivativeFunction(Function):
 
 
 # Registry for functions defined in this module
-# NOTE: HistogramFunction is intentionally NOT registered here because it has no
-# _expression() implementation. Workspaces referencing "histogram" will get
-# the normal clean unknown-type validation error from the discriminated union.
 functions: dict[str, type[Function]] = {
     "sum": SumFunction,
     "product": ProductFunction,

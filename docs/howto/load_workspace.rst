@@ -61,9 +61,7 @@ summarizes how many more exist; pass ``verbose=True`` to see every one:
     ...     broken_path = str(pathlib.Path(tmpdir) / "broken.json")
     ...     with open(broken_path, "w") as f:
     ...         json.dump(broken_json, f)
-    ...     ws = pyhs3.Workspace.load(
-    ...         broken_path, verbose=True, suppress_traceback=False
-    ...     )  # doctest: +ELLIPSIS
+    ...     ws = pyhs3.Workspace.load(broken_path, verbose=True)  # doctest: +ELLIPSIS
     ...
     Traceback (most recent call last):
         ...
@@ -72,13 +70,6 @@ summarizes how many more exist; pass ``verbose=True`` to see every one:
 The example above is missing ``metadata`` and the distribution's required
 ``x``/``mean``/``sigma`` parameters, all of which show up in the validation
 error.
-
-.. warning::
-    ``suppress_traceback`` defaults to ``True``, which sets
-    ``sys.tracebacklimit = 0`` for the rest of the process on a validation
-    failure, not just for this call. Pass ``suppress_traceback=False``, as
-    above, in a long-running process (a notebook, a service) where you don't
-    want a single bad workspace to suppress every later traceback.
 
 Find the entry an error points to
 -----------------------------------

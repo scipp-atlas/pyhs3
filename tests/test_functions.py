@@ -34,7 +34,6 @@ from pyhs3.functions import (
     Function,
     Functions,
     GenericFunction,
-    HistogramFunction,
     IntegralFunction,
     InterpolationFunction,
     PolynomialFunction,
@@ -2511,15 +2510,6 @@ class TestInterpolationFunctionVectorized:
             np.testing.assert_allclose(
                 grad_fn(*values)[i], expected, rtol=1e-6, atol=1e-8
             )
-
-
-class TestHistogramFunction:
-    """Test HistogramFunction implementation."""
-
-    def test_histogram_function_direct_construction_raises_typeerror(self):
-        """Direct instantiation of the abstract HistogramFunction raises TypeError."""
-        with pytest.raises(TypeError):
-            HistogramFunction(name="test_histogram", data={"axes": [], "contents": []})
 
 
 class TestFunctionsUniqueness:

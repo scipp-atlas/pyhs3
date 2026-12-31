@@ -5451,8 +5451,8 @@ class TestMixtureDist:
         assert "ref_coef_norm" not in dumped
         assert dumped["summands"] == ["pdf1", "pdf2"]
 
-    def test_mixture_dist_expected_yield(self):
-        """Test expected_yield method for extended PDFs."""
+    def test_mixture_dist_extended_yield(self):
+        """The channel term of an extended mixture is minus its expected yield."""
         # Test with N coefficients (extended=True)
         dist = MixtureDist(
             name="test_mixture",
@@ -5465,17 +5465,21 @@ class TestMixtureDist:
             "coeff1": pt.constant(10.0),
             "coeff2": pt.constant(20.0),
             "coeff3": pt.constant(30.0),
+            "pdf1": pt.constant(0.5),
+            "pdf2": pt.constant(0.25),
+            "pdf3": pt.constant(0.125),
         }
+        dist.likelihood(context)
+        log_expressions = {name: pt.log(context[name]) for name in dist.summands}
 
-        result = dist.expected_yield(context)
-        f = function([], result)
-        yield_val = f()
+        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        yield_val = -function([], terms.channel[0])()
 
         # Expected: sum of all coefficients = 10 + 20 + 30 = 60
         assert np.isclose(yield_val, 60.0)
 
-    def test_mixture_dist_expected_yield_with_ref_coef_norm(self):
-        """Test expected_yield with ref_coef_norm uses only specified coefficients."""
+    def test_mixture_dist_extended_yield_with_ref_coef_norm(self):
+        """With ref_coef_norm the expected yield sums only those coefficients."""
         dist = MixtureDist(
             name="test_mixture",
             summands=["pdf1", "pdf2", "pdf3"],
@@ -5488,82 +5492,18 @@ class TestMixtureDist:
             "coeff1": pt.constant(10.0),
             "coeff2": pt.constant(20.0),
             "coeff3": pt.constant(30.0),
+            "pdf1": pt.constant(0.5),
+            "pdf2": pt.constant(0.25),
+            "pdf3": pt.constant(0.125),
         }
+        dist.likelihood(context)
+        log_expressions = {name: pt.log(context[name]) for name in dist.summands}
 
-        result = dist.expected_yield(context)
-        f = function([], result)
-        yield_val = f()
+        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        yield_val = -function([], terms.channel[0])()
 
         # Expected: sum of ref_coef_norm coefficients = 10 + 20 = 30
         assert np.isclose(yield_val, 30.0)
-
-    def test_mixture_dist_expected_yield_non_extended_error(self):
-        """Test that expected_yield raises error for non-extended PDFs."""
-        dist = MixtureDist(
-            name="test_mixture",
-            summands=["pdf1", "pdf2", "pdf3"],
-            coefficients=["coeff1", "coeff2"],
-            extended=False,
-        )
-
-        context = {"coeff1": pt.constant(10.0), "coeff2": pt.constant(20.0)}
-
-        with pytest.raises(
-            RuntimeError, match="expected_yield only valid for extended PDFs"
-        ):
-            dist.expected_yield(context)
-
-    def test_mixture_dist_unnormalized_expression(self):
-        """Test unnormalized_expression returns sum(c_i * f_i) without normalization."""
-        dist = MixtureDist(
-            name="test_mixture",
-            summands=["pdf1", "pdf2"],
-            coefficients=["coeff1", "coeff2"],
-            extended=True,
-        )
-
-        context = {
-            "coeff1": pt.constant(10.0),
-            "coeff2": pt.constant(20.0),
-            "pdf1": pt.constant(0.5),
-            "pdf2": pt.constant(0.25),
-        }
-
-        result = dist.unnormalized_expression(context)
-        f = function([], result)
-
-        # Expected: 10 * 0.5 + 20 * 0.25 = 10.0 (no division by sum of coefficients)
-        assert np.isclose(f(), 10.0)
-
-    def test_mixture_dist_unnormalized_expression_reuses_likelihood_nodes(self):
-        """After likelihood(), unnormalized_expression and expected_yield return the
-        same PyTensor nodes built during likelihood() rather than fresh subgraphs."""
-        dist = MixtureDist(
-            name="test_mixture",
-            summands=["pdf1", "pdf2"],
-            coefficients=["coeff1", "coeff2"],
-            extended=True,
-        )
-
-        context = {
-            "coeff1": pt.constant(10.0),
-            "coeff2": pt.constant(20.0),
-            "pdf1": pt.constant(0.5),
-            "pdf2": pt.constant(0.25),
-        }
-
-        dist.likelihood(context)
-        unnorm = dist.unnormalized_expression(context)
-        nu = dist.expected_yield(context)
-
-        # Repeated calls return the identical cached nodes (no duplicate subgraphs)
-        assert dist.unnormalized_expression(context) is unnorm
-        assert dist.expected_yield(context) is nu
-
-        f = function([], [unnorm, nu])
-        unnorm_val, nu_val = f()
-        assert np.isclose(unnorm_val, 10.0)
-        assert np.isclose(nu_val, 30.0)
 
     def test_mixture_dist_log_prob_terms_extended_logsumexp_stability(self):
         """Per-event term stays finite via logsumexp even when every
@@ -5572,7 +5512,7 @@ class TestMixtureDist:
         Mirrors evaluating a Gaussian mixture component ~40 sigma into its
         tail: exp(-800) and exp(-810) both round to exactly 0.0 in float64,
         so the probability-space sum Σc_i f_i is exactly 0.0 and the old
-        pt.log(_cached_unnorm_expr) path returned -inf.  log_prob_terms must
+        pt.log of that sum returned -inf.  log_prob_terms must
         instead build the sum in log space from each summand's own log-space
         expression, which stays finite.
 
@@ -5600,14 +5540,15 @@ class TestMixtureDist:
             "pdf1": pt.exp(logv1),
             "pdf2": pt.exp(logv2),
         }
-        dist.likelihood(context)
+        # Probability-space mixture Σc_i f_i / Σc_i, zero exactly when Σc_i f_i is.
+        density = dist.likelihood(context)
 
         log_expressions = {"pdf1": logv1, "pdf2": logv2}
         terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
 
         f = function(
             [coeff1, coeff2, logv1, logv2],
-            [terms.per_event[0], terms.channel[0], dist._cached_unnorm_expr],
+            [terms.per_event[0], terms.channel[0], density],
         )
         per_event_val, channel_val, raw_val = f(10.0, 20.0, -800.0, -810.0)
 
@@ -5878,58 +5819,6 @@ class TestMixtureDist:
         # 3 pairwise coeff*summand terms plus the final (1 - coeffsum)*f_last
         # term: 4 summands total.
         assert len(result.owner.inputs) == len(dist.summands)
-
-    def test_mixture_dist_expected_yield_uses_balanced_nary_add(self):
-        """expected_yield()'s nu accumulation must be a single balanced
-        n-ary Add, not a left-deep chain.
-        """
-        dist = MixtureDist(
-            name="test_mixture",
-            summands=["pdf1", "pdf2", "pdf3"],
-            coefficients=["coeff1", "coeff2", "coeff3"],
-            extended=True,
-        )
-        context = Context(
-            {
-                "pdf1": pt.constant(1.0, name="pdf1"),
-                "pdf2": pt.constant(2.0, name="pdf2"),
-                "pdf3": pt.constant(3.0, name="pdf3"),
-                "coeff1": pt.constant(0.2, name="coeff1"),
-                "coeff2": pt.constant(0.3, name="coeff2"),
-                "coeff3": pt.constant(0.5, name="coeff3"),
-            }
-        )
-
-        nu = dist.expected_yield(context)
-
-        assert len(nu.owner.inputs) == len(dist.coefficients)
-
-    def test_mixture_dist_unnormalized_expression_uses_balanced_nary_add(self):
-        """unnormalized_expression()'s fallback recompute path must build a
-        single balanced n-ary Add, not a left-deep chain.
-        """
-        dist = MixtureDist(
-            name="test_mixture",
-            summands=["pdf1", "pdf2", "pdf3"],
-            coefficients=["coeff1", "coeff2", "coeff3"],
-            extended=True,
-        )
-        context = Context(
-            {
-                "pdf1": pt.constant(1.0, name="pdf1"),
-                "pdf2": pt.constant(2.0, name="pdf2"),
-                "pdf3": pt.constant(3.0, name="pdf3"),
-                "coeff1": pt.constant(0.2, name="coeff1"),
-                "coeff2": pt.constant(0.3, name="coeff2"),
-                "coeff3": pt.constant(0.5, name="coeff3"),
-            }
-        )
-
-        # No prior likelihood() call, so this exercises the fallback
-        # recompute path (self._cached_unnorm_expr is None).
-        unnorm = dist.unnormalized_expression(context)
-
-        assert len(unnorm.owner.inputs) == len(dist.coefficients)
 
 
 class TestDistributionsUniqueness:

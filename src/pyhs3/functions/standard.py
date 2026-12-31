@@ -912,7 +912,7 @@ class HistFactoryFunction(HistFactoryPrediction, Function):
 
     def _expression(self, context: Context) -> TensorVar:
         """The expected yield of each bin, all modifiers applied."""
-        return self._compute_expected_rates(context, self._get_total_bins())
+        return self._compute_expected_rates(context)
 
 
 class RooRecursiveFractionFunction(Function):

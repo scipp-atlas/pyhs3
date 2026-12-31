@@ -24,12 +24,16 @@ import pytensor_distributions.uniform as Uniform
 from pydantic import PrivateAttr
 
 from pyhs3.context import Context
-from pyhs3.distributions.core import Distribution, SampleableDistribution
+from pyhs3.distributions.core import (
+    BatchableDistribution,
+    Distribution,
+    SampleableDistribution,
+)
 from pyhs3.normalization import substitute_variable
 from pyhs3.typing.aliases import TensorVar
 
 
-class GaussianDist(SampleableDistribution):
+class GaussianDist(SampleableDistribution, BatchableDistribution):
     r"""
     Gaussian (normal) probability distribution.
 
@@ -349,6 +353,10 @@ class UniformDist(Distribution):
         )
 
 
+# Not a BatchableDistribution: the gradient of pytensor's xlogy, which
+# Poisson.logpdf uses, does not sum over the axes it broadcasts (pytensor
+# 3.3.8), so the gradient for a (1, K) stack of means against an (N, 1)
+# observable comes out (N, K) and the model's gradient fails to evaluate.
 class PoissonDist(SampleableDistribution):
     r"""
     Poisson probability distribution.
@@ -555,7 +563,7 @@ class PoissonContinuousDist(PoissonDist):
     type: Literal["poisson_continuous_dist"] = "poisson_continuous_dist"  # ty: ignore[incompatible-attribute-override]
 
 
-class ExponentialDist(Distribution):
+class ExponentialDist(BatchableDistribution):
     r"""
     Exponential probability distribution.
 
@@ -643,7 +651,7 @@ class ExponentialDist(Distribution):
         )
 
 
-class LogNormalDist(SampleableDistribution):
+class LogNormalDist(SampleableDistribution, BatchableDistribution):
     r"""
     Log-normal probability distribution.
 
@@ -883,7 +891,7 @@ def _landau_log_density(v: TensorVar) -> TensorVar:
     )
 
 
-class LandauDist(Distribution):
+class LandauDist(BatchableDistribution):
     r"""
     Landau probability distribution.
 
@@ -978,7 +986,7 @@ class LandauDist(Distribution):
         return cast(TensorVar, _landau_log_density((x - mu) / sigma) - pt.log(sigma))
 
 
-class GenNormalDist(Distribution):
+class GenNormalDist(BatchableDistribution):
     r"""
     Generalized normal (Subbotin) probability distribution, version 1.
 

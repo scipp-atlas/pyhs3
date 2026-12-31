@@ -1516,6 +1516,7 @@ class Workspace(BaseModel):
         parameter_set: str | None = None,
         progress: bool = True,
         mode: str = "CVM",
+        batch_distributions: bool = True,
     ) -> Model:
         """
         Constructs a :class:`~pyhs3.model.Model` of a target.
@@ -1555,6 +1556,9 @@ class Workspace(BaseModel):
             progress: Whether to show a progress bar during graph construction.
             mode: PyTensor compilation mode (default ``"CVM"``; see
                 :class:`~pyhs3.Model`).
+            batch_distributions: Whether to batch the distributions of each
+                batchable type in a likelihood channel (default ``True``;
+                see :class:`~pyhs3.Model`).
 
         Returns:
             :class:`~pyhs3.model.Model`: The constructed model.
@@ -1590,6 +1594,7 @@ class Workspace(BaseModel):
             mode=mode,
             observables=observables,
             likelihood=likelihood_obj,
+            batch_distributions=batch_distributions,
             normalization_ranges=(
                 self._domain_normalization_ranges(context, observables)
                 if isinstance(target, Analysis)

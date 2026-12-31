@@ -17,7 +17,7 @@ from pydantic import (
 )
 
 from pyhs3.context import Context
-from pyhs3.distributions.core import Distribution
+from pyhs3.distributions.core import BatchableDistribution, Distribution
 from pyhs3.generic_parse import GenericExpressionMixin
 from pyhs3.normalization import substitute_variable
 from pyhs3.typing.aliases import TensorVar
@@ -102,7 +102,7 @@ def polynomial(x: TensorVar, coefficients: list[TensorVar]) -> TensorVar:
     return cast(TensorVar, result)
 
 
-class PolynomialDist(Distribution):
+class PolynomialDist(BatchableDistribution):
     r"""
     Polynomial probability distribution.
 
@@ -158,7 +158,7 @@ class PolynomialDist(Distribution):
         return polynomial(x, self.get_parameter_list(context, "coefficients"))
 
 
-class ChebychevDist(Distribution):
+class ChebychevDist(BatchableDistribution):
     r"""
     Chebychev polynomial probability distribution.
 
@@ -326,7 +326,7 @@ class ChebychevDist(Distribution):
         )
 
 
-class BernsteinPolyDist(Distribution):
+class BernsteinPolyDist(BatchableDistribution):
     r"""
     Bernstein polynomial probability distribution.
 

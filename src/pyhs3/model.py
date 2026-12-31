@@ -160,6 +160,7 @@ class Model:
         observables: dict[str, tuple[float, float]] | None = None,
         likelihood: Likelihood | None = None,
         normalization_ranges: dict[str, tuple[float, float]] | None = None,
+        batch_distributions: bool = True,
     ):
         """
         Represents a probabilistic model composed of parameters, domains, distributions, and functions.
@@ -194,6 +195,12 @@ class Model:
                 ``observables``, these names stay scalar parameters.
                 :meth:`pyhs3.Workspace.model` gives an analysis the continuous
                 axes of its domains that have a bound here.
+            batch_distributions (bool): Whether to build the distributions of
+                each :class:`~pyhs3.distributions.BatchableDistribution` type
+                that feed one likelihood channel as one family (see
+                :doc:`/explanation/batched_families`).  ``False`` builds
+                every distribution on its own, which compiles faster cold on
+                the C backend; batchable functions form families either way.
 
         Attributes:
             context (ParameterContext): The parameter context the model was built from.
@@ -321,7 +328,9 @@ class Model:
         # modifiers) the lists grow until compilation runs out of memory.
         # The graph is therefore built without tracebacks.
         with config.change_flags(traceback__limit=0):
-            self._build_dependency_graph(functions, distributions, progress)
+            self._build_dependency_graph(
+                functions, distributions, progress, batch_distributions
+            )
 
     @property
     def data(self) -> dict[str, npt.NDArray[np.float64]]:
@@ -1494,13 +1503,15 @@ class Model:
         functions: Functions,
         distributions: Distributions,
         progress: bool = True,
+        batch_distributions: bool = True,
     ) -> None:
         """
         Build and evaluate dependency graph for functions and distributions.
 
         This method properly handles cross-references between functions, distributions,
         and parameters by building a complete dependency graph first, then evaluating
-        in topological order.
+        in topological order.  Distribution families are planned only when
+        ``batch_distributions`` is true.
         """
         graph, constants_map = build_dependency_graph(
             self.context.parameter_set, functions, distributions
@@ -1516,11 +1527,12 @@ class Model:
         # grow with the number of such entities.  Families are scoped by root
         # (the likelihood's distributions, else every distribution) so that one
         # distribution's pdf only evaluates its own channel's family.
+        # Without batch_distributions, only functions are offered to the planner.
         families = {
             family.name: family
             for family in plan_families(
                 graph,
-                [*functions, *distributions],
+                [*functions, *(distributions if batch_distributions else [])],
                 likelihood_roots or [dist.name for dist in distributions],
             )
         }

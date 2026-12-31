@@ -17,8 +17,10 @@ from pyhs3.distributions import (
     Distributions,
     GaussianDist,
     PolynomialDist,
+    RelativisticBreitWignerDist,
+    registered_distributions,
 )
-from pyhs3.distributions.core import BatchableDistribution
+from pyhs3.distributions.core import BatchableDistribution, Distribution
 from pyhs3.functions import Functions
 from pyhs3.networks import build_dependency_graph, plan_families
 from pyhs3.parameter_points import ParameterSet
@@ -26,21 +28,28 @@ from pyhs3.parameter_points import ParameterSet
 _EVENTS = np.array([118.0, 122.5, 124.9, 125.2, 127.0, 131.0])
 
 
-class BatchableCrystalBall(AsymmetricCrystalBallDist, BatchableDistribution):
-    """AsymmetricCrystalBallDist opted into batching, for tests.
-
-    No built-in distribution opts in (see docs/explanation/batched_families),
-    but their math is elementwise, so they exercise the default
-    batch_log_expressions.
-    """
+class BatchableBreitWigner(RelativisticBreitWignerDist, BatchableDistribution):
+    """RelativisticBreitWignerDist opted into batching, for tests: it has nested fields."""
 
 
-class BatchableGaussian(GaussianDist, BatchableDistribution):
-    """GaussianDist opted into batching, for tests (see BatchableCrystalBall)."""
-
-
-class BatchablePolynomial(PolynomialDist, BatchableDistribution):
-    """PolynomialDist opted into batching, for tests: it has a list-valued field."""
+# HS3 types whose built-in class batches its instances: the math is
+# elementwise in every parameter.
+_BATCHED_TYPES = {
+    "gaussian_dist",
+    "normal_dist",
+    "exponential_dist",
+    "lognormal_dist",
+    "landau_dist",
+    "generalized_normal_dist",
+    "crystalball_dist",
+    "crystalball_doublesided_dist",
+    "argus_dist",
+    "polynomial_dist",
+    "chebychev_dist",
+    "bernstein_poly_dist",
+    "CMS::ggZZ_background_dist",
+    "CMS::qqZZ_background_dist",
+}
 
 
 def _observable_context(names=("x",), bounds=(105.0, 160.0)):
@@ -60,7 +69,9 @@ def _observable_context(names=("x",), bounds=(105.0, 160.0)):
 
 def _crystal_ball(name, m="x"):
     fields = ("m0", "sigma_L", "sigma_R", "alpha_L", "alpha_R", "n_L", "n_R")
-    return BatchableCrystalBall(name=name, m=m, **{f: f"{name}_{f}" for f in fields})
+    return AsymmetricCrystalBallDist(
+        name=name, m=m, **{f: f"{name}_{f}" for f in fields}
+    )
 
 
 _CB_VALUES = {
@@ -100,15 +111,25 @@ def _per_member(members, context):
     return [m.log_expression(context) for m in members]
 
 
-class TestBatchableDistributionInterface:
-    @pytest.mark.parametrize("cls", [AsymmetricCrystalBallDist, GaussianDist])
-    def test_built_in_distributions_do_not_opt_in(self, cls):
-        """Batching them slows the C backend (see docs/explanation/batched_families)."""
-        assert not issubclass(cls, BatchableDistribution)
+def _has_split(output):
+    return any(isinstance(node.op, Split) for node in io_toposort([], [output]))
 
-    @pytest.mark.parametrize("cls", [BatchableCrystalBall, BatchableGaussian])
-    def test_a_subclass_opts_in_by_inheritance(self, cls):
-        assert issubclass(cls, BatchableDistribution)
+
+class TestBatchableDistributionInterface:
+    @pytest.mark.parametrize("dist_type", sorted(registered_distributions))
+    def test_built_in_distributions_with_elementwise_math_opt_in(self, dist_type):
+        """Everything else reduces, indexes, or branches on its structure in Python."""
+        cls = registered_distributions[dist_type]
+        assert issubclass(cls, BatchableDistribution) == (dist_type in _BATCHED_TYPES)
+
+    @pytest.mark.parametrize("dist_type", sorted(_BATCHED_TYPES))
+    def test_batched_built_ins_split_no_normalization_at_breakpoints(self, dist_type):
+        """Batched breakpoints are not scalars, which loses the split (bukin_dist)."""
+        cls = registered_distributions[dist_type]
+        assert cls.breakpoints is Distribution.breakpoints
+
+    def test_a_subclass_opts_in_by_inheritance(self):
+        assert issubclass(BatchableBreitWigner, BatchableDistribution)
 
 
 class TestBatchedDistributionsMatchPerMember:
@@ -154,15 +175,15 @@ class TestBatchedDistributionsMatchPerMember:
             rtol=1e-10,
         )
 
-    def test_scalar_gaussian_constraints(self):
-        """Constraints on parameters have no observable: one scalar per member."""
+    def test_scalar_gaussian_constraints_are_built_on_their_own(self):
+        """Constraints on parameters stay scalars of their own, for log_prob to stack."""
         alphas = [pt.dscalar(f"alpha_{k}") for k in range(4)]
         context = Context(parameters={a.name: a for a in alphas})
         members = []
         for k, alpha in enumerate(alphas):
             context.add_parameter(f"glob_{k}", pt.constant(0.1 * k, name=f"glob_{k}"))
             members.append(
-                BatchableGaussian(
+                GaussianDist(
                     name=f"constr_{k}",
                     x=alpha.name,
                     mean=f"glob_{k}",
@@ -176,7 +197,9 @@ class TestBatchedDistributionsMatchPerMember:
         def evaluate(outputs):
             return pytensor.function(alphas, outputs, mode="FAST_COMPILE")(*point)
 
-        batched = evaluate(_batched(members, context))
+        outputs = _batched(members, context)
+        assert not any(_has_split(out) for out in outputs)
+        batched = evaluate(outputs)
         assert all(np.shape(b) == () for b in batched)
         np.testing.assert_allclose(
             batched, evaluate(_per_member(members, context)), rtol=1e-12
@@ -190,7 +213,7 @@ class TestBatchedDistributionsMatchPerMember:
             context.add_parameter(mean.name, mean)
             context.add_parameter(f"s_{k}", pt.constant(2.0 + k, name=f"s_{k}"))
             members.append(
-                BatchableGaussian(name=f"g{k}", x="x", mean=mean.name, sigma=f"s_{k}")
+                GaussianDist(name=f"g{k}", x="x", mean=mean.name, sigma=f"s_{k}")
             )
 
         def evaluate(outputs):
@@ -269,10 +292,65 @@ class TestBatchedDistributionFallback:
         a, b = fn(_EVENTS)
         np.testing.assert_allclose(a, b, rtol=1e-12)
 
-    def test_list_valued_fields_use_the_per_member_path(self, caplog):
+    def test_nested_fields_use_the_per_member_path(self, caplog):
+        context, leaves = _observable_context(bounds=(0.5, 2.0))
+        members = [
+            BatchableBreitWigner(
+                name=f"bw{k}", mass="x", resonance=f"m{k}", channels=[{"Gamma": 0.1}]
+            )
+            for k in range(2)
+        ]
+        for k, member in enumerate(members):
+            context.add_parameter(f"m{k}", pt.constant(1.0 + 0.1 * k))
+            for key, tensor in member.constants.items():
+                context.add_parameter(key, tensor)
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+            batched = _batched(members, context)
+        assert "nested fields" in caplog.text
+        fn = pytensor.function(
+            [leaves["x"]],
+            [*batched, *_per_member(members, context)],
+            mode="FAST_COMPILE",
+        )
+        a, b, c, d = fn(np.array([0.8, 1.0, 1.2]))
+        np.testing.assert_allclose([a, b], [c, d], rtol=1e-12)
+
+    def test_variates_with_normalization_ranges_use_the_per_member_path(self, caplog):
+        """A stacked variate would lose each member's range from the domains."""
+        x = pt.dvector("x")
+        alphas = [pt.dscalar(f"alpha_{k}") for k in range(2)]
+        context = Context(
+            parameters={"x": x, **{a.name: a for a in alphas}},
+            observables={"x": (pt.constant(-5.0), pt.constant(5.0))},
+            views={"x": x[:, None]},
+            normalization_ranges={
+                a.name: (pt.constant(-3.0), pt.constant(3.0 + k))
+                for k, a in enumerate(alphas)
+            },
+        )
+        # The variate is the ranged parameter; the shared observable is the mean.
+        members = [
+            GaussianDist(name=f"g{k}", x=f"alpha_{k}", mean="x", sigma=1.0 + k)
+            for k in range(2)
+        ]
+        for member in members:
+            for key, tensor in member.constants.items():
+                context.add_parameter(key, tensor)
+        with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
+            batched = _batched(members, context)
+        assert "normalization range from the domains" in caplog.text
+        fn = pytensor.function(
+            [x, *alphas],
+            [*batched, *_per_member(members, context)],
+            mode="FAST_COMPILE",
+        )
+        a, b, c, d = fn(np.array([-1.0, 0.5, 2.0]), 0.3, -0.7)
+        np.testing.assert_allclose([a, b], [c, d], rtol=1e-12)
+
+    def test_list_valued_fields_are_stacked_element_by_element(self, caplog):
         context, leaves = _observable_context()
         members = [
-            BatchablePolynomial(name=f"poly{k}", x="x", coefficients=[f"a{k}", f"b{k}"])
+            PolynomialDist(name=f"poly{k}", x="x", coefficients=[f"a{k}", f"b{k}"])
             for k in range(2)
         ]
         for k in range(2):
@@ -280,7 +358,8 @@ class TestBatchedDistributionFallback:
             context.add_parameter(f"b{k}", pt.constant(0.01 * (k + 1)))
         with caplog.at_level(logging.DEBUG, logger="pyhs3.distributions.core"):
             batched = _batched(members, context)
-        assert "list-valued fields" in caplog.text
+        assert "built on its own" not in caplog.text
+        assert all(_has_split(out) for out in batched)
         fn = pytensor.function(
             [leaves["x"]],
             [*batched, *_per_member(members, context)],
@@ -293,7 +372,7 @@ class TestBatchedDistributionFallback:
         """A shared mean of shape (M,) has no length-1 axis to stack members on."""
         context, leaves = _observable_context()
         members = [
-            BatchableGaussian(name=f"g{k}", x="x", mean="mu", sigma=f"s{k}")
+            GaussianDist(name=f"g{k}", x="x", mean="mu", sigma=f"s{k}")
             for k in range(2)
         ]
         mu = pt.dvector("mu")
@@ -316,8 +395,8 @@ class TestPlanDistributionFamilies:
     def test_distributions_feeding_one_root_form_a_family(self):
         distributions = Distributions(
             [
-                BatchableGaussian(name="g0", x="x", mean="mu0", sigma=1.0),
-                BatchableGaussian(name="g1", x="x", mean="mu1", sigma=2.0),
+                GaussianDist(name="g0", x="x", mean="mu0", sigma=1.0),
+                GaussianDist(name="g1", x="x", mean="mu1", sigma=2.0),
                 {
                     "name": "mix",
                     "type": "mixture_dist",
@@ -334,39 +413,39 @@ class TestPlanDistributionFamilies:
         families = plan_families(graph, [*functions, *distributions], ["mix"])
 
         assert [sorted(f.members) for f in families] == [["g0", "g1"]]
-        assert families[0].kind is BatchableGaussian
+        assert families[0].kind is GaussianDist
         assert graph.predecessors("g0") == [families[0].name]
 
     def test_distributions_outside_the_graph_or_any_root_are_left_alone(self):
         distributions = Distributions(
             [
-                BatchableGaussian(name="g0", x="x", mean="mu0", sigma=1.0),
-                BatchableGaussian(name="g1", x="x", mean="mu1", sigma=2.0),
+                GaussianDist(name="g0", x="x", mean="mu0", sigma=1.0),
+                GaussianDist(name="g1", x="x", mean="mu1", sigma=2.0),
             ]
         )
         functions = Functions([])
         graph, _ = build_dependency_graph(
             ParameterSet(name="p", parameters=[]), functions, distributions
         )
-        outside = BatchableGaussian(name="elsewhere", x="x", mean="mu2", sigma=1.0)
+        outside = GaussianDist(name="elsewhere", x="x", mean="mu2", sigma=1.0)
 
         assert plan_families(graph, [*distributions, outside], ["no_such_root"]) == []
         assert "elsewhere" not in graph
 
 
 class TestBatchedDistributionSubBatches:
-    def test_shapes_and_constraints_of_one_class_batch_separately(self, caplog):
-        """Members using an observable and members of parameters only form two batches."""
+    def test_shapes_batch_and_constraints_of_one_class_stay_scalars(self, caplog):
+        """Members using an observable form a batch; members of parameters only do not."""
         context, leaves = _observable_context()
         alphas = [pt.dscalar(f"alpha_{k}") for k in range(2)]
         means = [pt.dscalar(f"mu_{k}") for k in range(2)]
         for var in (*alphas, *means):
             context.add_parameter(var.name, var)
         members = [
-            BatchableGaussian(name=f"shape_{k}", x="x", mean=f"mu_{k}", sigma=2.0 + k)
+            GaussianDist(name=f"shape_{k}", x="x", mean=f"mu_{k}", sigma=2.0 + k)
             for k in range(2)
         ] + [
-            BatchableGaussian(name=f"constr_{k}", x=f"alpha_{k}", mean=0.0, sigma=1.0)
+            GaussianDist(name=f"constr_{k}", x=f"alpha_{k}", mean=0.0, sigma=1.0)
             for k in range(2)
         ]
         for member in members:
@@ -383,7 +462,8 @@ class TestBatchedDistributionSubBatches:
             for node in io_toposort([], [out])
             if isinstance(node.op, Split)
         }
-        assert len(splits) == 2  # one batch per shape signature
+        assert len(splits) == 1  # the shapes' batch
+        assert not any(_has_split(out) for out in batched[2:])
         inputs = [leaves["x"], *alphas, *means]
         fn = pytensor.function(
             inputs, [*batched, *_per_member(members, context)], mode="FAST_COMPILE"

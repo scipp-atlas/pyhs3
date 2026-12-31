@@ -11,6 +11,7 @@ compiled on the first call to :meth:`CompiledNLL.hessian`.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
@@ -50,18 +51,30 @@ try:  # JAX is an optional dependency, needed only for backend="jax".
 except ImportError:  # pragma: no cover - exercised by the non-JAX CI variants
     jax = None
 
+# PyTensor's LLVM backend (mode="LLVM") is in no PyTensor release yet; it is
+# needed only for backend="llvm".  Its linker ships with PyTensor, its code
+# generator in the separate pytensor-llvm package (module pytensor_llvm).
+try:
+    # No released PyTensor has the module, so ty cannot resolve it.
+    # pylint: disable-next=ungrouped-imports
+    from pytensor.link.llvm.linker import LLVMLinker  # ty: ignore[import-not-found]
+except ImportError:
+    LLVMLinker = None
+_HAS_PYTENSOR_LLVM = importlib.util.find_spec("pytensor_llvm") is not None
+
 __all__ = [
     "BatchedCompiledNLL",
     "CompiledNLL",
     "compile_nll",
     "default_nll_mode",
+    "llvm_nll_mode",
     "nll_cxxflags",
 ]
 
 log = logging.getLogger(__name__)
 
 Bounds = tuple[float, float]
-Backend = Literal["c", "jax"]
+Backend = Literal["c", "jax", "llvm"]
 
 
 def default_nll_mode(*, fuse: bool = False) -> Mode:
@@ -121,6 +134,29 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
             (in2out(SPLIT_WIDE_MAKE_VECTOR, name="split_wide_make_vector"), 99),
         ),
     )
+
+
+def llvm_nll_mode() -> Mode:
+    """PyTensor mode :meth:`pyhs3.Model.compile_nll` uses with ``backend="llvm"``.
+
+    PyTensor's ``"LLVM"`` mode, excluding ``pre_local_IncSubtensor_serialize``
+    as :func:`default_nll_mode` does.  The mode is taken from PyTensor's own
+    ``"LLVM"`` mode rather than built from a rewrite query, so that it keeps
+    the rewrites the LLVM linker requires, such as the one grouping nodes into
+    compiled units.  The elemwise-fusion rewrites stay on, as in PyTensor's
+    ``"LLVM"`` mode: :func:`default_nll_mode` drops them because the C
+    compiler builds a module of its own for each fused kernel, a cost
+    specific to the C backend.
+
+    Returns:
+        Mode: The PyTensor compile mode.
+    """
+    return cast(Mode, get_mode("LLVM").excluding("pre_local_IncSubtensor_serialize"))
+
+
+def _is_llvm_mode(mode: Mode | str) -> bool:
+    """Whether ``mode`` compiles with PyTensor's LLVM linker."""
+    return LLVMLinker is not None and isinstance(get_mode(mode).linker, LLVMLinker)
 
 
 def _graph_fingerprint(
@@ -554,12 +590,15 @@ def compile_nll(
         bounds: ``(lower, upper)`` per free parameter.
         gradient: Also compile the gradient with respect to ``free``.
         backend: ``"c"`` for PyTensor's C linker, ``"jax"`` to transpile to
-            JAX and compile with XLA.
+            JAX and compile with XLA, ``"llvm"`` for PyTensor's LLVM linker
+            with :func:`llvm_nll_mode`.
         fuse: Keep the elemwise-fusion rewrites in the default mode (see
             :func:`default_nll_mode`).
         mode: PyTensor mode; ``default_nll_mode(fuse=fuse)`` if ``None``.
         cache: ``True`` for the default cache directory, a path for a
-            specific one, ``None``/``False`` for no on-disk cache.
+            specific one, ``None``/``False`` for no on-disk cache.  Functions
+            compiled with PyTensor's LLVM linker cannot be pickled, so they
+            are never cached.
         batched: Evaluate a ``(K, P)`` batch of parameter vectors per call
             (``backend="jax"`` only); returns a :class:`BatchedCompiledNLL`.
         parameters_of_interest: Names of the parameters of interest, exposed
@@ -575,11 +614,11 @@ def compile_nll(
     Returns:
         CompiledNLL: The compiled likelihood.
     """
-    if backend not in ("c", "jax"):
-        msg = f"Unknown backend {backend!r}; use 'c' or 'jax'."
+    if backend not in ("c", "jax", "llvm"):
+        msg = f"Unknown backend {backend!r}; use 'c', 'jax' or 'llvm'."
         raise ValueError(msg)
-    if backend == "jax" and (fuse or mode is not None):
-        msg = "fuse= and mode= configure the C backend; they cannot be used with backend='jax'."
+    if backend != "c" and (fuse or mode is not None):
+        msg = f"fuse= and mode= configure the C backend; they cannot be used with backend={backend!r}."
         raise ValueError(msg)
     if batched and backend != "jax":
         msg = "batched=True requires backend='jax'."
@@ -589,6 +628,13 @@ def compile_nll(
         raise ValueError(msg)
     if backend == "jax" and jax is None:
         msg = "compile_nll(backend='jax') requires JAX. Install with `pip install pyhs3[jax]`."
+        raise ImportError(msg)
+    if backend == "llvm" and (LLVMLinker is None or not _HAS_PYTENSOR_LLVM):
+        msg = (
+            "compile_nll(backend='llvm') requires PyTensor's LLVM backend, which "
+            "no PyTensor release includes yet: install PyTensor from its main "
+            "branch and the pytensor-llvm package built for it."
+        )
         raise ImportError(msg)
 
     dtype = str(config.floatX)
@@ -630,7 +676,11 @@ def compile_nll(
     names = [var.name or f"x[{index}]" for index, var in enumerate(free)]
 
     inputs = [x, *data_inputs]
-    c_mode = default_nll_mode(fuse=fuse) if mode is None else mode
+    c_mode: Mode | str
+    if backend == "llvm":
+        c_mode = llvm_nll_mode()
+    else:
+        c_mode = default_nll_mode(fuse=fuse) if mode is None else mode
     builder: CBuilder | JaxBuilder
     if backend == "jax":
         builder = JaxBuilder(
@@ -640,7 +690,12 @@ def compile_nll(
         builder = CBuilder(outputs, givens, inputs, c_mode)
 
     cache_dir: Path | None = None
-    if cache:
+    if cache and _is_llvm_mode(c_mode):
+        log.info(
+            "Compiling with PyTensor's LLVM linker, whose functions cannot be "
+            "pickled: compiling without the on-disk cache."
+        )
+    elif cache:
         cache_dir = _default_cache_dir() if cache is True else Path(cache)
         if backend == "jax":
             use_xla_cache(cache_dir / "xla")

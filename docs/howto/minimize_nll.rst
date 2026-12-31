@@ -462,6 +462,28 @@ On large workspaces the JAX backend compiles faster than the C backend and
 evaluates the value and gradient several times faster; time both on your own
 workspace.
 
+Compile with PyTensor's LLVM backend
+------------------------------------
+
+``backend="llvm"`` is opt-in and compiles the likelihood with PyTensor's
+experimental LLVM backend (PyTensor's ``"LLVM"`` mode) instead of its C
+backend. No PyTensor release includes this backend yet: you need PyTensor
+installed from its main branch together with the ``pytensor-llvm`` package
+built for it, as PyTensor's LLVM backend documentation describes. Without them,
+``compile_nll(backend="llvm")`` raises ``ImportError``.
+
+.. code-block:: python
+
+    nll = model.compile_nll(backend="llvm")
+
+The result is the same ``CompiledNLL``, including its Hessian. The backend
+uses :func:`~pyhs3.compiled.llvm_nll_mode`, which keeps PyTensor's
+elemwise-fusion rewrites. ``fuse`` and ``mode`` configure the C backend and
+cannot be combined with ``backend="llvm"``. Functions compiled with the LLVM
+backend cannot be pickled, so ``cache=`` has no effect: each call compiles
+anew. PyTensor warns at the first LLVM compile in a process that the backend
+is experimental.
+
 Evaluate many parameter points at once
 --------------------------------------
 

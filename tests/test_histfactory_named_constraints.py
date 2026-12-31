@@ -397,14 +397,14 @@ class TestWorkspaceValidation:
             _workspace([_channel([self._normsys("missing")])], [], [], {"alpha": 0.0})
 
     def test_unknown_constraint_of_unnamed_modifier(self):
-        """Messages name an unnamed sample and modifier by their positions."""
+        """Messages name an unnamed sample by its position, an unnamed modifier also by its parameter."""
         channel = _channel([self._normsys("missing")])
         del channel["samples"][0]["name"]
         del channel["samples"][0]["modifiers"][0]["name"]
         with pytest.raises(
             WorkspaceValidationError,
             match=r"distributions\['SR'\] \(histfactory_dist\) > samples\[0\] > "
-            r"modifiers\[0\] \(normsys\): names unknown constraint distribution "
+            r"modifiers\[0\] \(normsys on 'alpha'\): names unknown constraint distribution "
             r"'missing'",
         ):
             _workspace([channel], [], [], {"alpha": 0.0})

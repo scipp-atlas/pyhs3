@@ -7,13 +7,12 @@ individual parameters and parameter sets for defining model parameter values.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any
 
 from pydantic import Field, PrivateAttr, model_validator
 
 from pyhs3.collections import NamedCollection, NamedModel
-from pyhs3.typing.aliases import TensorVar
 
 
 class ParameterPoint(NamedModel):
@@ -32,7 +31,6 @@ class ParameterPoint(NamedModel):
             https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.6_parameter_points.md)
         const: Whether parameter is constant (optional, defaults to False)
         nbins: Number of bins for binned parameters (optional)
-        kind: Type of tensor to create (optional)
     """
 
     hs3_since = "0.2"
@@ -40,9 +38,6 @@ class ParameterPoint(NamedModel):
     value: float | str = Field(..., repr=False)
     const: bool = Field(default=False, repr=False)
     nbins: int | None = Field(default=None, repr=False)
-    kind: Callable[..., TensorVar] | None = Field(
-        default=None, exclude=True, repr=False
-    )
 
 
 class ParameterSet(NamedModel):

@@ -8,7 +8,6 @@ import json
 
 import numpy as np
 import pytensor
-import pytensor.tensor as pt
 import pytest
 from pydantic import ValidationError
 from scipy.special import logsumexp
@@ -1985,9 +1984,7 @@ def test_log_prob_extended_mixture_batched_and_scalar_coefficients():
     evaluate every scan point exactly as the unbatched model does.
     """
     ws = Workspace(**json.loads(json.dumps(_WS_EXTENDED_MIXTURE)))
-    ws.parameter_points["params"]["c_sig"].kind = pt.vector
-    with pytest.warns(UserWarning, match="kind override vector"):
-        model = ws.model("A", progress=False)
+    model = ws.model("A", vectorize=["c_sig"], progress=False)
     inputs = {v.name: v for v in explicit_graph_inputs([model.log_prob]) if v.name}
     fn = pytensor.function(list(inputs.values()), model.log_prob)
     scan = np.array([10.0, 30.0, 55.0])
@@ -2037,10 +2034,7 @@ class TestLogProbBatchedShape:
     )
     def test_batched_parameter_gives_one_value_per_point(self, spec, name, scan):
         ws = Workspace(**json.loads(json.dumps(spec)))
-        point = next(iter(ws.parameter_points))
-        point[name].kind = pt.vector
-        with pytest.warns(UserWarning, match="kind override vector"):
-            model = ws.model("A", progress=False)
+        model = ws.model("A", vectorize=[name], progress=False)
         inputs = [v for v in explicit_graph_inputs([model.log_prob]) if v.name]
         fn = pytensor.function(inputs, model.log_prob)
 

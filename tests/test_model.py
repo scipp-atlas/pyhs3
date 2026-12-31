@@ -4,7 +4,6 @@ import logging
 import re
 import warnings
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 import numpy.testing as npt
@@ -245,9 +244,7 @@ class TestInputShapeValidation:
         made the C backend read a 0-d buffer as a vector and crash the
         interpreter (https://github.com/scipp-atlas/pyhs3/issues/445).
         """
-        simple_workspace.parameter_points[0]["x"].kind = pt.vector
-        with pytest.warns(UserWarning, match="kind override vector"):
-            model = simple_workspace.model(domain="default_domain")
+        model = simple_workspace.model(domain="default_domain", vectorize=["x"])
         unsafe = getattr(model, method)
 
         value = unsafe("gauss", x=1.5, mu=0.0, sigma=1.0)
@@ -257,9 +254,7 @@ class TestInputShapeValidation:
         )
 
     def test_scalar_for_a_vector_parameter_raises(self, simple_workspace):
-        simple_workspace.parameter_points[0]["x"].kind = pt.vector
-        with pytest.warns(UserWarning, match="kind override vector"):
-            model = simple_workspace.model(domain="default_domain")
+        model = simple_workspace.model(domain="default_domain", vectorize=["x"])
         with pytest.raises(ValueError, match=r"'x'.*1-dimensional.*\(\)"):
             model.pdf("gauss", x=np.array(0.0), mu=np.array(0.0), sigma=np.array(1.0))
 
@@ -682,7 +677,7 @@ class TestModelWithoutParameterPoints:
         assert float(result) > 0  # PDF should be positive
 
     def test_observable_parameter_defaults_to_vector_kind(self):
-        """Test that observable parameters default to vector kind even with ParameterPoint(kind=None)."""
+        """Test that observable parameters are vectors without being named in vectorize."""
         workspace_data = {
             "metadata": {"hs3_version": "0.3"},
             "distributions": [
@@ -700,9 +695,7 @@ class TestModelWithoutParameterPoints:
             "parameter_points": [
                 {
                     "name": "default",
-                    "parameters": [
-                        {"name": "obs_x", "value": 0.0}  # kind defaults to None
-                    ],
+                    "parameters": [{"name": "obs_x", "value": 0.0}],
                 }
             ],
             "data": [
@@ -727,110 +720,8 @@ class TestModelWithoutParameterPoints:
         # obs_x is an observable: stored as the 1-D leaf, ndim == 1
         assert model.parameters["obs_x"].type.ndim == 1
 
-    def test_parameter_kind_override_warns(self):
-        """Test that overriding observable parameter kind to scalar emits a warning."""
-        workspace_data = {
-            "metadata": {"hs3_version": "0.3"},
-            "distributions": [
-                {
-                    "name": "signal",
-                    "type": "gaussian_dist",
-                    "x": "obs_x",
-                    "mean": 0.0,
-                    "sigma": 1.0,
-                }
-            ],
-            "domains": [
-                {"name": "default_domain", "type": "product_domain", "axes": []}
-            ],
-            "parameter_points": [
-                {
-                    "name": "default",
-                    "parameters": [{"name": "obs_x", "value": 0.0}],
-                }
-            ],
-            "data": [
-                {
-                    "name": "data1",
-                    "type": "point",
-                    "value": 1.5,
-                    "axes": [{"name": "obs_x", "min": -5.0, "max": 5.0}],
-                }
-            ],
-            "likelihoods": [
-                {
-                    "name": "likelihood1",
-                    "distributions": ["signal"],
-                    "data": ["data1"],
-                }
-            ],
-        }
-        workspace = hs3.Workspace(**workspace_data)
-
-        # Override the kind programmatically
-        workspace.parameter_points[0]["obs_x"].kind = pt.scalar
-
-        # Mock _normalization_integral to bypass normalization evaluation issues
-        with (
-            patch(
-                "pyhs3.distributions.core.Distribution._normalization_integral",
-                return_value=pt.constant(1.0),
-            ),
-            pytest.warns(UserWarning, match=r"Parameter 'obs_x' has kind override"),
-        ):
-            model = workspace.model(domain="default_domain")
-
-        # obs_x should be scalar (override respected)
-        assert model.parameters["obs_x"].type.ndim == 0
-
-    def test_parameter_kind_override_no_warns_when_default(self):
-        """Test that overriding observable parameter kind to vector emits no warning."""
-        workspace_data = {
-            "metadata": {"hs3_version": "0.3"},
-            "distributions": [
-                {
-                    "name": "signal",
-                    "type": "gaussian_dist",
-                    "x": "obs_x",
-                    "mean": 0.0,
-                    "sigma": 1.0,
-                }
-            ],
-            "domains": [
-                {"name": "default_domain", "type": "product_domain", "axes": []}
-            ],
-            "parameter_points": [
-                {
-                    "name": "default",
-                    "parameters": [{"name": "obs_x", "value": 0.0}],
-                }
-            ],
-            "data": [
-                {
-                    "name": "data1",
-                    "type": "point",
-                    "value": 1.5,
-                    "axes": [{"name": "obs_x", "min": -5.0, "max": 5.0}],
-                }
-            ],
-            "likelihoods": [
-                {
-                    "name": "likelihood1",
-                    "distributions": ["signal"],
-                    "data": ["data1"],
-                }
-            ],
-        }
-        workspace = hs3.Workspace(**workspace_data)
-
-        # Override the kind programmatically
-        workspace.parameter_points[0]["obs_x"].kind = pt.vector
-        model = workspace.model(domain="default_domain")
-        # Observable override to vector: stored as the 1-D leaf, ndim == 1
-        assert model.parameters["obs_x"].type.ndim == 1
-
     def test_non_observable_parameter_stays_scalar(self):
-        """Test that non-observable parameters stay scalar even with ParameterPoint(kind=None)."""
+        """Test that non-observable parameters stay scalar unless named in vectorize."""
         workspace_data = {
             "metadata": {"hs3_version": "0.3"},
             "distributions": [
@@ -850,7 +741,7 @@ class TestModelWithoutParameterPoints:
                     "name": "default",
                     "parameters": [
                         {"name": "x", "value": 0.0},
-                        {"name": "mu", "value": 0.0},  # kind defaults to None
+                        {"name": "mu", "value": 0.0},
                     ],
                 }
             ],
@@ -2145,6 +2036,214 @@ class TestModelParameterContext:
         bounds = dict(zip(nll.parameter_names, nll.bounds, strict=True))
         assert bounds == {"mu": (0.0, np.inf), "sigma": (-np.inf, np.inf)}
         assert all(isinstance(bound, float) for pair in nll.bounds for bound in pair)
+
+
+@pytest.fixture
+def vectorize_workspace():
+    """A Gaussian paired with unbinned data of ``x``, and one more Gaussian of ``nu``.
+
+    ``other`` is not in the likelihood, so a likelihood-rooted model prunes
+    ``nu``; ``sigma`` is const in ``const_sigma`` and fixed in ``fixed_dom``.
+    """
+    return hs3.Workspace(
+        metadata={"hs3_version": "0.3"},
+        distributions=[
+            {
+                "name": "gauss",
+                "type": "gaussian_dist",
+                "x": "x",
+                "mean": "mu",
+                "sigma": "sigma",
+            },
+            {
+                "name": "other",
+                "type": "gaussian_dist",
+                "x": "y",
+                "mean": "nu",
+                "sigma": 1.0,
+            },
+        ],
+        parameter_points=[
+            {
+                "name": "init",
+                "parameters": [
+                    {"name": "mu", "value": 0.0},
+                    {"name": "sigma", "value": 1.0},
+                    {"name": "nu", "value": 0.0},
+                    {"name": "y", "value": 0.0},
+                ],
+            },
+            {
+                "name": "const_sigma",
+                "parameters": [
+                    {"name": "mu", "value": 0.0},
+                    {"name": "sigma", "value": 1.0, "const": True},
+                ],
+            },
+        ],
+        domains=[
+            {
+                "name": "dom",
+                "type": "product_domain",
+                "axes": [
+                    {"name": "mu", "min": -5.0, "max": 5.0},
+                    {"name": "sigma", "min": 0.1, "max": 10.0},
+                ],
+            },
+            {
+                "name": "fixed_dom",
+                "type": "product_domain",
+                "axes": [
+                    {"name": "mu", "min": -5.0, "max": 5.0},
+                    {"name": "sigma", "value": 1.0},
+                ],
+            },
+        ],
+        data=[
+            {
+                "name": "observed_x",
+                "type": "unbinned",
+                "entries": [[0.4], [-0.2], [0.1], [1.0]],
+                "axes": [{"name": "x", "min": -5.0, "max": 5.0}],
+            }
+        ],
+        likelihoods=[{"name": "L", "distributions": ["gauss"], "data": ["observed_x"]}],
+    )
+
+
+class TestVectorize:
+    """``vectorize=`` builds the named free parameters as vectors on the parameter-batch axis."""
+
+    def test_named_parameter_is_a_vector_on_the_batch_axis(self, vectorize_workspace):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            model = vectorize_workspace.model(
+                likelihood="L", domain="dom", vectorize=["mu"], progress=False
+            )
+
+        assert model.vectorize == frozenset({"mu"})
+        assert model.parameters["mu"].type.ndim == 1
+        assert model.parameters["sigma"].type.ndim == 0
+        assert model.parameters["x"].type.ndim == 1
+
+        x = np.array([0.4, -0.2, 0.1, 1.0])  # N = 4 events, axis 0
+        mu = np.array([-1.0, 0.0, 1.0])  # M = 3 parameter points, axis 1
+        # The density is normalized over the data axis [-5, 5]; the (N, 1)
+        # observable against the (1, M) parameter broadcasts to (N, M).
+        truncated = norm(loc=mu[None, :])
+        expected = truncated.pdf(x[:, None]) / (
+            truncated.cdf(5.0) - truncated.cdf(-5.0)
+        )
+        npt.assert_allclose(
+            model.pdf("gauss", x=x, mu=mu, sigma=np.array(1.0)), expected, rtol=1e-10
+        )
+        inputs = [model.parameters[name] for name in ("x", "mu", "sigma")]
+        log_prob = pytensor.function(inputs, model.log_prob)
+        npt.assert_allclose(
+            log_prob(x, mu, 1.0), np.log(expected).sum(axis=0), rtol=1e-10
+        )
+
+    def test_default_builds_every_free_parameter_as_a_scalar(self, vectorize_workspace):
+        model = vectorize_workspace.model(likelihood="L", progress=False)
+
+        assert model.vectorize == frozenset()
+        assert model.parameters["mu"].type.ndim == 0
+
+    def test_does_not_carry_over_to_later_models(self, vectorize_workspace):
+        before = vectorize_workspace.model_dump()
+        vectorize_workspace.model(likelihood="L", vectorize=["mu"], progress=False)
+
+        model = vectorize_workspace.model(likelihood="L", progress=False)
+
+        assert model.parameters["mu"].type.ndim == 0
+        assert vectorize_workspace.model_dump() == before
+
+    def test_model_constructor_takes_vectorize(self):
+        gauss = hs3.distributions.GaussianDist(
+            name="gauss", x="x", mean="mu", sigma=1.0
+        )
+        model = hs3.Model(
+            context=ParameterContext(
+                parameter_set=ParameterSet(
+                    name="p",
+                    parameters=[
+                        ParameterPoint(name="x", value=0.0),
+                        ParameterPoint(name="mu", value=0.0),
+                    ],
+                )
+            ),
+            distributions=Distributions([gauss]),
+            functions=Functions([]),
+            vectorize=("x",),
+            progress=False,
+        )
+
+        x = np.linspace(-3.0, 3.0, 5)  # M = 5 parameter points
+        # Without an observable, the vector sits on axis 1: shape (1, M).
+        npt.assert_allclose(
+            model.pdf("gauss", x=x, mu=np.array(0.0)), norm.pdf(x)[None, :], rtol=1e-10
+        )
+
+    @pytest.mark.parametrize(
+        ("name", "kwargs", "match"),
+        [
+            pytest.param(
+                "sigma",
+                {"likelihood": "L", "parameter_set": "const_sigma"},
+                r"Cannot vectorize parameters\['sigma'\]: it is const",
+                id="const",
+            ),
+            pytest.param(
+                "sigma",
+                {"likelihood": "L", "domain": "fixed_dom", "parameter_set": "init"},
+                r"Cannot vectorize parameters\['sigma'\]: it is const",
+                id="fixed_axis",
+            ),
+            pytest.param(
+                "x",
+                {"likelihood": "L"},
+                r"Cannot vectorize parameters\['x'\]: it is an observable",
+                id="observable",
+            ),
+            pytest.param(
+                "nu",
+                {"likelihood": "L"},
+                r"Cannot vectorize parameters\['nu'\]: not a parameter of the model",
+                id="pruned",
+            ),
+            pytest.param(
+                "gauss",
+                {"domain": "dom"},
+                r"Cannot vectorize parameters\['gauss'\]: not a parameter of the model",
+                id="distribution",
+            ),
+        ],
+    )
+    def test_rejects_a_name_that_is_not_a_free_parameter(
+        self, vectorize_workspace, name, kwargs, match
+    ):
+        with pytest.raises(ValueError, match=match):
+            vectorize_workspace.model(vectorize=[name], progress=False, **kwargs)
+
+    def test_rejects_an_observable_named_by_its_suffix(self):
+        gauss = hs3.distributions.GaussianDist(
+            name="gauss", x="n_observed", mean="mu", sigma=1.0
+        )
+        with pytest.raises(
+            ValueError,
+            match=r"Cannot vectorize parameters\['n_observed'\]: it is an observable",
+        ):
+            hs3.Model(
+                context=ParameterContext(parameter_set=ParameterSet(name="p")),
+                distributions=Distributions([gauss]),
+                functions=Functions([]),
+                vectorize=["n_observed"],
+                progress=False,
+            )
+
+    def test_rejects_a_bare_string(self, vectorize_workspace):
+        with pytest.raises(TypeError, match=r"vectorize takes an iterable of names"):
+            vectorize_workspace.model(likelihood="L", vectorize="mu", progress=False)
 
 
 class TestNormsysHessianAtNominal:

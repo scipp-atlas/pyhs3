@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
-
 import numpy as np
 import pytensor.tensor as pt
 import pytest
@@ -131,9 +129,7 @@ class TestModelNormalization:
         parameterset = ParameterSet(
             name="default",
             parameters=[
-                ParameterPoint(
-                    name="x", value=0.0, kind=pt.vector
-                ),  # for evaluating f(xs, -0.5) later
+                ParameterPoint(name="x", value=0.0),
                 ParameterPoint(name="c", value=-0.5),
             ],
         )
@@ -141,16 +137,15 @@ class TestModelNormalization:
         domain = ProductDomain(name="default")
         functions = Functions([])
 
-        # Expect warning when overriding x to vector (not an observable)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            model = Model(
-                context=ParameterContext(parameter_set=parameterset, domain=domain),
-                distributions=distributions,
-                functions=functions,
-                progress=False,
-                observables=None,
-            )
+        # x is not an observable; vectorize it to evaluate f(xs, -0.5) later
+        model = Model(
+            context=ParameterContext(parameter_set=parameterset, domain=domain),
+            distributions=distributions,
+            functions=functions,
+            progress=False,
+            observables=None,
+            vectorize=["x"],
+        )
 
         # Get the compiled distribution
         dist_expr = model.distributions["test_dist"]
@@ -160,7 +155,7 @@ class TestModelNormalization:
         c_var = model.parameters["c"]
         f = function([x_var, c_var], dist_expr)
 
-        # x is a non-observable vector override — pass a plain 1-D array
+        # x is a vectorized non-observable — pass a plain 1-D array
         xs = np.linspace(0, 10, 10000)
         ys = f(xs, -0.5).squeeze()
         integral = np.trapezoid(ys, xs)
@@ -286,9 +281,7 @@ class TestWorkspaceNormalization:
                     ParameterSet(
                         name="default",
                         parameters=[
-                            ParameterPoint(
-                                name="x", value=0.0, kind=pt.vector
-                            ),  # for evaluating f(xs, -0.5) later
+                            ParameterPoint(name="x", value=0.0),
                             ParameterPoint(name="c", value=-0.5),
                         ],
                     )
@@ -302,10 +295,10 @@ class TestWorkspaceNormalization:
         # Should be empty
         assert len(observables) == 0
 
-        # Create model (suppress warning for kind override)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            model = workspace.model(domain="default_domain", progress=False)
+        # Vectorize x, which is not an observable, to evaluate f(xs, -0.5) later
+        model = workspace.model(
+            domain="default_domain", vectorize=["x"], progress=False
+        )
 
         # Get the compiled distribution
         dist_expr = model.distributions["test_dist"]
@@ -315,7 +308,7 @@ class TestWorkspaceNormalization:
         c_var = model.parameters["c"]
         f = function([x_var, c_var], dist_expr)
 
-        # x is a non-observable vector override — pass a plain 1-D array
+        # x is a vectorized non-observable — pass a plain 1-D array
         xs = np.linspace(0, 10, 10000)
         ys = f(xs, -0.5).squeeze()
         integral = np.trapezoid(ys, xs)

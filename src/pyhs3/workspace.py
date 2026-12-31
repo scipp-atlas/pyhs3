@@ -1561,6 +1561,7 @@ class Workspace(BaseModel):
         progress: bool = True,
         mode: str = "CVM",
         batch_distributions: bool = True,
+        vectorize: Iterable[str] = (),
     ) -> Model:
         """
         Constructs a :class:`~pyhs3.model.Model` of a target.
@@ -1603,14 +1604,21 @@ class Workspace(BaseModel):
             batch_distributions: Whether to batch the distributions of each
                 batchable type in a likelihood channel (default ``True``;
                 see :class:`~pyhs3.Model`).
+            vectorize: Names of free parameters to build as 1-D vectors on
+                the parameter-batch axis (default none; see
+                :class:`~pyhs3.Model` and :doc:`/explanation/broadcasting`).
+                It applies to this model only; the workspace is unchanged.
 
         Returns:
             :class:`~pyhs3.model.Model`: The constructed model.
 
         Raises:
+            TypeError: If ``vectorize`` is a string rather than an iterable of names.
             ValueError: If no target or more than one is given, or a name is
                 not in the workspace; see :meth:`parameter_context`, which
-                resolves the context the same way.
+                resolves the context the same way.  Also if ``vectorize``
+                names a ``const`` parameter, an observable, or a name that
+                is not a parameter of the model.
         """
         target = self._select_target(
             name, analysis=analysis, likelihood=likelihood, domain=domain
@@ -1639,6 +1647,7 @@ class Workspace(BaseModel):
             observables=observables,
             likelihood=likelihood_obj,
             batch_distributions=batch_distributions,
+            vectorize=vectorize,
             normalization_ranges=(
                 self._domain_normalization_ranges(context, observables)
                 if isinstance(target, Analysis)

@@ -21,15 +21,20 @@ parameter's role:
   A parameter is an observable when it names an axis of the data that a
   likelihood pairs with its distributions, or when its name ends in
   ``_observed``.
+- A free parameter you name in ``vectorize=`` is a vector holding one value
+  per parameter point, such as one per point of a profile scan.
 - Every other free parameter is a scalar (``pt.scalar``).
 - A parameter with ``const=True`` in its parameter point, or on a fixed axis
   of the domain, is not an input: the model bakes its value into the graph as
   a constant.
 
-A ``kind`` in a parameter point replaces the default for that parameter. The
-model reads it while it builds the graph, so set it in the workspace before
-you call :meth:`~pyhs3.Workspace.model`. When the override differs from the
-default, the model warns, naming the parameter, the override and the default.
+``vectorize=`` is an argument of :meth:`~pyhs3.Workspace.model` and
+:class:`~pyhs3.Model`, not part of the workspace: it applies to the model
+being built only, and a later model of the same workspace builds every
+parameter not named in it as a scalar again. Naming a ``const`` parameter,
+an observable, or a name that is not a parameter of the model raises a
+``ValueError``: a ``const`` parameter is a graph constant, and an observable
+is already a vector, on the event axis.
 
 Which axis each vector occupies
 -------------------------------
@@ -41,8 +46,8 @@ axes:
 
 - An observable with ``N`` values has shape ``(N, 1)``: events run along
   axis 0.
-- A vector from a ``kind`` override with ``M`` values has shape ``(1, M)``:
-  parameter points run along axis 1.
+- A parameter named in ``vectorize=`` with ``M`` values has shape
+  ``(1, M)``: parameter points run along axis 1.
 - A scalar has no axes and broadcasts against either.
 
 Because the two kinds of vector occupy different axes, they do not pair up
@@ -53,14 +58,12 @@ axis 0, so it has shape ``(M,)``, one joint log-probability per parameter
 point, and shape ``()`` when every free parameter is a scalar.
 
 The workspace below pairs a Gaussian with four unbinned events of ``x``, so
-``x`` is an observable, and overrides ``mu`` to a vector to scan it:
+``x`` is an observable, and builds ``mu`` as a vector to scan it:
 
 .. doctest:: broadcasting
 
-    >>> import warnings
     >>> import numpy as np
     >>> import pytensor
-    >>> import pytensor.tensor as pt
     >>> import pyhs3
     >>> workspace_json = {
     ...     "metadata": {"hs3_version": "0.3"},
@@ -78,13 +81,6 @@ The workspace below pairs a Gaussian with four unbinned events of ``x``, so
     ...             "name": "nominal",
     ...             "parameters": [
     ...                 {"name": "mu", "value": 0.0},
-    ...                 {"name": "sigma", "value": 1.0},
-    ...             ],
-    ...         },
-    ...         {
-    ...             "name": "scan",
-    ...             "parameters": [
-    ...                 {"name": "mu", "value": 0.0, "kind": pt.vector},
     ...                 {"name": "sigma", "value": 1.0},
     ...             ],
     ...         },
@@ -110,12 +106,7 @@ The workspace below pairs a Gaussian with four unbinned events of ``x``, so
     ...     "likelihoods": [{"name": "L", "distributions": ["gauss"], "data": ["observed_x"]}],
     ... }
     >>> ws = pyhs3.Workspace(**workspace_json)
-    >>> with warnings.catch_warnings(record=True) as caught:
-    ...     warnings.simplefilter("always")
-    ...     scan_model = ws.model(likelihood="L", parameter_set="scan", progress=False)
-    ...
-    >>> print(caught[0].message)
-    Parameter 'mu' has kind override vector (default would be scalar)
+    >>> scan_model = ws.model(likelihood="L", vectorize=["mu"], progress=False)
     >>> x = np.array([0.4, -0.2, 0.1, 1.0])  # N = 4 events
     >>> mu = np.array([-1.0, 0.0, 1.0])  # M = 3 parameter points
     >>> scan_model.pdf("gauss", x=x, mu=mu, sigma=np.array(1.0)).shape
@@ -125,8 +116,8 @@ The workspace below pairs a Gaussian with four unbinned events of ``x``, so
     >>> log_prob(x, mu, 1.0).shape
     (3,)
 
-Without an observable in the model, a vector from a ``kind`` override still
-sits on axis 1, so :meth:`~pyhs3.Model.pdf` returns shape ``(1, M)``, as in
+Without an observable in the model, a parameter named in ``vectorize=``
+still sits on axis 1, so :meth:`~pyhs3.Model.pdf` returns shape ``(1, M)``, as in
 :doc:`/howto/evaluate_model`.
 
 What a scalar parameter does with several values
@@ -139,7 +130,7 @@ and raise a ``ValueError`` naming the parameter:
 
 .. doctest:: broadcasting
 
-    >>> model = ws.model(likelihood="L", parameter_set="nominal", progress=False)
+    >>> model = ws.model(likelihood="L", progress=False)
     >>> model.pdf("gauss", x=x, mu=mu, sigma=np.array(1.0))
     Traceback (most recent call last):
     ...

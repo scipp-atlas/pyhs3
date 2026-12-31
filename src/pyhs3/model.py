@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -163,6 +163,7 @@ class Model:
         likelihood: Likelihood | None = None,
         normalization_ranges: dict[str, tuple[float, float]] | None = None,
         batch_distributions: bool = True,
+        vectorize: Iterable[str] = (),
     ):
         """
         Represents a probabilistic model composed of parameters, domains, distributions, and functions.
@@ -203,9 +204,16 @@ class Model:
                 :doc:`/explanation/batched_families`).  ``False`` builds
                 every distribution on its own, which compiles faster cold on
                 the C backend; batchable functions form families either way.
+            vectorize (Iterable[str]): Names of free parameters to build as
+                1-D vectors on the parameter-batch axis, to evaluate many
+                parameter points in one call (see
+                :doc:`/explanation/broadcasting`).  Every other free
+                parameter that is not an observable is a scalar.
 
         Attributes:
             context (ParameterContext): The parameter context the model was built from.
+            vectorize (frozenset[str]): The free parameters built as vectors
+                on the parameter-batch axis.
             normalization_ranges (dict[str, tuple[float, float]]): The
                 ``normalization_ranges`` the model was built with.
             distributions (dict[str, pytensor.tensor.variable.TensorVariable]): Symbolic distribution expressions.
@@ -215,8 +223,18 @@ class Model:
                 each distribution, keyed by name; what :meth:`logpdf`/:meth:`logpdf_unsafe` evaluate.
             mode (str): PyTensor compilation mode.
             _compiled_functions (dict[str, Callable[..., npt.NDArray[np.float64]]]): Cache of compiled PyTensor functions.
+
+        Raises:
+            TypeError: If ``vectorize`` is a string rather than an iterable of names.
+            ValueError: If ``vectorize`` names a ``const`` parameter (including
+                one on a fixed axis of the domain), an observable, or a name
+                that is not a parameter of the model.
         """
+        if isinstance(vectorize, str):
+            msg = f"vectorize takes an iterable of names, not the string {vectorize!r}"
+            raise TypeError(msg)
         self.context = context
+        self.vectorize = frozenset(vectorize)
         self._observables = _constant_bounds(observables or {})
         self.normalization_ranges = dict(normalization_ranges or {})
         self._normalization_ranges = _constant_bounds(self.normalization_ranges)
@@ -270,7 +288,7 @@ class Model:
             aux if isinstance(aux, str) else aux.name for aux in auxiliary or []
         }
         # Views used internally for broadcasting: leaf[:, None] for observables,
-        # leaf[None, :] for non-observable vector overrides.  Distributions see
+        # leaf[None, :] for the parameters named in vectorize.  Distributions see
         # these via Context; model.parameters[name] always holds the leaf.
         self._views: dict[str, TensorVar] = {}
         # Entity type of every user-facing name, for entity_type().  Family
@@ -583,7 +601,7 @@ class Model:
                 from a pure model (``data: null``).
             ValueError: If a free parameter has no starting value in the
                 parameter set (the message lists every such name).  Also if a
-                free parameter is batched (``kind=pt.vector``);
+                free parameter is batched (named in ``vectorize``);
                 the parameter vector has one entry per scalar parameter.  Also
                 for an unknown backend, for ``fuse=True`` combined with
                 ``mode=``, for ``fuse``/``mode`` with ``backend="jax"`` or
@@ -1027,7 +1045,7 @@ class Model:
 
         A 0-d PyTensor ``TensorVar`` when every parameter is a scalar, and
         a 1-D one of shape ``(M,)`` when parameters are batched over ``M``
-        points (e.g. a profile scan with a ``pt.vector`` parameter; see
+        points (e.g. a profile scan with a parameter named in ``vectorize``; see
         :doc:`/explanation/broadcasting`).  Observable data and parameters listed in
         :attr:`free_params` are symbolic free inputs; parameters with
         ``const=True`` are baked as compile-time constants and do not appear
@@ -1310,7 +1328,7 @@ class Model:
         self._observed_constants[node_name.removesuffix("_observed")] = constant
         return constant
 
-    def _build_parameter_node(self, node_name: str, context: Context) -> TensorVar:
+    def _build_parameter_node(self, node_name: str) -> TensorVar:
         """Build a parameter node: baked constant (const=True or a fixed axis) or free variable.
 
         Domain bounds are not applied to a free variable; they reach the
@@ -1341,41 +1359,51 @@ class Model:
             self._warn_outside_domain(node_name, val, "has const=True with value")
             return pt.constant(val, name=node_name)
 
-        is_observable = (
-            node_name.endswith("_observed") or node_name in context.observables
-        )
+        # Free variable: a vector for observables and the parameters named in
+        # vectorize (_check_vectorize keeps the two apart), a scalar otherwise.
+        is_observable = self._is_observable(node_name)
+        if not is_observable and node_name not in self.vectorize:
+            return pt.scalar(node_name)
 
-        # Free variable: determine default kind (vector for observables, scalar otherwise)
-        default_kind: Callable[..., TensorVar] = (
-            pt.vector if is_observable else pt.scalar
-        )
-
-        # Allow explicit override from ParameterPoint.kind
-        if param_point and param_point.kind is not None:
-            param_kind = param_point.kind
-            if param_kind is not default_kind:
-                warnings.warn(
-                    f"Parameter '{node_name}' has kind override"
-                    f" {param_kind.__name__} (default would be"  # ty: ignore[missing-attribute]
-                    f" {default_kind.__name__})",
-                    stacklevel=2,
-                )
-        else:
-            param_kind = default_kind
-
-        tensor = param_kind(node_name)
-
-        # For vector parameters, cache the ExpandDims view used internally for
-        # broadcasting, but return the leaf so model.parameters[name] is 1-D:
+        tensor = pt.vector(node_name)
+        # Cache the ExpandDims view used internally for broadcasting, but
+        # return the leaf so model.parameters[name] is 1-D:
         #   observables → leaf[:, None] cached as (N, 1) view
-        #   non-observable overrides → leaf[None, :] cached as (1, N) view
+        #   vectorize → leaf[None, :] cached as (1, M) view
         # Scalars have no axes and broadcast trivially — no reshaping needed.
-        if param_kind is pt.vector:
-            view: TensorVar = tensor[:, None] if is_observable else tensor[None, :]
-            view.name = node_name  # propagate name through shape op for readability
-            self._views[node_name] = view
-
+        view: TensorVar = tensor[:, None] if is_observable else tensor[None, :]
+        view.name = node_name  # propagate name through shape op for readability
+        self._views[node_name] = view
         return tensor
+
+    def _is_observable(self, name: str) -> bool:
+        """Whether ``name`` is an observable: a data axis, or a name ending in ``_observed``."""
+        return name.endswith("_observed") or name in self._observables
+
+    def _check_vectorize(self) -> None:
+        """Reject a name in :attr:`vectorize` that is not a free, non-observable parameter.
+
+        Runs once the parameters of the model are known and before any
+        expression is built, so a wrong name fails before a long build.
+        A ``const`` parameter is a graph constant with no axis to batch
+        over, and an observable is already a vector, on the event axis.
+
+        Raises:
+            ValueError: For the first such name, in sorted order.
+        """
+        for name in sorted(self.vectorize):
+            reason = None
+            if self._entity_types.get(name) != "parameter":
+                reason = "not a parameter of the model"
+            elif name in self.context.const:
+                reason = (
+                    "it is const, so the model bakes it into the graph as a constant"
+                )
+            elif self._is_observable(name):
+                reason = "it is an observable, which is a vector on the event axis"
+            if reason is not None:
+                msg = f"Cannot vectorize {object_label('parameters', name)}: {reason}"
+                raise ValueError(msg)
 
     def _warn_outside_domain(self, name: str, value: float, held: str) -> None:
         """Warn if a parameter baked in at ``value`` lies outside its domain.
@@ -1571,6 +1599,7 @@ class Model:
         for node_idx in sorted_nodes:
             if graph[node_idx]["type"] != "family":
                 self._entity_types[graph[node_idx]["name"]] = graph[node_idx]["type"]
+        self._check_vectorize()
 
         with Progress(
             SpinnerColumn(),
@@ -1622,7 +1651,7 @@ class Model:
                 )
 
                 if node_type == "parameter":
-                    built = self._build_parameter_node(node_name, context)
+                    built = self._build_parameter_node(node_name)
                     self.parameters[node_name] = built
                     # Vector parameters register a broadcasting view in
                     # self._views during the build; propagate it so later

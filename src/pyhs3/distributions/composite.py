@@ -106,21 +106,19 @@ def _stable_logsumexp(
         ``_stable_logsumexp`` tests in ``tests/test_distributions.py``).
     """
     if weights is None:
-        m = pt.max(x, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
+        m = pt.max(x, axis=axis, keepdims=True)
         safe_m = pt.switch(pt.isinf(m), 0.0, m)
         shifted = pt.exp(x - safe_m)
     else:
         # x and weights broadcast to their common shape here; the shift
         # comes from the weighted entries only (see the docstring).
         weighted = pt.switch(pt.neq(weights, 0.0), x, -np.inf)
-        m = pt.max(weighted, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
+        m = pt.max(weighted, axis=axis, keepdims=True)
         safe_m = pt.switch(pt.isinf(m), 0.0, m)
         cap = 0.5 * np.log(np.finfo(x.dtype).max)
         shifted = weights * pt.exp(pt.minimum(x - safe_m, cap))
-    result = safe_m + pt.log(
-        pt.sum(shifted, axis=axis, keepdims=True)  # type: ignore[no-untyped-call]
-    )
-    return cast(TensorVar, pt.squeeze(result, axis=axis))  # type: ignore[no-untyped-call]
+    result = safe_m + pt.log(pt.sum(shifted, axis=axis, keepdims=True))
+    return cast(TensorVar, pt.squeeze(result, axis=axis))
 
 
 def _weighted_logsumexp(
@@ -145,7 +143,7 @@ def _weighted_logsumexp(
         log_terms = list(pt.broadcast_arrays(*log_terms))
     ndim = max(term.ndim for term in log_terms)
     padded = [
-        weight.dimshuffle(("x",) * (ndim - weight.ndim) + tuple(range(weight.ndim)))  # type: ignore[no-untyped-call]
+        weight.dimshuffle(("x",) * (ndim - weight.ndim) + tuple(range(weight.ndim)))
         if weight.ndim < ndim
         else weight
         for weight in weights
@@ -522,7 +520,7 @@ class MixtureDist(Distribution):
         ]
         return balanced_sum(unnorm_terms, pt.constant(0.0))
 
-    def log_prob_terms(  # pylint: disable=redefined-outer-name
+    def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
         expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
@@ -645,7 +643,7 @@ class MixtureModel(MixtureDist, ResolutionModel):
     hs3_since = "0.3"
     hs3_ref = "hs3.mixture-model"
 
-    type: Literal["mixture_model"] = "mixture_model"  # type: ignore[assignment]
+    type: Literal["mixture_model"] = "mixture_model"  # ty: ignore[incompatible-attribute-override]
     # HS3 defines no ref_coef_norm for mixture_model: only None validates.
     ref_coef_norm: None = Field(default=None, json_schema_extra={"preprocess": False})
     _summand_models: list[ResolutionModel] | None = PrivateAttr(default=None)
@@ -779,7 +777,7 @@ class ProductDist(Distribution):
         log_vals = [context.log_density(factor) for factor in self.factors]
         return cast(TensorVar, pt.add(*log_vals))
 
-    def log_prob_terms(  # pylint: disable=redefined-outer-name
+    def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
         expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
@@ -1220,7 +1218,7 @@ class CombinedDist(Distribution):
                 component.
         """
         if not isinstance(datum, CombinedData):
-            paired = repr(datum) if isinstance(datum, float) else repr(datum.name)
+            paired = repr(datum) if isinstance(datum, int | float) else repr(datum.name)
             msg = (
                 f"combined_dist '{self.name}' must be paired with combined data, "
                 f"not {paired}"
@@ -1684,14 +1682,14 @@ class BinCountsDistribution(Distribution, ABC):
         observed = self.observed_counts(context)
         # (B,) -> (B, 1, ...) so that the counts broadcast against the
         # trailing axes of the rates.
-        observed = observed.reshape((-1,) + (1,) * (expected.ndim - 1))  # type: ignore[no-untyped-call]
+        observed = observed.reshape((-1,) + (1,) * (expected.ndim - 1))
         # poisson_log_pmf returns -rate wherever the count is 0, which would
         # make a negative rate in an empty bin raise the likelihood above 1;
         # surface it as NaN, as a negative rate in a filled bin already is.
         log_pmf = pt.switch(
             pt.lt(expected, 0), np.float64(np.nan), poisson_log_pmf(observed, expected)
         )
-        return cast(TensorVar, pt.sum(log_pmf, axis=0))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, pt.sum(log_pmf, axis=0))
 
     def likelihood(self, context: Context) -> TensorVar:
         """The product of the bins' Poisson pmfs, as ``exp`` of :meth:`log_likelihood`.

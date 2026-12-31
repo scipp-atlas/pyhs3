@@ -112,7 +112,7 @@ class NamedDiGraph:
             return cast(dict[str, Any], self.graph[key])
 
         # This should never happen due to type annotations, but kept for runtime safety
-        msg = f"Key must be str (name) or int (index), got {type(key)}"  # type: ignore[unreachable]
+        msg = f"Key must be str (name) or int (index), got {type(key)}"
         raise TypeError(msg)
 
     def get(

@@ -201,7 +201,9 @@ def custom_error_msg(custom_messages: dict[str, str]) -> Any:
 
                     new_error = InitErrorDetails(
                         type=PydanticCustomError(
-                            error["type"], custom_message, err_ctx
+                            error["type"],  # ty: ignore[invalid-argument-type]
+                            custom_message,  # ty: ignore[invalid-argument-type]
+                            err_ctx,
                         ),
                         loc=error["loc"],
                         input=error["input"],
@@ -213,7 +215,7 @@ def custom_error_msg(custom_messages: dict[str, str]) -> Any:
 
             raise ValidationError.from_exception_data(
                 title=exc.title,
-                line_errors=new_errors,  # type: ignore[arg-type]
+                line_errors=new_errors,  # ty: ignore[invalid-argument-type]
             ) from None
 
     return WrapValidator(_validator)

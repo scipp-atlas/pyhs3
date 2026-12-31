@@ -77,7 +77,7 @@ def split_wide_make_vector(
     if len(node.inputs) <= MAX_VECTOR_INPUTS:
         return None
     chunks = [node.op(*args) for args in batched(node.inputs, MAX_VECTOR_INPUTS)]
-    return [pt.concatenate(chunks)]  # type: ignore[no-untyped-call]
+    return [pt.concatenate(chunks)]
 
 
 # The compiled function pickles its mode, so the rewriter wraps the function
@@ -138,7 +138,7 @@ def local_make_vector_elemwise(
     if rest:
         parts.append((rest, pt.stack([node.inputs[i] for i in rest])))
     parts.sort(key=lambda part: part[0][0])
-    joined = pt.concatenate([part for _, part in parts])  # type: ignore[no-untyped-call]
+    joined = pt.concatenate([part for _, part in parts])
     order = [i for indices, _ in parts for i in indices]
     if order != list(range(len(order))):
         joined = joined[np.argsort(order)]
@@ -222,7 +222,7 @@ def on_parameter_vector(
     if constants:
         ext = cast(
             TensorVar,
-            pt.concatenate([x, pt.constant(np.asarray(constants, dtype=x.dtype))]),  # type: ignore[no-untyped-call]
+            pt.concatenate([x, pt.constant(np.asarray(constants, dtype=x.dtype))]),
         )
     replace.update(
         (var, ext[index])  # pylint: disable=unsubscriptable-object

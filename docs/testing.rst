@@ -543,7 +543,7 @@ Continuous Integration
 ``.github/workflows/ci.yml`` runs these jobs on every pull request and on
 pushes to ``main``:
 
-- **Format**: ``pixi run pre-commit --hook-stage manual`` (ruff, mypy,
+- **Format**: ``pixi run pre-commit --hook-stage manual`` (ruff, ty,
   prettier, rstcheck and the other prek hooks) and ``pixi run pylint``
 - **Build package**: ``pixi run build-check``
 - **Checks**: ``test-all`` on Python 3.12, 3.13 and 3.14 on Linux and Windows,

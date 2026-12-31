@@ -69,7 +69,7 @@ Run the main checks CI runs before you push:
 
 ```bash
 pixi run -e py312 test  # Quick tests
-pixi run lint  # prek hooks (ruff, mypy, prettier, ...) and pylint
+pixi run lint  # prek hooks (ruff, ty, prettier, ...) and pylint
 pixi run check-docstrings  # Docstrings present
 pixi run docs-build -W  # Documentation, warnings as errors
 ```

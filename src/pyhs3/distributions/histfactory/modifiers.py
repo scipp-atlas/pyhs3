@@ -489,7 +489,7 @@ class Modifiers(RootModel[list[ModifierType]]):
 
     root: list[ModifierType] = Field(default_factory=list)
 
-    def __iter__(self) -> Iterator[ModifierType]:  # type: ignore[override]
+    def __iter__(self) -> Iterator[ModifierType]:  # ty: ignore[incompatible-method-override]
         return iter(self.root)
 
     def __len__(self) -> int:

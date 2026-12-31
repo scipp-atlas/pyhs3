@@ -130,11 +130,11 @@ class ProductDomain(Domain):
         """Number of axes in this domain."""
         return len(self.axes)
 
-    def __contains__(self, axis_name: str) -> bool:
+    def __contains__(self, axis_name: str) -> bool:  # ty: ignore[lost-keyword-for-regular-parameter]
         """Check if an axis with the given name exists in this domain."""
         return axis_name in self._axes_map
 
-    def get(
+    def get(  # ty: ignore[lost-keyword-for-regular-parameter]
         self, axis_name: str, default: tuple[float | None, float | None] = (None, None)
     ) -> tuple[float | None, float | None]:
         """

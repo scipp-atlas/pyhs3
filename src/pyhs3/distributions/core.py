@@ -850,9 +850,7 @@ class BatchableDistribution(Distribution, ABC):
         k = len(members)
         last = batched.ndim - 1
         pieces = (
-            pt.split(batched, [1] * k, n_splits=k, axis=last)  # type: ignore[no-untyped-call]
-            if k > 1
-            else [batched]
+            pt.split(batched, [1] * k, n_splits=k, axis=last) if k > 1 else [batched]
         )
         outputs = {}
         for member, piece in zip(members, pieces, strict=True):

@@ -217,23 +217,31 @@ names stay scalar inputs.
 
 The domain range applies only to a field the distribution declares as a
 variate, in :attr:`~pyhs3.distributions.Distribution.variates`, so the domain
-axis of a Gaussian's ``mean`` never enters its normalization. Only
-:class:`~pyhs3.distributions.GaussianDist` and
-:class:`~pyhs3.distributions.NormalDist` declare their variates; every other
-distribution is normalized over its observables only. A fixed axis, or an
+axis of a Gaussian's ``mean`` never enters its normalization. Every built-in
+one-dimensional distribution declares its variate, such as the ``x`` of
+``poisson_dist`` or the ``m`` of ``crystalball_dist``. Composite,
+HistFactory, bin-count and multi-dimensional distributions, and
+``generic_dist`` and ``density_function_dist``, declare none and are
+normalized over their observables only. A ``poisson_dist`` or
+``poisson_continuous_dist`` sums its mass over the integers in the range
+instead of integrating it. Every other distribution computes :math:`Z` over
+the range as it does over an observable, analytically or by quadrature (see
+`How pyhs3 computes the integral`_). A fixed axis, or an
 axis with neither bound, gives no range, and the distribution keeps its
 natural support. An axis bounded on one side only raises
 ``NotImplementedError``, as an unbounded data axis does. The likelihood and
 domain targets of :meth:`~pyhs3.Workspace.model` have no analysis, so they
 take no ranges from domains.
 
-A constraint term normalized over a domain range still sums with the other
-constraint terms of its type from one evaluation on stacked inputs (see
+A constraint term normalized over a domain range by an analytic integral,
+such as a ``gaussian_dist`` or ``poisson_dist`` term, still sums with the
+other constraint terms of its type from one evaluation on stacked inputs (see
 :meth:`~pyhs3.distributions.Distribution.stackable`): each ranged term
 subtracts the log of its own analytic normalization integral, a scalar like
 the term, and the model lifts the matching operations of the terms,
 normalization included, into operations on stacked inputs. A term without a
-range subtracts nothing.
+range subtracts nothing. A ranged term normalized by quadrature, such as a
+``lognormal_dist`` term, is built on its own.
 
 See also
 ========

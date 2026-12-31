@@ -2,10 +2,11 @@
 Build, cache and load the compiled functions of :mod:`pyhs3.compiled`.
 
 :func:`~pyhs3.compiled.compile_nll` compiles the likelihood with one of two
-builders: :class:`CBuilder`, through PyTensor's C backend, or
-:class:`JaxBuilder`, by transpiling to JAX.  Each writes its compiled function
-to the on-disk cache and loads it back on a later call
-(:func:`load_or_build`).
+builders: :class:`CBuilder`, through a PyTensor mode (the C backend's, or the LLVM
+backend's), or :class:`JaxBuilder`, by transpiling to JAX.  Each writes its
+compiled function to the on-disk cache and loads it back on a later call
+(:func:`load_or_build`), except a function of the LLVM backend, which cannot
+be pickled and is never cached.
 """
 
 from __future__ import annotations
@@ -123,7 +124,11 @@ def publish(path: Path, write: Callable[[IO[bytes]], None]) -> None:
 
 
 class CBuilder:
-    """Compile with a PyTensor C mode; cache entries are pickled functions."""
+    """Compile with a PyTensor mode; cache entries are pickled functions.
+
+    The mode is the C backend's, or the LLVM backend's, whose functions are
+    not cached.
+    """
 
     suffix = "pkl"
 

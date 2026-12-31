@@ -14,10 +14,8 @@ type TensorVar = TensorVariable[TensorType, Apply[Any]]
 type EntityType = Literal[
     "distribution", "function", "parameter", "modifier", "constant", "family"
 ]
-type DomainBounds = tuple[float | None, float | None]
 
 __all__ = (
-    "DomainBounds",
     "EntityType",
     "TensorVar",
 )

@@ -579,18 +579,15 @@ class TestContext:
 
         tensor1 = pt.constant(1.0)
         tensor2 = pt.constant(2.0)
-        tensor3 = pt.constant(3.0)
         data = {"x": tensor1, "y": tensor2}
-        context = Context(data, {"aux": tensor3})
+        context = Context(data)
 
         # Test items()
         items = list(context.items())
-        assert len(items) == 3
+        assert len(items) == 2
         assert ("x", tensor1) in items
         assert ("y", tensor2) in items
-        assert ("aux", tensor3) in items
         assert context.parameters
-        assert context.auxiliaries
 
     def test_context_empty(self):
         """Test Context with empty data."""
@@ -610,18 +607,6 @@ class TestContext:
         with pytest.raises(KeyError):
             _ = context["nonexistent_key"]
 
-    def test_context_overlapping_names(self):
-        """Test Context with overlapping names is disallowed"""
-        with pytest.raises(
-            ValueError, match=r"Parameter names cannot overlap between .*"
-        ):
-            Context({"param1": pt.constant(1.0)}, {"param1": pt.constant(2.0)})
-
-    def test_context_getitem_auxiliary(self):
-        """Test Context __getitem__ works for auxiliary"""
-        context = Context({}, {"param1": pt.constant(2.0)})
-        assert context["param1"] is not None
-
     def test_context_copy(self):
         """Test Context copy"""
         context = Context({"param1": pt.constant(1.0)})
@@ -635,16 +620,6 @@ class TestContext:
         new_tensor = pt.constant(99.0)
         context.add_parameter("param2", new_tensor)
         assert context["param2"] is new_tensor
-
-    def test_add_parameter_overlap_with_auxiliary_raises(self):
-        """Test add_parameter raises ValueError when key is already an auxiliary."""
-        aux_tensor = pt.constant(5.0)
-        context = Context({}, {"existing_aux": aux_tensor})
-        with pytest.raises(
-            ValueError,
-            match=r"Parameter names cannot overlap between parameters and auxiliaries",
-        ):
-            context.add_parameter("existing_aux", pt.constant(1.0))
 
     def test_add_view_registers_view(self):
         """Test add_view registers a broadcasting view accessible via __getitem__."""

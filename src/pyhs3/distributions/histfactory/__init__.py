@@ -221,7 +221,7 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abs
         """Calculate total number of bins across all axes."""
         return self.axes.get_total_bins()
 
-    def _compute_expected_rates(self, context: Context, total_bins: int) -> TensorVar:
+    def _compute_expected_rates(self, context: Context) -> TensorVar:
         """
         Compute expected event rates for all bins.
 
@@ -233,7 +233,7 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abs
         """
         if self.vectorisable(context):
             return self._compute_expected_rates_vectorised(context)
-        return self._compute_expected_rates_per_entry(context, total_bins)
+        return self._compute_expected_rates_per_entry(context, self._get_total_bins())
 
     def vectorisable(self, context: Context) -> bool:
         """Whether a :class:`~pyhs3.distributions.histfactory.kernel.HistFactoryKernel` can hold the channel.
@@ -378,22 +378,19 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
     type: Literal["histfactory_dist"] = "histfactory_dist"
     _normalizable: bool = PrivateAttr(default=False)
 
-    # Per-bin Poisson log-probabilities built by likelihood() (via
-    # _build_main_model), reused by log_likelihood() so that a model build
-    # calling both methods for the same context does not rebuild the
-    # interpolation-spline/per-bin-modifier subgraph (_compute_expected_rates)
-    # and the Poisson log-pmf subgraph (_bin_log_probs) a second time.  This is
-    # a per-instance cache, and the same HistFactoryDistChannel instance can be
-    # reused across multiple Model builds (e.g. Workspace.model() called more
-    # than once on the same workspace), each supplying its own Context with
-    # fresh parameter tensors.  _cached_context holds the exact Context object
-    # that populated the other two fields; callers must check
-    # `self._cached_context is context` (object identity, not equality) before
-    # trusting them, and refresh all three fields together whenever the cache
-    # is (re)populated.
+    # Expected rates built by log_likelihood() (via expected_rates), reused by
+    # a later expected_rates() call for the same context, so that a model build
+    # asking for both does not rebuild the interpolation-spline/per-bin-modifier
+    # subgraph (_compute_expected_rates) a second time.  This is a per-instance
+    # cache, and the same HistFactoryDistChannel instance can be reused across
+    # multiple Model builds (e.g. Workspace.model() called more than once on
+    # the same workspace), each supplying its own Context with fresh parameter
+    # tensors.  _cached_context holds the exact Context object that populated
+    # _cached_expected_rates; callers must check `self._cached_context is
+    # context` (object identity, not equality) before trusting it, and refresh
+    # both fields together whenever the cache is (re)populated.
     _cached_context: Context | None = PrivateAttr(default=None)
     _cached_expected_rates: TensorVar | None = PrivateAttr(default=None)
-    _cached_bin_log_probs: TensorVar | None = PrivateAttr(default=None)
 
     def _clear_expression_cache(self) -> None:
         """Release graph-building references retained by the channel cache.
@@ -406,10 +403,9 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         """
         self._cached_context = None
         self._cached_expected_rates = None
-        self._cached_bin_log_probs = None
 
     # Each channel resolves its observed data by its own name
-    # (``<channel>_observed``) and keeps the per-instance caches above, so two
+    # (``<channel>_observed``) and keeps the per-instance cache above, so two
     # channels never share one built expression.
     share_identical_expressions: ClassVar[bool] = False
 
@@ -423,7 +419,8 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         """
         Build the HistFactory main Poisson likelihood.
 
-        Returns the Poisson probability for observed bin counts vs expected rates.
+        Returns the Poisson probability for observed bin counts vs expected rates,
+        the exponential of :meth:`log_likelihood`.
         The channel has no constraint term: the likelihood lists the
         constraint distributions its modifiers name.
 
@@ -433,18 +430,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         Returns:
             PyTensor expression for the main Poisson model probability
         """
-        # Extract binning information
-        total_bins = self._get_total_bins()
-
-        # Process all samples and compute expected rates.  Cached so
-        # log_likelihood() can reuse this subgraph for the same context
-        # instead of rebuilding it.
-        expected_rates = self._compute_expected_rates(context, total_bins)
-        self._cached_expected_rates = expected_rates
-        self._cached_context = context
-
-        # Build main Poisson model for observed data
-        return self._build_main_model(context, expected_rates)
+        return cast(TensorVar, pt.exp(self.log_likelihood(context)))
 
     def _bin_log_probs(self, context: Context, expected_rates: TensorVar) -> TensorVar:
         r"""Per-bin Poisson log-probabilities for the observed bin counts.
@@ -483,30 +469,6 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
             raise ValueError(msg)
         return observed_data
 
-    def _build_main_model(
-        self, context: Context, expected_rates: TensorVar
-    ) -> TensorVar:
-        """
-        Build the main Poisson model for observed data.
-
-        Observed data must be provided in the context as '{name}_observed' where
-        name is the HistFactory distribution name. This is a required parameter
-        for likelihood evaluation.
-
-        Returns:
-            PyTensor expression for the Poisson probability (not log probability)
-        """
-        # Cached so log_likelihood() can reuse this subgraph for the same
-        # context instead of rebuilding the Poisson log-pmf expression.
-        log_probs = self._bin_log_probs(context, expected_rates)
-        self._cached_bin_log_probs = log_probs
-        self._cached_context = context
-        # Convert from log probabilities to probabilities
-        probs = pt.exp(log_probs)
-        main_prob = pt.prod(probs)
-
-        return cast(TensorVar, main_prob)
-
     def log_likelihood(self, context: Context) -> TensorVar:
         """Log-space main Poisson likelihood: sum of per-bin Poisson log-pmfs.
 
@@ -522,19 +484,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         Returns:
             PyTensor expression for the summed Poisson log-probability.
         """
-        # Reuse the per-bin log-probabilities cached by likelihood() (via
-        # _build_main_model) for the same context, if available, to avoid
-        # rebuilding the expected-rates and Poisson log-pmf subgraphs.  Only
-        # trust the cache when it was populated by this exact context object
-        # (see _cached_context) -- otherwise rebuild and refresh the cache so
-        # a later call for this context can reuse it.
-        if self._cached_context is context and self._cached_bin_log_probs is not None:
-            log_probs = self._cached_bin_log_probs
-        else:
-            expected_rates = self.expected_rates(context)
-            log_probs = self._bin_log_probs(context, expected_rates)
-            self._cached_bin_log_probs = log_probs
-            self._cached_context = context
+        log_probs = self._bin_log_probs(context, self.expected_rates(context))
         return cast(TensorVar, pt.sum(log_probs))
 
     def expected_rates(self, context: Context) -> TensorVar:
@@ -543,9 +493,8 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         This is :math:`\lambda(x)` of
         :class:`~pyhs3.distributions.histfactory.HistFactoryPrediction`, the rate
         that :meth:`log_likelihood` compares the observed counts with.  The
-        expression is cached for ``context`` like the likelihood terms, so
-        calling this after :meth:`log_likelihood` with the same context reuses
-        its subgraph.
+        expression is cached for ``context``, so calling this after
+        :meth:`log_likelihood` with the same context reuses its subgraph.
 
         Args:
             context: Mapping of parameter names to PyTensor variables
@@ -556,9 +505,8 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         """
         if self._cached_context is context and self._cached_expected_rates is not None:
             return self._cached_expected_rates
-        expected_rates = self._compute_expected_rates(context, self._get_total_bins())
+        expected_rates = self._compute_expected_rates(context)
         self._cached_expected_rates = expected_rates
-        self._cached_bin_log_probs = None
         self._cached_context = context
         return expected_rates
 

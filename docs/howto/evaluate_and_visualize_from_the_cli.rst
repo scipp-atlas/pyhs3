@@ -23,8 +23,13 @@ parameter space:
    $ pyhs3 nll workspace.json
    12.763631199228033
 
-With no parameter values given, it uses the workspace's own nominal values.
-Override one at a time with ``--param name=value`` (repeatable):
+With no parameter values given, it uses the parameter set you name with
+``--parameter-set``, else the one the analysis references as ``init`` (a
+likelihood named with ``--analysis`` takes the workspace's first parameter
+point). No other parameter point of the workspace gives values, and a free
+parameter left without a value is an error that lists the workspace's
+parameter sets.
+Override one value at a time with ``--param name=value`` (repeatable):
 
 .. code-block:: console
 

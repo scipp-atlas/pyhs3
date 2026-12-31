@@ -249,6 +249,92 @@ def _logical(symbol: str, op: Callable[..., Any]) -> Callable[..., Any]:
     return apply
 
 
+@lru_cache(maxsize=2048)
+def _lambdify(
+    sympy_expr: sp.Expr, variable_names: tuple[str, ...]
+) -> tuple[Callable[..., Any], tuple[sp.Dummy, ...]]:
+    """Generate the function that builds the PyTensor graph of ``sympy_expr``.
+
+    Cached, since ``sp.lambdify`` generates and executes code on each call,
+    and the function depends only on the expression and the names of the
+    variables it binds by position, not on the PyTensor variables passed to it.
+
+    Args:
+        sympy_expr: The SymPy expression object.
+        variable_names: Names of the PyTensor variables, in the order the
+            function takes them.
+
+    Returns:
+        The function, taking the variables and then a float64 constant for
+        each literal, and the literals in that order.
+    """
+    # Define the mapping for SymPy functions to PyTensor functions (using pt.math)
+    custom_modules = {
+        "sin": pt.math.sin,
+        "cos": pt.math.cos,
+        "tan": pt.math.tan,
+        "exp": pt.math.exp,
+        "log": pt.math.log,
+        "sqrt": pt.math.sqrt,
+        "abs": pt.math.abs,
+        "erf": pt.math.erf,
+        "min": pt.math.minimum,
+        "max": pt.math.maximum,
+        "floor": pt.math.floor,
+        "ceil": pt.math.ceil,
+        "pow": pt.math.pow,
+        "asin": pt.math.arcsin,
+        "acos": pt.math.arccos,
+        "atan": pt.math.arctan,
+        "ifelse": _ifelse,
+        "and_": _logical("&&", pt.math.and_),
+        "or_": _logical("||", pt.math.or_),
+        "invert": _logical("!", pt.math.invert),
+        "isclose": _isclose,
+        "notclose": lambda a, b: pt.math.invert(_isclose(a, b)),
+        "eq": pt.math.eq,
+        "neq": pt.math.neq,
+        "lt": pt.math.lt,
+        "le": pt.math.le,
+        "gt": pt.math.gt,
+        "ge": pt.math.ge,
+    }
+
+    # The literals in the order they were parsed, which is their order
+    # in the expression text.
+    literals = tuple(
+        sorted(sympy_expr.atoms(sp.Dummy), key=lambda literal: literal.dummy_index)
+    )
+    # lambdify binds each symbol of the expression by its name in the
+    # namespace of the generated code, where a parameter named like a
+    # function or constant there (``lt``, ``pi``) would shadow it; a symbol
+    # named by its position stands in for each parameter and literal so
+    # that no name clashes. Not a Dummy: lambdify names a Dummy by SymPy's
+    # global count of Dummies and orders the terms of a sum by name, so
+    # the order of the float64 operations would depend on how many
+    # Dummies SymPy made before.
+    arguments = {
+        symbol: sp.Symbol(f"_{position}")
+        for position, symbol in enumerate(
+            [*(sp.Symbol(name) for name in variable_names), *literals]
+        )
+    }
+
+    # Convert SymPy expression to a PyTensor-compatible function. SymPy
+    # prints its constants pi and E as ``pi`` and ``e``.
+    pytensor_func = sp.lambdify(
+        list(arguments.values()),
+        sympy_expr.xreplace(arguments),
+        modules={
+            "pi": math.pi,
+            "e": math.e,
+            **{name: _float64_literals(func) for name, func in custom_modules.items()},
+        },
+    )
+
+    return pytensor_func, literals
+
+
 def sympy_to_pytensor(
     sympy_expr: sp.Expr,
     variables: list[pt.variable.TensorVariable[TensorType, Any]],
@@ -267,74 +353,11 @@ def sympy_to_pytensor(
         ExpressionEvaluationError: If the expression cannot be converted or contains unsupported operations.
     """
     try:
-        # Define the mapping for SymPy functions to PyTensor functions (using pt.math)
-        custom_modules = {
-            "sin": pt.math.sin,
-            "cos": pt.math.cos,
-            "tan": pt.math.tan,
-            "exp": pt.math.exp,
-            "log": pt.math.log,
-            "sqrt": pt.math.sqrt,
-            "abs": pt.math.abs,
-            "erf": pt.math.erf,
-            "min": pt.math.minimum,
-            "max": pt.math.maximum,
-            "floor": pt.math.floor,
-            "ceil": pt.math.ceil,
-            "pow": pt.math.pow,
-            "asin": pt.math.arcsin,
-            "acos": pt.math.arccos,
-            "atan": pt.math.arctan,
-            "ifelse": _ifelse,
-            "and_": _logical("&&", pt.math.and_),
-            "or_": _logical("||", pt.math.or_),
-            "invert": _logical("!", pt.math.invert),
-            "isclose": _isclose,
-            "notclose": lambda a, b: pt.math.invert(_isclose(a, b)),
-            "eq": pt.math.eq,
-            "neq": pt.math.neq,
-            "lt": pt.math.lt,
-            "le": pt.math.le,
-            "gt": pt.math.gt,
-            "ge": pt.math.ge,
-        }
-
-        # The literals in the order they were parsed, which is their order
-        # in the expression text.
-        literals = sorted(
-            sympy_expr.atoms(sp.Dummy), key=lambda literal: literal.dummy_index
-        )
-        # lambdify binds each symbol of the expression by its name in the
-        # namespace of the generated code, where a parameter named like a
-        # function or constant there (``lt``, ``pi``) would shadow it; a symbol
-        # named by its position stands in for each parameter and literal so
-        # that no name clashes. Not a Dummy: lambdify names a Dummy by SymPy's
-        # global count of Dummies and orders the terms of a sum by name, so
-        # the order of the float64 operations would depend on how many
-        # Dummies SymPy made before.
-        arguments = {
-            symbol: sp.Symbol(f"_{position}")
-            for position, symbol in enumerate(
-                [*(sp.Symbol(var.name) for var in variables), *literals]
-            )
-        }
-
         # Log the expression for debugging
         analyze_sympy_expr(sympy_expr)
 
-        # Convert SymPy expression to a PyTensor-compatible function. SymPy
-        # prints its constants pi and E as ``pi`` and ``e``.
-        pytensor_func = sp.lambdify(
-            list(arguments.values()),
-            sympy_expr.xreplace(arguments),
-            modules={
-                "pi": math.pi,
-                "e": math.e,
-                **{
-                    name: _float64_literals(func)
-                    for name, func in custom_modules.items()
-                },
-            },
+        pytensor_func, literals = _lambdify(
+            sympy_expr, tuple(var.name for var in variables)
         )
 
         # Apply the function to PyTensor variables

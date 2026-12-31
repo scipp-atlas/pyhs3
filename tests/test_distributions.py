@@ -87,7 +87,6 @@ class TestDistribution:
 
         dist = TestDist(name="test", type="test")
         terms = dist.log_prob_terms(
-            {"test": pt.constant(0.5)},
             {"test": pt.constant(np.log(0.5))},
             Distributions([]),
         )
@@ -122,10 +121,6 @@ class TestProductDist:
         dist = ProductDist(name="channel", factors=["shape", "constr"])
         x = pt.dvector("x")
         alpha = pt.dscalar("alpha")
-        expressions = {
-            "shape": pt.exp(-x),
-            "constr": pt.exp(-(alpha**2)),
-        }
         log_expressions = {
             "shape": -x,
             "constr": -(alpha**2),
@@ -137,7 +132,7 @@ class TestProductDist:
             ]
         )
 
-        terms = dist.log_prob_terms(expressions, log_expressions, distributions)
+        terms = dist.log_prob_terms(log_expressions, distributions)
 
         assert len(terms.per_event) == 2
         assert terms.channel == []
@@ -165,10 +160,6 @@ class TestProductDist:
         mix_expr = mix.likelihood(mix_context)
 
         dist = ProductDist(name="channel", factors=["mix", "constr"])
-        expressions = {
-            "mix": mix_expr,
-            "constr": pt.exp(-(alpha**2)),
-        }
         log_expressions = {
             "mix": pt.log(mix_expr),
             "s1": -x,
@@ -179,7 +170,7 @@ class TestProductDist:
             [mix, GaussianDist(name="constr", x="alpha", mean=0.0, sigma=1.0)]
         )
 
-        terms = dist.log_prob_terms(expressions, log_expressions, distributions)
+        terms = dist.log_prob_terms(log_expressions, distributions)
 
         assert len(terms.per_event) == 2
         assert len(terms.channel) == 1
@@ -5391,7 +5382,6 @@ class TestMixtureDist:
         np.testing.assert_allclose(value, [0.48, 0.19], rtol=1e-12)
 
         terms = dist.log_prob_terms(
-            {"mix": dist.expression(context)},
             {"mix": dist.log_expression(context)},
             Distributions([]),
         )
@@ -5472,7 +5462,7 @@ class TestMixtureDist:
         dist.likelihood(context)
         log_expressions = {name: pt.log(context[name]) for name in dist.summands}
 
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([]))
         yield_val = -function([], terms.channel[0])()
 
         # Expected: sum of all coefficients = 10 + 20 + 30 = 60
@@ -5499,7 +5489,7 @@ class TestMixtureDist:
         dist.likelihood(context)
         log_expressions = {name: pt.log(context[name]) for name in dist.summands}
 
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([]))
         yield_val = -function([], terms.channel[0])()
 
         # Expected: sum of ref_coef_norm coefficients = 10 + 20 = 30
@@ -5544,7 +5534,7 @@ class TestMixtureDist:
         density = dist.likelihood(context)
 
         log_expressions = {"pdf1": logv1, "pdf2": logv2}
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([]))
 
         f = function(
             [coeff1, coeff2, logv1, logv2],
@@ -5600,7 +5590,7 @@ class TestMixtureDist:
         dist.likelihood(context)
 
         log_expressions = {"pdf1": logv1, "pdf2": logv2}
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([]))
 
         f = function(
             [coeff1, coeff2, logv1, logv2],
@@ -5635,7 +5625,7 @@ class TestMixtureDist:
             "pdf1": pt.log(pt.constant(0.5)),
             "pdf2": pt.log(pt.constant(0.25)),
         }
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([]))
 
         per_event_val = function([], terms.per_event[0])()
         assert np.isfinite(per_event_val)
@@ -5662,7 +5652,7 @@ class TestMixtureDist:
             "pdf1": pt.log(pt.constant(0.5)),
             "pdf2": pt.log(pt.constant(0.25)),
         }
-        terms = dist.log_prob_terms({}, log_expressions, Distributions([]))
+        terms = dist.log_prob_terms(log_expressions, Distributions([]))
 
         assert len(terms.per_event) == 1
         assert len(terms.channel) == 1
@@ -5681,7 +5671,7 @@ class TestMixtureDist:
             extended=True,
         )
         with pytest.raises(RuntimeError, match="likelihood"):
-            dist.log_prob_terms({}, {}, Distributions([]))
+            dist.log_prob_terms({}, Distributions([]))
 
     def test_mixture_dist_log_prob_terms_non_extended_uses_default(self):
         """Non-extended mixture falls back to the base log(PDF) contribution."""
@@ -5692,7 +5682,6 @@ class TestMixtureDist:
             extended=False,
         )
         terms = dist.log_prob_terms(
-            {"mix": pt.constant(0.7)},
             {"mix": pt.constant(np.log(0.7))},
             Distributions([]),
         )

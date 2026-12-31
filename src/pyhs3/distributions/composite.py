@@ -456,7 +456,6 @@ class MixtureDist(Distribution):
 
     def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
-        expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
         distributions: Distributions,
     ) -> LogProbTerms:
@@ -513,7 +512,7 @@ class MixtureDist(Distribution):
         Non-extended mixtures contribute the default per-event log(PDF).
         """
         if not self.extended:
-            return super().log_prob_terms(expressions, log_expressions, distributions)
+            return super().log_prob_terms(log_expressions, distributions)
 
         if self._cached_nu_expr is None or self._cached_coeffs is None:
             msg = (
@@ -709,7 +708,6 @@ class ProductDist(Distribution):
 
     def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
-        expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
         distributions: Distributions,
     ) -> LogProbTerms:
@@ -730,7 +728,7 @@ class ProductDist(Distribution):
         terms = LogProbTerms()
         for factor_name in self.factors:
             factor_terms = distributions[factor_name].log_prob_terms(
-                expressions, log_expressions, distributions
+                log_expressions, distributions
             )
             terms.per_event.extend(factor_terms.per_event)
             terms.channel.extend(factor_terms.channel)

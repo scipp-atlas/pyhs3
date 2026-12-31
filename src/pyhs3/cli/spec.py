@@ -251,7 +251,10 @@ def _render_table(summary: dict[str, Any], verbose: bool = False) -> None:
         (
             Text(pset["name"]),
             Text(param["name"]),
-            f"{param['value']:g}",
+            # A categorical parameter's value is one of its category names.
+            Text(param["value"])
+            if isinstance(param["value"], str)
+            else f"{param['value']:g}",
             str(param["const"]),
         )
         for pset in summary["parameter_points"]

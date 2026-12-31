@@ -35,6 +35,7 @@ from pyhs3.distributions import (
     Distributions,
     HistFactoryDistChannel,
     MixtureModel,
+    RateExtendedDist,
 )
 from pyhs3.distributions.composite import ReferencedNames, pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
@@ -287,7 +288,11 @@ class Workspace(BaseModel):
         count = len(errors)
         self._resolve_combined_components(errors)
         self._resolve_resolution_models(errors)
-        referenced_names = self._reference_walk()
+        # One list of components for the whole pass: collecting it reads the
+        # internal nodes of every distribution that holds some.
+        components = self._components()
+        self._check_underlying_distributions_unshared(components, errors)
+        referenced_names = self._reference_walk(components)
         try:
             self._validate_selection_columns()
             for dist in self.distributions or []:
@@ -474,7 +479,9 @@ class Workspace(BaseModel):
         for likelihood in likelihoods:
             self._check_constraints_listed_once(likelihood, named, referenced_names)
 
-    def _reference_walk(self) -> ReferencedNames:
+    def _reference_walk(
+        self, components: list[Evaluable] | None = None
+    ) -> ReferencedNames:
         """:meth:`_referenced_names` over the components of the workspace as it is.
 
         Builds the map from name to component once, for every walk of one
@@ -482,24 +489,68 @@ class Workspace(BaseModel):
         the distributions, and the distributions a component holds as
         internal nodes, such as the factors of an ``array_dist``. The
         workspace can be edited in place, so an operation builds its own
-        walk and does not keep it.
+        walk and does not keep it. A pass that collected the components
+        already (:meth:`_components`) passes them in.
         """
+        if components is None:
+            components = self._components()
+        by_name = {component.name: component for component in components}
+        return partial(self._referenced_names, by_name)
+
+    def _components(self) -> list[Evaluable]:
+        """The functions, the distributions, and the distributions they hold as internal nodes."""
         distributions = self.distributions or Distributions()
-        components = {
-            component.name: component
-            for component in [
-                *(self.functions or []),
-                *distributions,
-                *(
-                    node
-                    for dist in distributions
-                    if isinstance(dist, HasInternalNodes)
-                    for node in dist.get_internal_nodes()
-                    if isinstance(node, Distribution)
-                ),
+        return [
+            *(self.functions or []),
+            *distributions,
+            *(
+                node
+                for dist in distributions
+                if isinstance(dist, HasInternalNodes)
+                for node in dist.get_internal_nodes()
+                if isinstance(node, Distribution)
+            ),
+        ]
+
+    def _check_underlying_distributions_unshared(
+        self, components: list[Evaluable], errors: list[str]
+    ) -> None:
+        """Require each Poisson point process to be the only reference to its underlying distribution.
+
+        HS3 v0.3, Poisson point process
+        (https://hep-statistics-serialization-standard.github.io/chapters/2.1.2_composite_distributions/#dist:poisson-point-process):
+        for a ``rate_extended_dist``, "The underlying distribution must not
+        be referred to from other components of the statistical model." A
+        function or distribution refers to it through one of its fields, a
+        likelihood by listing it in ``distributions`` or
+        ``aux_distributions``. ``components`` are those of
+        :meth:`_components`.
+        """
+        for dist in self.distributions or []:
+            if not isinstance(dist, RateExtendedDist):
+                continue
+            referrers = [
+                object_label(
+                    "functions" if isinstance(component, Function) else "distributions",
+                    component.name,
+                    component.type,
+                )
+                for component in components
+                if component is not dist and dist.dist in component.parameters
             ]
-        }
-        return partial(self._referenced_names, components)
+            referrers += [
+                object_label("likelihoods", likelihood.name)
+                for likelihood in self.likelihoods or []
+                if dist.dist in likelihood.distribution_names()
+            ]
+            if referrers:
+                errors.append(
+                    f"{object_label('distributions', dist.name, dist.type)}: its "
+                    f"underlying distribution '{dist.dist}' is also referred to "
+                    f"by {', '.join(referrers)}; HS3 requires that no other "
+                    "component refers to the underlying distribution of a "
+                    "Poisson point process"
+                )
 
     @staticmethod
     def _referenced_names(

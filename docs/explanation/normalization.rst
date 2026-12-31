@@ -34,6 +34,14 @@ that depends on an observable only through a function, where it is not
 decided whether to normalize over that observable or condition on it
 (`#396 <https://github.com/scipp-atlas/pyhs3/issues/396>`_).
 
+:class:`~pyhs3.distributions.MultivariateNormalDist` is the one
+distribution with several variates. Its density is normalized in closed form
+over the real line in every variate, so it needs no integral when none of
+its variates has a bounded range: give its data axes neither ``min`` nor
+``max``. A bounded range on any variate raises the same
+``NotImplementedError``, since the integral of a correlated normal density
+over a box has no closed form.
+
 When normalization applies
 ==========================
 
@@ -54,6 +62,9 @@ A distribution class that is normalized by construction opts out by setting
 - The bin-count distributions
   (:class:`~pyhs3.distributions.BinCountsDistribution`), whose bin rates are
   already integrals of a density over each bin.
+- :class:`~pyhs3.distributions.RateExtendedDist`, whose density per entry
+  is that of its underlying distribution, normalized over its own
+  observable.
 - :class:`~pyhs3.distributions.UniformDist`, whose density is already
   :math:`1/(x_{\max} - x_{\min})`.
 - :class:`~pyhs3.distributions.MixtureDist`,
@@ -203,7 +214,9 @@ support of the distribution on that side (`Normalization range
 the real line for a Gaussian and the non-negative reals for an exponential.
 pyhs3 does not model the natural support of a distribution, so normalizing
 over an unbounded observable raises ``NotImplementedError``: give the axis
-both bounds. See :func:`~pyhs3.normalization.require_finite_bounds`.
+both bounds. See :func:`~pyhs3.normalization.require_finite_bounds`. The
+exception is ``multivariate_normal_dist``, whose natural support pyhs3 does
+model: its axes need neither bound.
 
 Ranges from the analysis domains
 ================================
@@ -219,8 +232,9 @@ The domain range applies only to a field the distribution declares as a
 variate, in :attr:`~pyhs3.distributions.Distribution.variates`, so the domain
 axis of a Gaussian's ``mean`` never enters its normalization. Every built-in
 one-dimensional distribution declares its variate, such as the ``x`` of
-``poisson_dist`` or the ``m`` of ``crystalball_dist``. Composite,
-HistFactory, bin-count and multi-dimensional distributions, and
+``poisson_dist`` or the ``m`` of ``crystalball_dist``, and
+``multivariate_normal_dist`` declares each entry of its ``x``. Composite,
+HistFactory, bin-count and other multi-dimensional distributions, and
 ``generic_dist`` and ``density_function_dist``, declare none and are
 normalized over their observables only. A ``poisson_dist`` or
 ``poisson_continuous_dist`` sums its mass over the integers in the range

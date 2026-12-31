@@ -452,7 +452,7 @@ class Model:
         self,
         *,
         gradient: bool = True,
-        backend: Literal["c", "jax"] = "c",
+        backend: Literal["c", "jax", "llvm"] = "c",
         fuse: bool = False,
         mode: Mode | str | None = None,
         cache: bool | str | os.PathLike[str] | None = None,
@@ -494,7 +494,11 @@ class Model:
                 (``pip install pyhs3[jax]``) and enables JAX's float64 mode
                 (a process-wide JAX setting).  On large workspaces it
                 compiles faster than the C backend and evaluates the value
-                and gradient several times faster.
+                and gradient several times faster.  ``"llvm"`` (opt-in)
+                compiles with PyTensor's experimental LLVM backend, using
+                :func:`~pyhs3.compiled.llvm_nll_mode`; no PyTensor release
+                includes it yet, so it needs PyTensor installed from its main
+                branch together with the ``pytensor-llvm`` package.
             fuse: Keep PyTensor's elemwise-fusion rewrites (C backend only).  Fused kernels
                 evaluate faster but make the first compile of a large
                 workspace several times slower; see
@@ -506,7 +510,7 @@ class Model:
                 With ``mode=None``, the C backend uses the ``mode`` the
                 model was built with if that is not the default ``"CVM"``
                 and ``fuse`` is ``False``; otherwise it uses
-                ``default_nll_mode(fuse=fuse)``.  The JAX backend ignores
+                ``default_nll_mode(fuse=fuse)``.  The JAX and LLVM backends ignore
                 the model's ``mode``.
             cache: Cache the compiled function on disk and reuse it when the
                 same likelihood is compiled again with the same options,
@@ -521,7 +525,9 @@ class Model:
                 compilation cache in its ``xla`` subdirectory holds the XLA
                 executable.  JAX's cache directory is a process-wide setting:
                 pyhs3 sets ``jax_compilation_cache_dir`` only if it is unset,
-                so a directory you configured yourself is kept.
+                so a directory you configured yourself is kept.  Functions
+                compiled with the LLVM backend cannot be pickled, so with
+                ``backend="llvm"`` (or an LLVM ``mode``) nothing is cached.
             batched: Evaluate many parameter vectors per call
                 (``backend="jax"`` only).  Returns a
                 :class:`~pyhs3.compiled.BatchedCompiledNLL`, whose methods take
@@ -578,14 +584,16 @@ class Model:
                 free parameter is batched (``kind=pt.vector``);
                 the parameter vector has one entry per scalar parameter.  Also
                 for an unknown backend, for ``fuse=True`` combined with
-                ``mode=``, for ``fuse``/``mode`` with ``backend="jax"``, and
+                ``mode=``, for ``fuse``/``mode`` with ``backend="jax"`` or
+                ``backend="llvm"``, and
                 for ``batched=True`` without ``backend="jax"``, for
                 ``data_inputs=True`` when the likelihood has no binned
                 channel, and for ``auxdata_inputs=True`` when it
                 has no auxiliary data.  Also if ``fixed`` names a ``const``
                 parameter, or a name that is not a free parameter of the
                 likelihood.
-            ImportError: If ``backend="jax"`` and JAX is not installed.
+            ImportError: If ``backend="jax"`` and JAX is not installed, or
+                ``backend="llvm"`` and PyTensor's LLVM backend is not.
         """
         if mode is None and backend == "c" and not fuse and self.mode != _DEFAULT_MODE:
             mode = self.mode

@@ -44,6 +44,32 @@ if TYPE_CHECKING:
     from pyhs3.distributions import Distributions
 
 
+def multidimensional_normalization_error(
+    observable_names: Sequence[str],
+) -> NotImplementedError:
+    """The error for a density that needs normalization over several observables.
+
+    pyhs3 normalizes over one observable at a time
+    (https://github.com/scipp-atlas/pyhs3/issues/214).
+
+    Args:
+        observable_names: The observables the density would be normalized over.
+
+    Returns:
+        The error to raise.
+    """
+    msg = (
+        f"Multi-dimensional normalization is not yet supported "
+        f"(observables: {list(observable_names)}). "
+        f"See https://github.com/scipp-atlas/pyhs3/issues/214. "
+        f"A distribution that depends on an observable only through "
+        f"a function is also affected: whether it is normalized over "
+        f"that observable (joint) or conditioned on it is undecided, "
+        f"see https://github.com/scipp-atlas/pyhs3/issues/396"
+    )
+    return NotImplementedError(msg)
+
+
 @dataclass
 class LogProbTerms:
     """
@@ -423,10 +449,42 @@ class Distribution(Evaluable, ABC):
         matched = {name for name, _ in direct}
         direct += [
             (name, ranges[name])
-            for name in (self._parameters[field] for field in self.variates)
+            for name in self.variate_names()
             if name in ranges and name not in matched
         ]
         return [(name, lower, upper) for name, (lower, upper) in direct]
+
+    def variate_names(self) -> list[str]:
+        """Names of the variates of this distribution, in the order of :attr:`variates`.
+
+        A list-valued variate field, such as the ``x`` of
+        ``multivariate_normal_dist``, gives one name per entry.
+
+        Examples:
+            >>> from pyhs3.distributions import GaussianDist, MultivariateNormalDist
+            >>> GaussianDist(name="g", x="m", mean="mu", sigma=1.0).variate_names()
+            ['m']
+            >>> MultivariateNormalDist(
+            ...     name="mvn",
+            ...     x=["a", "b"],
+            ...     mean=[0.0, 0.0],
+            ...     covariances=[[1.0, 0.0], [0.0, 1.0]],
+            ... ).variate_names()
+            ['a', 'b']
+
+        Returns:
+            The names, including generated constant names of numeric entries.
+        """
+        names = []
+        for key in self.variates:
+            if key in self._parameters:
+                names.append(self._parameters[key])
+                continue
+            index = 0
+            while f"{key}[{index}]" in self._parameters:
+                names.append(self._parameters[f"{key}[{index}]"])
+                index += 1
+        return names
 
     def _normalization_integral_for(
         self,
@@ -467,17 +525,9 @@ class Distribution(Evaluable, ABC):
                 return integral
 
         if len(matching) > 1:
-            obs_names = [name for name, _, _ in matching]
-            msg = (
-                f"Multi-dimensional normalization is not yet supported "
-                f"(observables: {obs_names}). "
-                f"See https://github.com/scipp-atlas/pyhs3/issues/214. "
-                f"A distribution that depends on an observable only through "
-                f"a function is also affected: whether it is normalized over "
-                f"that observable (joint) or conditioned on it is undecided, "
-                f"see https://github.com/scipp-atlas/pyhs3/issues/396"
+            raise multidimensional_normalization_error(
+                [name for name, _, _ in matching]
             )
-            raise NotImplementedError(msg)
 
         # Single observable: fall back to Gauss-Legendre quadrature.
         # Pass the leaf (not the view) so graph_replace substitutes through

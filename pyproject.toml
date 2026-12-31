@@ -145,6 +145,7 @@ testpaths = [
 markers = [
     "slow: marks tests as slow (skipped by default, use --runslow to run)",
     "pydot: marks tests as requiring pydot (skipped by default, use --runpydot to run)",
+    "llvm: marks tests as requiring PyTensor's LLVM backend (skipped where it is not installed)",
 ]
 
 

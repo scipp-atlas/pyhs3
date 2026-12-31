@@ -59,7 +59,10 @@ log-likelihood. With event weights :math:`w_k` the term is
 :math:`-\ln \Gamma(W+1)`. pyhs3 omits both terms, as RooFit does. An extended
 mixture contributes :math:`\sum_j w_j \ln \sum_i c_i f_i(x_j) - \nu` (see
 :meth:`pyhs3.distributions.MixtureDist.log_prob_terms`; :math:`w_j = 1` for
-unweighted data), so the pyhs3 NLL differs from the specification's literal
+unweighted data), and the Poisson point processes
+(:meth:`pyhs3.distributions.RateExtendedDist.log_prob_terms` and
+:meth:`pyhs3.distributions.RateDensityDist.log_prob_terms`) omit the same
+term, so the pyhs3 NLL differs from the specification's literal
 form by :math:`\ln N!`, or :math:`\ln \Gamma(W+1)` for weighted data, per
 extended unbinned dataset. This constant is the same one RooFit omits, so it
 does not add to the RooFit offset above.

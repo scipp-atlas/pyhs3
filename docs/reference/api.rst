@@ -76,6 +76,7 @@ Compiled Likelihoods
 
    compile_nll
    default_nll_mode
+   llvm_nll_mode
    nll_cxxflags
    CompiledNLL
    BatchedCompiledNLL
@@ -127,12 +128,15 @@ Distributions
    LogNormalDist
    GenNormalDist
    LandauDist
+   MultivariateNormalDist
    MixtureDist
    MixtureModel
    ProductDist
    EfficiencyProductDist
    DensityFunctionDist
    LogDensityFunctionDist
+   RateExtendedDist
+   RateDensityDist
    CombinedDist
    composite.CombinedDistComponent
    ArrayDist

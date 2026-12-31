@@ -53,7 +53,6 @@ import numpy as np
 import numpy.typing as npt
 import pytensor.tensor as pt
 
-from pyhs3.base import stack_scalars
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.typing.aliases import TensorVar
@@ -253,7 +252,7 @@ class HistFactoryKernel:
                 ),
             )
         names = list(self.parameters)
-        theta = stack_scalars([context[name] for name in names])  # (P,)
+        theta = pt.stack([context[name] for name in names])  # (P,)
 
         # The factor table, shape (F,): theta, the normsys factors of each
         # descriptor in turn, and a 1 for the padding slots.

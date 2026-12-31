@@ -346,19 +346,25 @@ class TestCategoricalValues:
             pytest.param({"name": "mu", "value": 1.0}, id="fixed"),
         ],
     )
-    def test_category_in_any_domain_loads(self, order, other_axis):
-        """A categorical axis in one domain accepts the value whatever the order.
+    def test_category_and_other_axis_in_two_domains_raise(self, order, other_axis):
+        """Two domains of the analysis may not give ``mu`` different axes.
 
-        Another domain of the analysis declares an axis of the same name
-        that is not categorical.
+        One domain declares ``mu`` categorical and another declares an axis
+        of the same name that is not categorical: the domains of one
+        analysis share a parameter only with an identical axis
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/180).
         """
         document = workspace_with_init([self.CATEGORICAL], "SR")
         document["domains"].append(
             {"name": "e", "type": "product_domain", "axes": [other_axis]}
         )
         document["analyses"][0]["domains"] = order
-        ws = Workspace(**document)
-        assert ws.parameter_points["p"]["mu"].value == "SR"
+        first, second = order
+        with pytest.raises(
+            WorkspaceValidationError,
+            match=rf"analyses\['A'\]: domains '{first}' and '{second}' give parameter 'mu' different axes",
+        ):
+            Workspace(**document)
 
     @pytest.mark.parametrize(
         "axes",

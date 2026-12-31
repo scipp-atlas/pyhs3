@@ -15,7 +15,7 @@ from pydantic import Field, model_validator
 from pyhs3.axes import CategoricalAxis, FixedAxis
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.data import BinnedData, CombinedData, PointData, UnbinnedData
-from pyhs3.domains import Domain, Domains
+from pyhs3.domains import Domain, Domains, ProductDomain
 from pyhs3.exceptions import object_label
 from pyhs3.likelihoods import Likelihood
 from pyhs3.parameter_points import ParameterSet
@@ -93,6 +93,68 @@ class Analysis(NamedModel):
             msg = "must have at least one domain"
             raise ValueError(msg)
         return self
+
+    def _joined_axes(self) -> tuple[list[Any], list[str]]:
+        """The axes of all the analysis's domains, each parameter once, and the conflicts.
+
+        Returns:
+            The axes in the order the domains list them, an axis repeated
+            identically by a later domain left out, and one message per
+            parameter a later domain gives a different axis.
+        """
+        axes: dict[str, Any] = {}
+        owners: dict[str, str] = {}
+        errors: list[str] = []
+        for domain in cast(Domains, self.domains):
+            for axis in domain.axes:
+                first = axes.get(axis.name)
+                if first is None:
+                    axes[axis.name] = axis
+                    owners[axis.name] = domain.name
+                # Pydantic models are equal when their type and fields are.
+                elif first != axis:
+                    errors.append(
+                        f"{object_label('analyses', self.name)}: domains "
+                        f"'{owners[axis.name]}' and '{domain.name}' give parameter "
+                        f"'{axis.name}' different axes; the domains of an analysis "
+                        "may share a parameter only with an identical axis"
+                    )
+        return list(axes.values()), errors
+
+    def domain_conflict_errors(self) -> list[str]:
+        """Check that the analysis's domains give each shared parameter one axis.
+
+        HS3 v0.3 leaves open what an analysis listing several domains that
+        share a parameter means
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/180).
+        The domains of one analysis are taken not to share parameters: a
+        parameter repeated with an identical axis (same type and the same
+        bounds, categories or fixed value) is accepted, and one repeated
+        with a different axis is ambiguous.
+
+        Returns:
+            One message per parameter two of the resolved ``domains`` give
+            different axes.
+        """
+        return self._joined_axes()[1]
+
+    def domain(self) -> Domain:
+        """The one domain the analysis's resolved ``domains`` span together.
+
+        A single domain is returned as it is. Several are joined into one
+        :class:`~pyhs3.domains.ProductDomain` named ``<analysis>_merged``
+        that lists each parameter once (see :meth:`domain_conflict_errors`).
+
+        Raises:
+            ValueError: If two domains give a parameter different axes.
+        """
+        domains = cast(Domains, self.domains)
+        if len(domains) == 1:
+            return domains[0]
+        axes, errors = self._joined_axes()
+        if errors:
+            raise ValueError("\n".join(errors))
+        return ProductDomain(name=f"{self.name}_merged", axes=axes)
 
     def data_domain_range_errors(self, likelihood: Likelihood) -> list[str]:
         """Check that each data axis gives the range of the domain axes of its name.

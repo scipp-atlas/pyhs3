@@ -50,6 +50,8 @@ ProductDist = composite.ProductDist
 EfficiencyProductDist = composite.EfficiencyProductDist
 DensityFunctionDist = composite.DensityFunctionDist
 LogDensityFunctionDist = composite.LogDensityFunctionDist
+RateExtendedDist = composite.RateExtendedDist
+RateDensityDist = composite.RateDensityDist
 CombinedDist = composite.CombinedDist
 ArrayDist = composite.ArrayDist
 BinCountsDistribution = composite.BinCountsDistribution
@@ -122,6 +124,8 @@ __all__ = [
     "PolynomialDist",
     "ProductDist",
     "QQZZBackgroundDist",
+    "RateDensityDist",
+    "RateExtendedDist",
     "RelativisticBreitWignerDist",
     "SampleableDistribution",
     "UniformDist",

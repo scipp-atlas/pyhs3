@@ -210,6 +210,28 @@ class TestModifierFields:
         with pytest.raises(ValidationError, match="1 parameters for 2 bins"):
             HistFactoryDistChannel(**_channel([modifier]))
 
+    @pytest.mark.parametrize("nbins", [1, 3])
+    def test_histosys_needs_one_entry_per_bin(self, nbins):
+        """A histosys hi/lo array of another length than the bin count fails.
+
+        A length-1 array would otherwise broadcast to every bin.
+        """
+        contents = [50.0] * nbins
+        modifier = {
+            "name": "h",
+            "type": "histosys",
+            "parameters": ["alpha"],
+            "data": {"hi": {"contents": contents}, "lo": {"contents": contents}},
+        }
+        with pytest.raises(
+            ValidationError,
+            match=(
+                rf"histosys modifier 'h' in sample 'bkg' of channel 'SR' has "
+                rf"{nbins} hi/lo entries for 2 bins"
+            ),
+        ):
+            HistFactoryDistChannel(**_channel([modifier]))
+
     def test_round_trip(self):
         """A channel dumps back to its input."""
         spec = _channel(

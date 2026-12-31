@@ -99,7 +99,6 @@ Functions
    PolynomialFunction
    HistFactoryFunction
    DerivativeFunction
-   HistogramFunction
    IntegralFunction
    RooRecursiveFractionFunction
    GaussModelFunction
@@ -143,8 +142,6 @@ Distributions
    BinCountsDistribution
    BinCountsExtendedDist
    BinCountsDensityDist
-   HistogramDist
-   histogram.HistogramData
    GenericDist
    PolynomialDist
    ChebychevDist
@@ -240,8 +237,6 @@ Axes
    UnbinnedDataAxis
    BinnedDataAxis
    BinnedAxes
-   UnbinnedAxes
-   Axes
    DomainAxes
    DomainAxis
 
@@ -388,7 +383,6 @@ Utilities
     normalization.gauss_legendre_log_integral
     normalization.require_finite_bounds
     normalization.substitute_variable
-    tensorutils.create_bounded_tensor
     tensorutils.ensure_array
     tensorutils.is_scalar_multiplicative_identity
     tensorutils.merge_duplicate_nodes

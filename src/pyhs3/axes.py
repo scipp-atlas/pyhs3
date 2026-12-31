@@ -460,22 +460,6 @@ DomainAxis = Annotated[
 """Axis of a domain, which is continuous (optionally with a default binning), fixed or categorical."""
 
 
-class UnbinnedAxes(NamedCollection[UnbinnedAxis]):
-    """
-    Collection of UnbinnedAxis.
-    """
-
-    root: list[UnbinnedAxis] = Field(default_factory=list)
-
-
-class Axes(NamedCollection[BinnedAxis | UnbinnedAxis]):
-    """
-    Collection of BinnedAxis | UnbinnedAxis.
-    """
-
-    root: list[BinnedAxis | UnbinnedAxis] = Field(default_factory=list)
-
-
 class DomainAxes(NamedCollection[DomainAxis]):
     """
     Collection of DomainAxis.

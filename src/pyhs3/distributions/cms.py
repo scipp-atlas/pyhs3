@@ -9,7 +9,7 @@ combine files and related analyses.
 from __future__ import annotations
 
 import logging
-from typing import Literal, cast
+from typing import ClassVar, Literal, cast
 
 import pytensor.tensor as pt
 
@@ -96,6 +96,8 @@ class GGZZBackgroundDist(Distribution):
         This is specific to CMS's ggZZ background modeling in H->ZZ->4l analyses.
     """
 
+    variates: ClassVar[tuple[str, ...]] = ("m4l",)
+
     type: Literal["CMS::ggZZ_background_dist"] = "CMS::ggZZ_background_dist"
     m4l: str | float | int
     a1: str | float | int
@@ -175,6 +177,8 @@ class QQZZBackgroundDist(Distribution):
     Note:
         This is specific to CMS's qqZZ background modeling in H->ZZ->4l analyses.
     """
+
+    variates: ClassVar[tuple[str, ...]] = ("m4l",)
 
     type: Literal["CMS::qqZZ_background_dist"] = "CMS::qqZZ_background_dist"
     m4l: str | float | int

@@ -3318,6 +3318,15 @@ class TestChebychevDist:
     def test_is_registered(self):
         assert registered_distributions["chebychev_dist"] is ChebychevDist
 
+    def test_likelihood_terms_share_one_add(self):
+        """T_0 and every a_i T_i are direct inputs of one n-ary Add rather
+        than a left-deep chain."""
+        _, context = self._context([0.2, -0.1, 0.3, -0.05])
+        result = self._dist(4).likelihood(context)
+
+        assert result.owner is not None
+        assert len(result.owner.inputs) == 5
+
     @pytest.mark.parametrize(
         "coefficients",
         [[], [0.3], [0.5, 0.2], [-0.4, 0.3, 0.1], [0.2, -0.1, 0.3, -0.05]],
@@ -4777,47 +4786,6 @@ class TestCMSDistributions:
         assert dist.x == "mass"
         assert dist.coefList == ["coef1", "coef2", "coef3"]
 
-    def test_fastverticalinterphistpdf2_expression_evaluation(self):
-        """Test FastVerticalInterpHistPdf2Dist expression evaluation."""
-        dist = FastVerticalInterpHistPdf2Dist(
-            name="interp_test",
-            x="m",
-            coefList=["alpha", "beta"],
-        )
-
-        context = {
-            "m": pt.constant(125.0),
-            "alpha": pt.constant(0.1),
-            "beta": pt.constant(-0.2),
-        }
-        result = dist.expression(Context(context))
-        f = function([], result)
-        result_val = f()
-
-        # Should return a positive finite value
-        # Expected: 1.0 * (1 + 0.1*0.1) * (1 + 0.1*(-0.2)) = 1.0 * 1.01 * 0.98 = 0.9898
-        expected = 1.0 * (1.0 + 0.1 * 0.1) * (1.0 + 0.1 * (-0.2))
-        assert np.isfinite(result_val)
-        assert result_val > 0.0
-        np.testing.assert_allclose(result_val, expected, rtol=1e-6)
-
-    def test_fastverticalinterphistpdf2_empty_coeflist(self):
-        """Test FastVerticalInterpHistPdf2Dist with empty coefficient list."""
-        dist = FastVerticalInterpHistPdf2Dist(
-            name="interp_empty",
-            x="mass",
-            coefList=[],
-        )
-
-        context = {"mass": pt.constant(100.0)}
-        result = dist.expression(Context(context))
-        f = function([], result)
-        result_val = f()
-
-        # Should return base value of 1.0 when no coefficients
-        expected = 1.0
-        np.testing.assert_allclose(result_val, expected, rtol=1e-10)
-
     def test_ggzz_background_creation(self):
         """Test GGZZBackgroundDist can be created and configured."""
         dist = GGZZBackgroundDist(
@@ -4982,58 +4950,79 @@ class TestCMSDistributions:
         assert dist.y == "var_y"
         assert dist.coefList == ["coef1", "coef2"]
 
-    def test_fastverticalinterphistpdf2d2_expression_evaluation(self):
-        """Test FastVerticalInterpHistPdf2D2Dist expression evaluation."""
-        dist = FastVerticalInterpHistPdf2D2Dist(
-            name="interp2d_test",
-            x="x_var",
-            y="y_var",
-            coefList=["alpha", "beta", "gamma"],
+
+_FAST_VERTICAL_INTERP_CASES = [
+    pytest.param(
+        FastVerticalInterpHistPdf2Dist(name="fvh2", x="x", coefList=["coef0"]),
+        "CMS::fastverticalinterphistpdf2",
+        "578",
+        id="fastverticalinterphistpdf2",
+    ),
+    pytest.param(
+        FastVerticalInterpHistPdf2D2Dist(
+            name="fvh2d2", x="x", y="y", coefList=["coef0"]
+        ),
+        "CMS::FastVerticalInterpHistPdf2D2",
+        "579",
+        id="FastVerticalInterpHistPdf2D2",
+    ),
+]
+
+
+class TestFastVerticalInterpNotImplemented:
+    """The CMS FastVerticalInterp morphs are registered but not implemented.
+
+    Building their likelihood raises instead of returning a value that is not
+    the CMS combine morphing; loading a workspace that references them works.
+    """
+
+    @pytest.mark.parametrize(
+        ("dist", "type_name", "issue"), _FAST_VERTICAL_INTERP_CASES
+    )
+    @pytest.mark.parametrize("method", ["likelihood", "log_likelihood"])
+    def test_building_raises(self, dist, type_name, issue, method):
+        context = Context(
+            {"x": pt.constant(1.0), "y": pt.constant(2.0), "coef0": pt.constant(0.1)}
         )
+        with pytest.raises(NotImplementedError) as excinfo:
+            getattr(dist, method)(context)
+        message = str(excinfo.value)
+        assert type_name in message
+        assert f"https://github.com/scipp-atlas/pyhs3/issues/{issue}" in message
 
-        context = {
-            "x_var": pt.constant(1.0),
-            "y_var": pt.constant(2.0),
-            "alpha": pt.constant(0.2),
-            "beta": pt.constant(-0.1),
-            "gamma": pt.constant(0.05),
+    @pytest.mark.parametrize(
+        ("dist", "type_name", "issue"), _FAST_VERTICAL_INTERP_CASES
+    )
+    def test_workspace_loads_but_model_raises(self, dist, type_name, issue):
+        test_data = {
+            "metadata": {"hs3_version": "0.3"},
+            "distributions": [dist.model_dump(mode="json")],
+            "parameter_points": [
+                {
+                    "name": "default_values",
+                    "parameters": [
+                        {"name": "x", "value": 1.0},
+                        {"name": "y", "value": 2.0},
+                        {"name": "coef0", "value": 0.0},
+                    ],
+                }
+            ],
+            "domains": [
+                {
+                    "name": "default_domain",
+                    "type": "product_domain",
+                    "axes": [
+                        {"name": "x", "min": 0.0, "max": 5.0},
+                        {"name": "y", "min": 0.0, "max": 5.0},
+                        {"name": "coef0", "min": -5.0, "max": 5.0},
+                    ],
+                }
+            ],
         }
-        result = dist.expression(Context(context))
-        f = function([], result)
-        result_val = f()
-
-        # Should return a positive finite value
-        # Expected: 1.0 * (1 + 0.1*0.2) * (1 + 0.1*(-0.1)) * (1 + 0.1*0.05)
-        expected = 1.0 * (1.0 + 0.1 * 0.2) * (1.0 + 0.1 * (-0.1)) * (1.0 + 0.1 * 0.05)
-        assert np.isfinite(result_val)
-        assert result_val > 0.0
-        np.testing.assert_allclose(result_val, expected, rtol=1e-6)
-
-    def test_fastverticalinterphistpdf2d2_all_coefficients_required(self):
-        """Test FastVerticalInterpHistPdf2D2Dist requires all coefficients in context."""
-        dist = FastVerticalInterpHistPdf2D2Dist(
-            name="interp2d_complete",
-            x="x_var",
-            y="y_var",
-            coefList=["coef1", "coef2"],
-        )
-
-        # Provide all coefficients in context
-        context = {
-            "x_var": pt.constant(1.0),
-            "y_var": pt.constant(2.0),
-            "coef1": pt.constant(0.1),
-            "coef2": pt.constant(-0.05),
-        }
-        result = dist.expression(Context(context))
-        f = function([], result)
-        result_val = f()
-
-        # Expected: 1.0 * (1 + 0.1*0.1) * (1 + 0.1*(-0.05)) = 1.01 * 0.995 = 1.00495
-        expected = 1.0 * (1.0 + 0.1 * 0.1) * (1.0 + 0.1 * (-0.05))
-        assert np.isfinite(result_val)
-        assert result_val > 0.0
-        np.testing.assert_allclose(result_val, expected, rtol=1e-6)
+        ws = Workspace(**test_data)
+        assert ws.distributions[dist.name].type == type_name
+        with pytest.raises(NotImplementedError, match=f"issues/{issue}"):
+            ws.model(domain="default_domain", parameter_set="default_values")
 
 
 class TestStableLogSumExp:

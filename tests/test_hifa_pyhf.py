@@ -523,7 +523,7 @@ def pyhs3_expected(ws: Workspace, channel: str, point: dict[str, float]):
     names = sorted(dist.parameters - {f"{dist.name}_observed"})
     scalars = [pt.dscalar(name) for name in names]
     rates = dist._compute_expected_rates(
-        Context(dict(zip(names, scalars, strict=True))), dist.axes.get_total_bins()
+        Context(dict(zip(names, scalars, strict=True)))
     )
     return function(scalars, rates)(*[point[name] for name in names])
 

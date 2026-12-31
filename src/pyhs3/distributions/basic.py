@@ -378,6 +378,8 @@ class PoissonDist(SampleableDistribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.dist:poisson"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["poisson_dist"] = "poisson_dist"
     mean: str | float | int
     x: str | float | int
@@ -587,6 +589,8 @@ class ExponentialDist(Distribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.exponential-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["exponential_dist"] = "exponential_dist"
     x: str | float | int
     c: str | float | int
@@ -669,6 +673,8 @@ class LogNormalDist(SampleableDistribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.log-normal-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["lognormal_dist"] = "lognormal_dist"
     x: str | float | int
@@ -930,6 +936,8 @@ class LandauDist(Distribution):
     hs3_since = "0.2"
     hs3_ref = "hs3.landau-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["landau_dist"] = "landau_dist"
     x: str | float | int
     mu: str | float | int
@@ -1009,6 +1017,8 @@ class GenNormalDist(Distribution):
 
     hs3_since = "0.2"
     hs3_ref = "hs3.generalized-normal-distribution"
+
+    variates: ClassVar[tuple[str, ...]] = ("x",)
 
     type: Literal["generalized_normal_dist"] = "generalized_normal_dist"
     x: str | float | int

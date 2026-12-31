@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import os
-import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -26,6 +25,7 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
+from pyhs3._nll_build import nll_inputs, swappable_data
 from pyhs3.base import HasInternalNodes
 from pyhs3.compiled import CompiledNLL, compile_nll
 from pyhs3.context import Context
@@ -584,85 +584,13 @@ class Model:
         if mode is None and backend == "c" and not fuse and self.mode != _DEFAULT_MODE:
             mode = self.mode
         log_prob = self.log_prob
-        data = self.data
-        start = self.context.values
-        fixed = dict(fixed or {})
-        if already_const := sorted(set(fixed) & self.context.const):
-            msg = (
-                f"Cannot fix parameter(s) {', '.join(already_const)}: they are "
-                "const, so already baked in at their parameter-set values."
-            )
-            raise ValueError(msg)
-        free: list[TensorVar] = []
-        baked: dict[TensorVar, npt.NDArray[np.float64]] = {}
-        names: list[str] = []
-        inputs = [
-            cast(TensorVar, var)
-            for var in explicit_graph_inputs([log_prob])
-            if var.name is not None
-        ]
-        for var in inputs:
-            if var.name in data:
-                baked[var] = data[var.name]
-            elif var.ndim != 0:
-                msg = (
-                    f"Free parameter '{var.name}' is batched (ndim={var.ndim}); "
-                    "compile_nll needs scalar free parameters, one entry each "
-                    "in the parameter vector."
-                )
-                raise ValueError(msg)
-            elif var.name in fixed:
-                value = np.float64(fixed[var.name])
-                self._warn_outside_domain(var.name, value, "is fixed at")
-                baked[var] = np.asarray(value)
-            else:
-                free.append(var)
-                names.append(cast(str, var.name))
-        parameters = {var.name for var in inputs if var.name not in data}
-        if unknown := sorted(set(fixed) - parameters):
-            msg = (
-                f"Cannot fix {', '.join(unknown)}: not free parameters of this "
-                "likelihood."
-            )
-            raise ValueError(msg)
-        if missing := sorted(set(names) - start.keys()):
-            msg = (
-                f"No starting value for free parameter(s): {', '.join(missing)}. "
-                "Set them in the parameter point, or pass a complete "
-                "parameter_set= to Workspace.model."
-            )
-            raise ValueError(msg)
-        domain_bounds = self.context.bounds
-        bounds = [domain_bounds.get(name, (-np.inf, np.inf)) for name in names]
-        swappable: dict[str, tuple[TensorVar, npt.NDArray[np.float64]]] = {}
-        if data_inputs:
-            if not self._observed_constants:
-                msg = (
-                    "data_inputs=True swaps the observed counts of binned "
-                    "channels; this likelihood has none."
-                )
-                raise ValueError(msg)
-            swappable = {
-                name: (self._observed_constants[name], counts)
-                for name, counts in self.observed_data.items()
-            }
-        if auxdata_inputs:
-            if not self._auxdata_terms:
-                msg = (
-                    "auxdata_inputs=True swaps the auxiliary data of the "
-                    "constraint terms; this likelihood has none."
-                )
-                raise ValueError(msg)
-            swappable.update(
-                (name, (self._auxdata_terms[name].observable, values))
-                for name, values in self.auxdata.items()
-            )
+        inputs = nll_inputs(log_prob, self.data, self.context, dict(fixed or {}))
         return compile_nll(
             log_prob,
-            free,
-            baked,
-            [start[name] for name in names],
-            bounds,
+            inputs.free,
+            inputs.baked,
+            inputs.start,
+            inputs.bounds,
             gradient=gradient,
             backend=backend,
             fuse=fuse,
@@ -670,7 +598,14 @@ class Model:
             cache=cache,
             batched=batched,
             parameters_of_interest=self.context.parameters_of_interest,
-            data=swappable,
+            data=swappable_data(
+                self._observed_constants,
+                self.observed_data,
+                {name: term.observable for name, term in self._auxdata_terms.items()},
+                self.auxdata,
+                data_inputs=data_inputs,
+                auxdata_inputs=auxdata_inputs,
+            ),
         )
 
     def expected_data(
@@ -973,7 +908,9 @@ class Model:
             # Bake as a compile-time constant so it is invisible to
             # explicit_graph_inputs and JAX transpilation.
             val = np.float64(const_value)
-            self._warn_outside_domain(node_name, val, "has const=True with value")
+            self.context.warn_outside_domain(
+                node_name, val, "has const=True with value", stacklevel=2
+            )
             return pt.constant(val, name=node_name)
 
         # Free variable: a vector for observables and the parameters named in
@@ -1021,22 +958,6 @@ class Model:
             if reason is not None:
                 msg = f"Cannot vectorize {object_label('parameters', name)}: {reason}"
                 raise ValueError(msg)
-
-    def _warn_outside_domain(self, name: str, value: float, held: str) -> None:
-        """Warn if a parameter baked in at ``value`` lies outside its domain.
-
-        ``held`` says how it is baked in, e.g. ``"has const=True with value"``.
-        """
-        lower, upper = self.context.domain.get(name, (None, None))
-        if (lower is not None and value < lower) or (
-            upper is not None and value > upper
-        ):
-            warnings.warn(
-                f"Parameter '{name}' {held}"
-                f" {value} outside domain [{lower}, {upper}];"
-                f" using the specified value as-is.",
-                stacklevel=3,
-            )
 
     def _build_constant_node(
         self, node_name: str, constants_map: dict[str, TensorVar]

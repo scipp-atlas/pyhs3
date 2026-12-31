@@ -560,7 +560,9 @@ def _variate_log_density(
     context = Context(
         parameters={variate: leaf, **dist.constants}, normalization_ranges=ranges
     )
-    output = dist.log_expression(context) if normalized else dist.log_likelihood(context)
+    output = (
+        dist.log_expression(context) if normalized else dist.log_likelihood(context)
+    )
     assert output.ndim == 0
     return float(pytensor.function([leaf], output)(value))
 
@@ -580,7 +582,12 @@ _RANGED_CASES = {
         1.1,
         (0.5, 3.0),
     ),
-    "landau_dist": (LandauDist(name="d", x="x", mu=1.0, sigma=0.5), "x", 1.2, (0.0, 4.0)),
+    "landau_dist": (
+        LandauDist(name="d", x="x", mu=1.0, sigma=0.5),
+        "x",
+        1.2,
+        (0.0, 4.0),
+    ),
     "generalized_normal_dist": (
         GenNormalDist(name="d", x="x", mean=0.3, alpha=1.2, beta=3.0),
         "x",
@@ -692,7 +699,9 @@ class TestVariateRangesOfOneDimensionalDistributions:
         dist, variate, value, bounds = _RANGED_CASES[case]
 
         def raw(v: float) -> float:
-            return float(np.exp(_variate_log_density(dist, variate, v, normalized=False)))
+            return float(
+                np.exp(_variate_log_density(dist, variate, v, normalized=False))
+            )
 
         integral, _ = integrate.quad(raw, *bounds, epsabs=0.0, epsrel=1e-12, limit=200)
         got = _variate_log_density(dist, variate, value, bounds)
@@ -794,14 +803,15 @@ class TestVariateRangesClosedFormsSciPy:
         )
 
 
+_POISSON_AUX = {"name": "aux", "type": "poisson_dist", "x": "nom_a", "mean": "a"}
+
+
 class TestPoissonConstraintRangeFromDomain:
     """A ``poisson_dist`` constraint sums its mass over the integers of its domain range."""
 
-    _AUX = {"name": "aux", "type": "poisson_dist", "x": "nom_a", "mean": "a"}
-
     @pytest.mark.parametrize("a", [1.5, 3.0, 4.2])
     def test_poisson_constraint_truncated_to_domain_range(self, a):
-        model = _workspace({"min": 0.0, "max": 5.0}, aux=self._AUX).model(
+        model = _workspace({"min": 0.0, "max": 5.0}, aux=_POISSON_AUX).model(
             "A", progress=False
         )
         got = model.logpdf_unsafe("aux", nom_a=2.0, a=a)
@@ -809,7 +819,7 @@ class TestPoissonConstraintRangeFromDomain:
         np.testing.assert_allclose(got, expected, rtol=1e-10)
 
     def test_poisson_constraint_without_range_keeps_natural_support(self):
-        model = _workspace({}, aux=self._AUX).model("A", progress=False)
+        model = _workspace({}, aux=_POISSON_AUX).model("A", progress=False)
         got = model.logpdf_unsafe("aux", nom_a=2.0, a=3.0)
         np.testing.assert_allclose(got, stats.poisson.logpmf(2, 3.0), rtol=1e-10)
 
@@ -888,9 +898,7 @@ class TestDecayDistVariateRange:
         lower, upper = ranged.normalization_ranges["t"]
         # pylint: disable-next=protected-access
         assert dist._normalization_integral(ranged, "t", lower, upper) is not None
-        unranged = Context(
-            parameters={"t": leaf, **dist.constants, **model.constants}
-        )
+        unranged = Context(parameters={"t": leaf, **dist.constants, **model.constants})
         raw = pytensor.function([leaf], dist.log_likelihood(unranged))
         integral, _ = integrate.quad(
             lambda v: float(np.exp(raw(v))), -2.0, 6.0, epsabs=0.0, epsrel=1e-12

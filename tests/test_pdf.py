@@ -11,7 +11,6 @@ from scipy import stats
 
 from pyhs3 import Workspace
 from pyhs3.exceptions import WorkspaceValidationError
-from pyhs3.tensorutils import create_bounded_tensor
 
 
 def test_workspace_load_from_file(datadir):
@@ -91,17 +90,15 @@ def test_rf501_manual(datadir):
         domain="default_domain",
     )
 
-    scalarranges = workspace.domains["default_domain"]
-
-    f = create_bounded_tensor("f", scalarranges["f"])
-    f_ctl = create_bounded_tensor("f_ctl", scalarranges["f_ctl"])
-    mean = create_bounded_tensor("mean", scalarranges["mean"])
-    mean2 = create_bounded_tensor("mean2", scalarranges["mean2"])
-    sigma = create_bounded_tensor("sigma", scalarranges["sigma"])
-    sigma2 = create_bounded_tensor("sigma2", scalarranges["sigma2"])
-    mean_ctl = create_bounded_tensor("mean_ctl", scalarranges["mean_ctl"])
-    mean2_ctl = create_bounded_tensor("mean2_ctl", scalarranges["mean2_ctl"])
-    x = create_bounded_tensor("x", scalarranges["x"])
+    f = pt.scalar("f")
+    f_ctl = pt.scalar("f_ctl")
+    mean = pt.scalar("mean")
+    mean2 = pt.scalar("mean2")
+    sigma = pt.scalar("sigma")
+    sigma2 = pt.scalar("sigma2")
+    mean_ctl = pt.scalar("mean_ctl")
+    mean2_ctl = pt.scalar("mean2_ctl")
+    x = pt.scalar("x")
 
     def gaussian_pdf(x, mu, sigma):
         norm_const = 1.0 / (pt.sqrt(2 * math.pi) * sigma)

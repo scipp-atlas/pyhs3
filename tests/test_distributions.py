@@ -60,7 +60,6 @@ from pyhs3.distributions import (
 from pyhs3.distributions.composite import _stable_logsumexp
 from pyhs3.distributions.physics import _SHAPE_CLIP_MIN
 from pyhs3.normalization import gauss_legendre_integral
-from pyhs3.tensorutils import create_bounded_tensor
 
 
 class TestDistribution:
@@ -2004,34 +2003,6 @@ class TestPoissonContinuousDist:
             )
         )
         np.testing.assert_allclose(np.ravel(log_pdf), expected, rtol=1e-10)
-
-
-class TestBoundedScalar:
-    """Test create_bounded_tensor function improvements."""
-
-    def test_create_bounded_tensor_two_sided(self):
-        """Test create_bounded_tensor with two-sided bounds."""
-        x = create_bounded_tensor("test", (0.0, 1.0))
-        assert x is not None
-        assert x.name == "test"
-
-    def test_create_bounded_tensor_lower_bound_only(self):
-        """Test create_bounded_tensor with lower bound only."""
-        x = create_bounded_tensor("test", (0.0, None))
-        assert x is not None
-        assert x.name == "test"
-
-    def test_create_bounded_tensor_upper_bound_only(self):
-        """Test create_bounded_tensor with upper bound only."""
-        x = create_bounded_tensor("test", (None, 1.0))
-        assert x is not None
-        assert x.name == "test"
-
-    def test_create_bounded_tensor_no_bounds(self):
-        """Test create_bounded_tensor with no bounds."""
-        x = create_bounded_tensor("test", (None, None))
-        assert x is not None
-        assert x.name == "test"
 
 
 class TestNumericParameters:

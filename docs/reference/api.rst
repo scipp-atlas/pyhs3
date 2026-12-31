@@ -381,7 +381,6 @@ Utilities
     normalization.gauss_legendre_log_integral
     normalization.require_finite_bounds
     normalization.substitute_variable
-    tensorutils.create_bounded_tensor
     tensorutils.ensure_array
     tensorutils.is_scalar_multiplicative_identity
     tensorutils.merge_duplicate_nodes

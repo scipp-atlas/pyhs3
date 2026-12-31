@@ -184,7 +184,8 @@ to stack (the uniform distribution) do not.
 The Poisson distributions are elementwise too, but the gradient of the
 PyTensor ``xlogy`` operation their log density uses does not sum over the axes
 it broadcasts, so the gradient of a batched Poisson shape fails to evaluate;
-they stay out until PyTensor fixes it.
+they stay out until PyTensor fixes it
+(`pytensor#2865 <https://github.com/pymc-devs/pytensor/issues/2865>`_).
 
 The Bukin distribution is elementwise too, but its numerical normalization is
 split at the two points where its formula changes (see

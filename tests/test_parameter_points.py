@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-import pytensor.tensor as pt
 import pytest
 from pydantic import ValidationError
 
@@ -21,15 +20,9 @@ from pyhs3.parameter_points import ParameterPoint, ParameterPoints, ParameterSet
 class TestParameterPoint:
     """Tests for the ParameterPoint class."""
 
-    def test_parameter_point_kind_defaults_to_none(self):
-        """Test that ParameterPoint.kind defaults to None when not specified."""
-        param = ParameterPoint(name="x", value=0.0)
-        assert param.kind is None
-
-    def test_parameter_point_kind_explicit(self):
-        """Test that ParameterPoint.kind can be explicitly set."""
-        param = ParameterPoint(name="x", value=0.0, kind=pt.vector)
-        assert param.kind is pt.vector
+    def test_parameter_point_has_no_kind(self):
+        """Vector parameters are a build argument (Workspace.model(vectorize=...)), not part of HS3."""
+        assert "kind" not in ParameterPoint.model_fields
 
 
 class TestParameterSet:

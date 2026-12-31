@@ -105,7 +105,7 @@ tensor, so the family has to change together with ``ProductFunction``.
 
 A member is built with its own expression, and logged at debug level, if any
 of its inputs is not a scalar or if its entries mix additive and
-multiplicative codes. A model built with batched (``kind=pt.vector``)
+multiplicative codes. A model built with batched (``vectorize=``)
 parameters therefore gets no interpolation families.
 
 Two graph patterns matter for compile time, both found by profiling PyTensor's
@@ -154,7 +154,7 @@ element by element.
 
 Within a family, members are batched together only when their fields name
 the same non-scalar inputs, such as one observable. A member that no other
-member matches, for example one with a batched (``kind=pt.vector``) parameter,
+member matches, for example one with a batched (``vectorize=``) parameter,
 is built on its own and logged at debug level. Members whose inputs are all
 scalars, constraints on parameters, are not batched: each keeps its own
 scalar expression, which the constraint stacks described below sum.

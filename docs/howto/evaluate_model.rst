@@ -85,46 +85,23 @@ Evaluate at many points at once
 -----------------------------------
 
 By default, a parameter compiles as a scalar tensor and only accepts a
-single value per call. To evaluate at many points in one call, mark the
-parameter as a vector with ``kind`` in a parameter point of the workspace
-*before* building the model:
+single value per call. To evaluate at many points in one call, name the
+parameter in ``vectorize=`` when you build the model:
 
 .. doctest::
 
-    >>> import pytensor.tensor as pt
-    >>> workspace_json_with_params = dict(
-    ...     workspace_json,
-    ...     parameter_points=[
-    ...         {
-    ...             "name": "defaults",
-    ...             "parameters": [
-    ...                 {"name": "x", "value": 0.0, "kind": pt.vector},
-    ...                 {"name": "mu", "value": 0.0},
-    ...                 {"name": "sigma", "value": 1.0},
-    ...             ],
-    ...         }
-    ...     ],
-    ... )
-    >>> ws_vec = pyhs3.Workspace(**workspace_json_with_params)
-    >>> import warnings
-    >>> with warnings.catch_warnings(record=True) as w:
-    ...     warnings.simplefilter("always")
-    ...     vec_model = ws_vec.model(domain="default_domain", parameter_set="defaults")
-    ...     print(w[0].message)
-    ...
-    <BLANKLINE>
-    Parameter 'x' has kind override vector (default would be scalar)
+    >>> vec_model = ws.model(domain="default_domain", vectorize=["x"], progress=False)
     >>> x_values = np.linspace(-3.0, 3.0, 5)
     >>> result = vec_model.pdf("gauss", x=x_values, mu=np.array(0.0), sigma=np.array(1.0))
     >>> result.shape
     (1, 5)
 
 ``x_values`` has shape ``(5,)``, one value per evaluation point. The result
-carries a leading singleton axis, ``(1, 5)``, because overriding ``kind``
-this way marks ``x`` as a plain vector parameter rather than an observable —
-pyhs3 broadcasts a non-observable vector override differently from an
-observable's data axis. Observables carried by a likelihood's data are
-vectorized for you automatically, without needing this override at all; see
+carries a leading singleton axis, ``(1, 5)``, because ``vectorize=`` builds
+``x`` as a vector on the parameter-batch axis rather than as an observable,
+whose values run along the event axis. Observables carried by a likelihood's
+data are vectors already, and naming one in ``vectorize=`` raises a
+``ValueError``; see
 :doc:`/explanation/broadcasting` for the full rules on which parameters can be vectors,
 which shape convention applies to each, and how their shapes combine.
 

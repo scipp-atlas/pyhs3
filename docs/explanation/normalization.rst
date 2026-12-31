@@ -84,9 +84,7 @@ density, and its integral over the range falls short of 1:
 
 .. doctest::
 
-   >>> import warnings
    >>> import numpy as np
-   >>> import pytensor.tensor as pt
    >>> from pytensor.compile.maker import function
    >>> from pytensor.printing import pp
    >>> from pyhs3 import Model
@@ -115,26 +113,24 @@ density, and its integral over the range falls short of 1:
    ...     progress=False,
    ... )
    >>>
-   >>> # Model WITHOUT observables - raw PDF; x is made a vector by hand
-   >>> with warnings.catch_warnings(record=True) as w:
-   ...     warnings.simplefilter("always")
-   ...     model_unnorm = Model(
-   ...         context=ParameterContext(
-   ...             parameter_set=ParameterSet(
-   ...                 name="default",
-   ...                 parameters=[
-   ...                     ParameterPoint(name="x", value=100.0, kind=pt.vector),
-   ...                     ParameterPoint(name="mu", value=130.0),
-   ...                     ParameterPoint(name="sigma", value=10.0),
-   ...                 ],
-   ...             ),
+   >>> # Model WITHOUT observables - raw PDF; vectorize makes x a vector
+   >>> model_unnorm = Model(
+   ...     context=ParameterContext(
+   ...         parameter_set=ParameterSet(
+   ...             name="default",
+   ...             parameters=[
+   ...                 ParameterPoint(name="x", value=100.0),
+   ...                 ParameterPoint(name="mu", value=130.0),
+   ...                 ParameterPoint(name="sigma", value=10.0),
+   ...             ],
    ...         ),
-   ...         distributions=Distributions([gaussian]),
-   ...         functions=Functions([]),
-   ...         observables=None,  # No observables
-   ...         progress=False,
-   ...     )
-   ...
+   ...     ),
+   ...     distributions=Distributions([gaussian]),
+   ...     functions=Functions([]),
+   ...     observables=None,  # No observables
+   ...     vectorize=["x"],
+   ...     progress=False,
+   ... )
    >>>
    >>> expr_norm = model_norm.distributions["signal"]
    >>> expr_unnorm = model_unnorm.distributions["signal"]

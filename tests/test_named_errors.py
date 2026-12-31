@@ -52,6 +52,21 @@ class TestObjectLabel:
             == "modifiers[2] (normfactor)"
         )
 
+    def test_unnamed_shows_its_parameters(self):
+        """An unnamed modifier is easier to find by the parameters it names."""
+        assert (
+            object_label(
+                "modifiers", None, "staterror", index=0, parameters=["g0", "g1"]
+            )
+            == "modifiers[0] (staterror on 'g0', 'g1')"
+        )
+
+    def test_named_does_not_show_its_parameters(self):
+        assert (
+            object_label("modifiers", "mu", "normfactor", index=0, parameters=["mu"])
+            == "modifiers['mu'] (normfactor)"
+        )
+
 
 class TestObjectPath:
     """A location the document cannot follow is shown as pydantic gives it."""
@@ -99,9 +114,53 @@ class TestPydanticErrorsNameTheObject:
         assert messages(excinfo.value) == [
             (
                 "distributions['h'] (histfactory_dist) > samples[0] > "
-                "modifiers[0] (normfactor): unknown key 'foo'"
+                "modifiers[0] (normfactor on 'mu'): unknown key 'foo'"
             )
         ]
+
+    def test_unknown_modifier_type_lists_the_types(self):
+        modifier = {"name": "mu", "type": "nope", "parameters": ["mu"]}
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[histfactory(modifier)])
+        (message,) = messages(excinfo.value)
+        assert message.startswith(
+            "distributions['h'] (histfactory_dist) > samples['s1'] > "
+            "modifiers['mu'] (nope): Unknown modifier type 'nope'"
+        )
+        assert "'normfactor'" in message
+        assert "'staterror'" in message
+
+    def test_nested_type_error_keeps_its_own_message(self):
+        """The distributions' message for an unknown type is not given to a modifier's."""
+        modifier = {"name": "mu", "type": "nope", "parameters": ["mu"]}
+        with pytest.raises(ValidationError) as excinfo:
+            Distributions.model_validate([histfactory(modifier)])
+        (message,) = messages(excinfo.value)
+        assert message.startswith(
+            "Unknown modifier type 'nope' does not match any of the expected "
+            "modifier types: 'normfactor'"
+        )
+
+    def test_analysis_check_is_not_prefixed_twice(self):
+        spec = reference_spec(
+            analyses=[{"name": "A", "likelihood": "L", "domains": [], "init": "init"}]
+        )
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(**spec)
+        assert messages(excinfo.value) == [
+            "analyses['A']: must have at least one domain"
+        ]
+
+    def test_likelihood_check_is_not_prefixed_twice(self):
+        spec = reference_spec(
+            likelihoods=[{"name": "L", "distributions": ["g"], "data": []}]
+        )
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(**spec)
+        (message,) = messages(excinfo.value)
+        assert message.startswith(
+            "likelihoods['L']: distributions and data must have the same length"
+        )
 
     def test_missing_required_key(self):
         gaussian = {k: v for k, v in GAUSSIAN.items() if k != "sigma"}

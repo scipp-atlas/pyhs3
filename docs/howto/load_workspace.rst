@@ -112,6 +112,18 @@ An object inside another, such as a modifier of a sample of a
 (normsys): unknown key 'foo'``. A field follows its object after a dot, as in
 ``distributions['gauss'] (gaussian_dist).sigma``. An object without a name,
 such as an unnamed HistFactory sample, is given by its position: ``samples[0]``.
+An unnamed modifier also shows the parameters it names, as in
+``modifiers[0] (staterror on 'gamma_0', 'gamma_1')``.
+
+An unknown ``type`` lists the types pyhs3 accepts in its place. In code,
+``pyhs3.distributions.registered_distributions`` and
+``pyhs3.functions.registered_functions`` map every supported ``type`` to its
+class:
+
+.. doctest::
+
+    >>> "gaussian_dist" in pyhs3.distributions.registered_distributions
+    True
 
 Building a ``pyhs3.Workspace`` from a dictionary raises pydantic's
 ``ValidationError`` for a schema problem. Each error keeps the type and

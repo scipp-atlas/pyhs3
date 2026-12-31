@@ -468,7 +468,7 @@ class TestDataDomainRange:
     def test_different_range_rejected(self, data_axis, domain_axis, ranges):
         with pytest.raises(
             WorkspaceValidationError,
-            match=rf"Analysis 'A0': data set 'd' gives axis 'x_obs' the range {ranges}",
+            match=rf"analyses\['A0'\]: data set 'd' gives axis 'x_obs' the range {ranges}",
         ):
             Workspace(**self._spec(data_axis, domain_axis))
 
@@ -530,7 +530,7 @@ class TestDataDomainRange:
         ]
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range",
+            match=r"analyses\['A0'\]: data set 'd' gives axis 'x_obs' the range",
         ):
             Workspace(**spec)
 
@@ -544,10 +544,10 @@ class TestDataDomainRange:
         with pytest.raises(WorkspaceValidationError) as excinfo:
             Workspace(**spec)
         message = str(excinfo.value)
-        assert "Analysis 'A0'" not in message
-        assert "Analysis 'A1': data set 'd' gives axis 'x_obs'" in message
+        assert "analyses['A0']" not in message
+        assert "analyses['A1']: data set 'd' gives axis 'x_obs'" in message
         assert "but domain 'dom1' gives it (0.0, 5.0)" in message
-        assert "Analysis 'A2': data set 'd' gives axis 'x_obs'" in message
+        assert "analyses['A2']: data set 'd' gives axis 'x_obs'" in message
         assert "but domain 'dom2' gives it (-20.0, 10.0)" in message
 
     def test_fixed_domain_axis_rejected(self):
@@ -561,7 +561,7 @@ class TestDataDomainRange:
         )
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd' has axis 'x_obs', but domain 'dom0' fixes it",
+            match=r"analyses\['A0'\]: data set 'd' has axis 'x_obs', but domain 'dom0' fixes it",
         ):
             Workspace(**spec)
 
@@ -598,7 +598,7 @@ class TestDataDomainRange:
         with pytest.raises(
             WorkspaceValidationError,
             match=(
-                r"Analysis 'A0': data set 'd' gives axis 'channel' the range "
+                r"analyses\['A0'\]: data set 'd' gives axis 'channel' the range "
                 r"\['CR', 'SR'\], but domain 'dom0' gives it \['CR', 'SR', 'VR'\]"
             ),
         ):
@@ -611,7 +611,7 @@ class TestDataDomainRange:
         with pytest.raises(
             WorkspaceValidationError,
             match=(
-                r"Analysis 'A0': data set 'd' gives axis 'channel' the range "
+                r"analyses\['A0'\]: data set 'd' gives axis 'channel' the range "
                 r"\['CR', 'SR'\], but domain 'dom0' gives it \(0\.0, 1\.0\)"
             ),
         ):
@@ -625,7 +625,7 @@ class TestDataDomainRange:
         with pytest.raises(
             WorkspaceValidationError,
             match=(
-                r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range "
+                r"analyses\['A0'\]: data set 'd' gives axis 'x_obs' the range "
                 r"\(-10\.0, 10\.0\), but domain 'dom0' gives it \['CR', 'SR'\]"
             ),
         ):
@@ -725,7 +725,7 @@ class TestDataDomainRange:
             Workspace(**spec)
         assert str(excinfo.value) == (
             "Workspace has unresolved references:\n"
-            "  - Analysis 'A0': data set 'd_CR' gives axis 'y' the range "
+            "  - analyses['A0']: data set 'd_CR' gives axis 'y' the range "
             "(0.0, 5.0), but domain 'dom0' gives it (-10.0, 10.0)"
         )
 

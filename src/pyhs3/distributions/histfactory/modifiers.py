@@ -472,7 +472,7 @@ ModifierType = Annotated[
     Field(discriminator="type"),
     custom_error_msg(
         {
-            "union_tag_invalid": "Unknown modifier type '{tag}' does not match any supported modifier types"
+            "union_tag_invalid": "Unknown modifier type '{tag}' does not match any of the expected modifier types: {expected_tags}"
         }
     ),
 ]

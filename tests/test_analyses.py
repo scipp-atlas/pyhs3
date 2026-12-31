@@ -180,7 +180,8 @@ class TestAnalysisCategoricalValueErrors:
     def test_value_error_says_why(self, axes, reason):
         analysis = self.analysis([{"name": "x", "min": 0.0, "max": 1.0}, *axes])
         assert analysis.categorical_value_errors(self.init("VR")) == [
-            "Analysis 'A': parameter point 'p' gives 'r' the string value 'VR'" + reason
+            "analyses['A']: parameter point 'p' gives 'r' the string value 'VR'"
+            + reason
         ]
 
 

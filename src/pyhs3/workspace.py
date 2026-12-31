@@ -446,6 +446,7 @@ class Workspace(BaseModel):
                                 modifier.name,
                                 modifier.type,
                                 index=modifier_index,
+                                parameters=modifier.parameters,
                             ),
                         ]
                     )

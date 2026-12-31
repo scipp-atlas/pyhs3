@@ -162,20 +162,29 @@ def object_label(
     name: str | None,
     kind: str | None = None,
     index: int | None = None,
+    parameters: Sequence[str] | None = None,
 ) -> str:
     """The label error messages give one object of a collection.
 
     An object is named by its collection, its name and its ``type``; an
     object without a name, such as an unnamed HistFactory sample, by its
-    position in the collection.
+    position in the collection. An unnamed object that names
+    ``parameters``, such as a HistFactory modifier, also shows them, which
+    tells it apart from its neighbours more readily than its position.
 
     >>> object_label("distributions", "g", "gaussian_dist")
     "distributions['g'] (gaussian_dist)"
     >>> object_label("samples", None, index=0)
     'samples[0]'
+    >>> object_label("modifiers", None, "normfactor", index=1, parameters=["mu"])
+    "modifiers[1] (normfactor on 'mu')"
     """
     label = f"{collection}[{name!r}]" if name is not None else f"{collection}[{index}]"
-    return f"{label} ({kind})" if kind is not None else label
+    details = kind or ""
+    if name is None and parameters:
+        shown = ", ".join(repr(parameter) for parameter in parameters)
+        details = f"{details} on {shown}".strip()
+    return f"{label} ({details})" if details else label
 
 
 #: The value of a key or position an input does not have.
@@ -202,6 +211,14 @@ def _string_field(value: Any, key: str) -> str | None:
     """The string ``value`` holds at ``key``, or ``None``."""
     field = _child(value, key)
     return field if isinstance(field, str) else None
+
+
+def _string_list_field(value: Any, key: str) -> list[str] | None:
+    """The list of strings ``value`` holds at ``key``, or ``None``."""
+    field = _child(value, key)
+    if isinstance(field, list) and all(isinstance(item, str) for item in field):
+        return field
+    return None
 
 
 def object_path(loc: tuple[str | int, ...], data: Any) -> str:
@@ -242,6 +259,7 @@ def object_path(loc: tuple[str | int, ...], data: Any) -> str:
                 _string_field(child, "name"),
                 _string_field(child, "type"),
                 key,
+                _string_list_field(child, "parameters"),
             )
             parts = []
         else:
@@ -356,8 +374,12 @@ def custom_error_msg(custom_messages: dict[str, str]) -> Any:
             for error in exc.errors():
                 error["loc"] = error["loc"][1:]  # to skip current location
                 custom_message = custom_messages.get(error["type"])
+                # Only an error of the value itself, or of an item of it, is
+                # rewritten; one from a field inside (e.g. a modifier's type
+                # inside a histfactory_dist) keeps the message of its own type.
+                own = all(isinstance(key, int) for key in error["loc"])
 
-                if custom_message:
+                if custom_message and own:
                     err_ctx = error.get("ctx", {}).copy()
 
                     # Add input and ValidationInfo data to context
@@ -376,6 +398,20 @@ def custom_error_msg(custom_messages: dict[str, str]) -> Any:
                     )
 
                     new_errors.append(new_error)
+                elif custom_message:
+                    # Rebuilt from its type alone, pydantic would render the
+                    # standard message again and lose one a wrapper inside
+                    # gave it; without context its text is kept as it is.
+                    new_errors.append(
+                        InitErrorDetails(
+                            type=PydanticCustomError(
+                                error["type"],  # ty: ignore[invalid-argument-type]
+                                error["msg"],  # ty: ignore[invalid-argument-type]
+                            ),
+                            loc=error["loc"],
+                            input=error["input"],
+                        )
+                    )
                 else:
                     new_errors.append(error)
 

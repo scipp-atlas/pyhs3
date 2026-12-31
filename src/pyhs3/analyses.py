@@ -16,6 +16,7 @@ from pyhs3.axes import CategoricalAxis, FixedAxis
 from pyhs3.collections import NamedCollection, NamedModel
 from pyhs3.data import BinnedData, CombinedData, PointData, UnbinnedData
 from pyhs3.domains import Domain, Domains
+from pyhs3.exceptions import object_label
 from pyhs3.likelihoods import Likelihood
 from pyhs3.parameter_points import ParameterSet
 from pyhs3.typing.annotations import (
@@ -88,7 +89,8 @@ class Analysis(NamedModel):
     def validate_non_empty_domains(self) -> Analysis:
         """Validate that domains is non-empty."""
         if len(self.domains) == 0:
-            msg = f"Analysis '{self.name}': must have at least one domain"
+            # A workspace names the analysis in front of the message.
+            msg = "must have at least one domain"
             raise ValueError(msg)
         return self
 
@@ -139,7 +141,7 @@ class Analysis(NamedModel):
                         continue
                     if isinstance(domain_axis, FixedAxis):
                         errors.append(
-                            f"Analysis '{self.name}': data set '{datum.name}' "
+                            f"{object_label('analyses', self.name)}: data set '{datum.name}' "
                             f"has axis '{axis.name}', but domain '{domain.name}' "
                             "fixes it"
                         )
@@ -152,7 +154,7 @@ class Analysis(NamedModel):
                     # The spec requires the same bounds, so they compare exactly.
                     if domain_range != data_range:
                         errors.append(
-                            f"Analysis '{self.name}': data set '{datum.name}' "
+                            f"{object_label('analyses', self.name)}: data set '{datum.name}' "
                             f"gives axis '{axis.name}' the range {data_range}, "
                             f"but domain '{domain.name}' gives it {domain_range}"
                         )
@@ -190,7 +192,7 @@ class Analysis(NamedModel):
             if any(point.value in axis.categories for axis in categorical):
                 continue
             where = (
-                f"Analysis '{self.name}': parameter point '{init.name}' gives "
+                f"{object_label('analyses', self.name)}: parameter point '{init.name}' gives "
                 f"'{point.name}' the string value {point.value!r}"
             )
             if not axes:

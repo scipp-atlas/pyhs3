@@ -377,6 +377,26 @@ def test_inspect_table_inline_number_and_pure_model(unpaired_workspace):
     assert "null" in result.output
 
 
+def test_inspect_table_shows_categorical_parameter_values(tmp_path):
+    """A category name is shown as given rather than formatted as a number."""
+    ws_dict = {
+        **_WS_DICT,
+        "parameter_points": [
+            *_WS_DICT["parameter_points"],
+            {
+                "name": "selection",
+                "parameters": [{"name": "channel", "value": "[bold]SR[/bold]"}],
+            },
+        ],
+    }
+    path = tmp_path / "workspace.json"
+    path.write_text(json.dumps(ws_dict), encoding="utf-8")
+    result = runner.invoke(app, ["inspect", "--no-json", "--verbose", str(path)])
+    assert result.exit_code == 0, result.output
+    # The category is workspace-supplied text, so Rich markup stays literal.
+    assert "[bold]SR[/bold]" in result.output
+
+
 def test_inspect_from_stdin(good_workspace):
     result = runner.invoke(app, ["inspect", "-"], input=good_workspace.read_text())
     assert result.exit_code == 0, result.output

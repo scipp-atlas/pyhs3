@@ -665,7 +665,6 @@ class Distribution(Evaluable, ABC):
 
     def log_prob_terms(
         self,
-        _expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
         _distributions: Distributions,
     ) -> LogProbTerms:
@@ -683,9 +682,6 @@ class Distribution(Evaluable, ABC):
         probability-space PDF underflows.
 
         Args:
-            _expressions: Compiled symbolic expressions for all distributions,
-                keyed by name (``model.distributions``).  Unused in the base
-                implementation; subclasses may reference it.
             log_expressions: Compiled log-space symbolic expressions for all
                 distributions, keyed by name (``model.log_distributions``).
             _distributions: Distribution objects keyed by name, so composite

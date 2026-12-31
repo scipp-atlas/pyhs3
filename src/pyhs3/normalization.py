@@ -6,6 +6,7 @@ Provides Gauss-Legendre quadrature for computing normalization integrals symboli
 
 from __future__ import annotations
 
+import functools
 from typing import Any, cast
 
 import numpy as np
@@ -18,11 +19,22 @@ from pytensor.tensor.variable import TensorConstant
 
 from pyhs3.typing.aliases import TensorVar
 
-# Precompute 64-point Gauss-Legendre nodes and weights (fixed, deterministic)
+# Default Gauss-Legendre order and the higher per-piece order used when a
+# distribution is split at breakpoints.  64 nodes per piece already reach
+# ~1e-14 on the #442 and clipping cases, where the split itself fixes the
+# accuracy; for the ~1e156..1e254 normalizations with nearly all the mass at
+# the domain edge, 64 nodes leave ~2.5e-6 while 96 reach ~2.7e-12.
 _GL_ORDER = 64
+_BREAKPOINT_GL_ORDER = 96
+# The default rule as NumPy arrays, for integrals over fixed bin edges.
 _GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(_GL_ORDER)
-_GL_NODES_T = pt.constant(_GL_NODES)
-_GL_WEIGHTS_T = pt.constant(_GL_WEIGHTS)
+
+
+@functools.cache
+def _gl_rule(n: int) -> tuple[TensorVar, TensorVar]:
+    """Return the constant nodes and weights of the ``n``-point rule."""
+    nodes, weights = np.polynomial.legendre.leggauss(n)
+    return pt.constant(nodes), pt.constant(weights)
 
 
 def require_finite_bounds(
@@ -171,14 +183,15 @@ def gauss_legendre_integral(
     variable: TensorVar,  # note: variable must be the 1-D leaf tensor, not an ExpandDims view
     lower: TensorVar,
     upper: TensorVar,
+    n: int = _GL_ORDER,
 ) -> TensorVar:
     r"""
     Compute a definite integral symbolically via Gauss-Legendre quadrature.
 
     Gauss-Legendre quadrature approximates the integral over :math:`[a, b]` by
     evaluating the integrand at specific nodes and summing with weights. This
-    implementation uses 64-point quadrature, which integrates polynomials up to
-    degree 127 exactly.
+    implementation uses N-point quadrature (64 points by default), which
+    integrates polynomials up to degree 2N-1 exactly.
 
     The standard Gauss-Legendre formula is defined on :math:`[-1, 1]`:
 
@@ -221,6 +234,7 @@ def gauss_legendre_integral(
             ``S``, and the integral then has shape ``S``.
         lower: Lower bound :math:`a` (PyTensor expression)
         upper: Upper bound :math:`b` (PyTensor expression)
+        n: Number of quadrature nodes (default 64).
 
     Returns:
         Symbolic integral as a PyTensor expression
@@ -230,8 +244,9 @@ def gauss_legendre_integral(
         # of the expression, which has no quadrature axis to sum over.
         return cast(TensorVar, (upper - lower) * expression)
 
-    half_width, f_vals = _at_gauss_legendre_nodes(expression, variable, lower, upper)
-    weights = _GL_WEIGHTS_T.reshape((-1,) + (1,) * (f_vals.ndim - 1))
+    half_width, f_vals = _at_gauss_legendre_nodes(expression, variable, lower, upper, n)
+    _, weights_t = _gl_rule(n)
+    weights = weights_t.reshape((-1,) + (1,) * (f_vals.ndim - 1))
     integral = half_width * pt.sum(weights * f_vals, axis=0)
 
     return cast(TensorVar, integral)
@@ -279,12 +294,13 @@ def gauss_legendre_log_integral(
         without its leading axis.
     """
     half_width, g_vals = _at_gauss_legendre_nodes(
-        log_expression, variable, lower, upper
+        log_expression, variable, lower, upper, _GL_ORDER
     )
+    _, weights_t = _gl_rule(_GL_ORDER)
     # g_vals is (64,) or (64, ...); the max over the node axis is () or (...),
     # which broadcasts against g_vals along its trailing axes.
     shift = pt.max(g_vals, axis=0)
-    weights = _GL_WEIGHTS_T.reshape((-1,) + (1,) * (g_vals.ndim - 1))
+    weights = weights_t.reshape((-1,) + (1,) * (g_vals.ndim - 1))
     # The half width multiplies the float64 sum before the log: on its own it
     # can be float32 (pt.constant stores a float that float32 represents
     # exactly, e.g. 5.0, as float32), and its log would be rounded to float32.
@@ -293,7 +309,11 @@ def gauss_legendre_log_integral(
 
 
 def _at_gauss_legendre_nodes(
-    expression: TensorVar, variable: TensorVar, lower: TensorVar, upper: TensorVar
+    expression: TensorVar,
+    variable: TensorVar,
+    lower: TensorVar,
+    upper: TensorVar,
+    n: int,
 ) -> tuple[TensorVar, TensorVar]:
     """Evaluate ``expression`` at the Gauss-Legendre nodes mapped to [lower, upper].
 
@@ -303,6 +323,7 @@ def _at_gauss_legendre_nodes(
             variable, which the nodes vectorize over.
         lower: Lower bound of the interval.
         upper: Upper bound of the interval.
+        n: Number of quadrature nodes.
 
     Returns:
         The half width (upper - lower) / 2 of the interval, and the values of
@@ -310,14 +331,15 @@ def _at_gauss_legendre_nodes(
     """
     half_width = (upper - lower) / 2.0
     midpoint = (upper + lower) / 2.0
+    nodes_t, _ = _gl_rule(n)
 
-    # Quadrature nodes mapped to [lower, upper]: shape (64,)
-    x_points = half_width * _GL_NODES_T + midpoint
+    # Quadrature nodes mapped to [lower, upper]: shape (n,)
+    x_points = half_width * nodes_t + midpoint
 
     if variable.ndim == 0:
-        # Vectorize the graph over the (64,) points: the points become a new
+        # Vectorize the graph over the (n,) points: the points become a new
         # leading batch axis of every node that depends on the scalar, so for
-        # an expression of shape S, f_vals has shape (64, *S).  graph_replace
+        # an expression of shape S, f_vals has shape (n, *S).  graph_replace
         # would keep the scalar output types, and substitute_variable cannot
         # rebuild ops fixed to a scalar input (the DimShuffle that broadcasts
         # it against a vector).
@@ -325,9 +347,9 @@ def _at_gauss_legendre_nodes(
             TensorVar, vectorize_graph(expression, replace={variable: x_points})
         )
     else:
-        # Substitute the leaf with the (64,) quadrature points.  Any
+        # Substitute the leaf with the (n,) quadrature points.  Any
         # ExpandDims(variable) views inside expression inherit the substitution
-        # and become (64, 1), so f_vals may be (64,) or (64, ...).  Use
+        # and become (n, 1), so f_vals may be (n,) or (n, ...).  Use
         # strict=False so that constant integrands (not depending on variable at
         # all) are returned unchanged rather than raising.
         f_vals = cast(

@@ -43,7 +43,6 @@ from pyhs3.distributions import (
     GenericDist,
     GenNormalDist,
     GGZZBackgroundDist,
-    HistogramDist,
     LandauDist,
     LogDensityFunctionDist,
     LogNormalDist,
@@ -5931,15 +5930,6 @@ class TestMixtureDist:
         unnorm = dist.unnormalized_expression(context)
 
         assert len(unnorm.owner.inputs) == len(dist.coefficients)
-
-
-class TestHistogramDist:
-    """Test HistogramDist implementation."""
-
-    def test_histogram_dist_direct_construction_raises_typeerror(self):
-        """Direct instantiation of the abstract HistogramDist raises TypeError."""
-        with pytest.raises(TypeError):
-            HistogramDist(name="test_histogram", data={"axes": [], "contents": []})
 
 
 class TestDistributionsUniqueness:

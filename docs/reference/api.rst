@@ -99,7 +99,6 @@ Functions
    PolynomialFunction
    HistFactoryFunction
    DerivativeFunction
-   HistogramFunction
    IntegralFunction
    RooRecursiveFractionFunction
    GaussModelFunction
@@ -141,8 +140,6 @@ Distributions
    BinCountsDistribution
    BinCountsExtendedDist
    BinCountsDensityDist
-   HistogramDist
-   histogram.HistogramData
    GenericDist
    PolynomialDist
    ChebychevDist
@@ -238,8 +235,6 @@ Axes
    UnbinnedDataAxis
    BinnedDataAxis
    BinnedAxes
-   UnbinnedAxes
-   Axes
    DomainAxes
    DomainAxis
 

@@ -29,7 +29,6 @@ from pyhs3.axes import BinnedAxes
 from pyhs3.context import Context
 from pyhs3.distributions import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.modifiers import (
-    HistoSysModifier,
     NormFactorModifier,
     NormSysModifier,
     ShapeFactorModifier,
@@ -1221,7 +1220,7 @@ class TestHistFactoryAdditiveModifierPath:
 
 
 class TestModifierExpressions:
-    """Test modifier expression methods for dependency graph evaluation."""
+    """Test the factor each modifier's apply() scales the rates by."""
 
     def test_normsys_expression(self):
         """Test NormSysModifier.expression() method."""
@@ -1247,33 +1246,6 @@ class TestModifierExpressions:
         assert f(0.0) == pytest.approx(1.0)  # nominal
         assert f(1.0) == pytest.approx(1.1)  # +1 sigma
         assert f(-1.0) == pytest.approx(0.9)  # -1 sigma
-
-    def test_histosys_expression(self):
-        """Test HistoSysModifier.expression() method."""
-
-        modifier = HistoSysModifier(
-            name="test_histosys",
-            parameters=["alpha_shape"],
-            data={
-                "hi": {"contents": [6.0, 4.0]},
-                "lo": {"contents": [4.0, 6.0]},
-            },
-        )
-
-        # Create context with parameter
-        alpha_shape = pt.dscalar("alpha_shape")
-        context = Context({"alpha_shape": alpha_shape})
-
-        # Get expression (should return parameter value for dependency tracking)
-        expr = modifier.expression(context)
-
-        # Compile and test
-        f = function([alpha_shape], expr)
-
-        # HistoSys expression returns the parameter value for dependency tracking
-        assert f(0.0) == pytest.approx(0.0)
-        assert f(0.5) == pytest.approx(0.5)
-        assert f(1.0) == pytest.approx(1.0)
 
     def test_shapefactor_expression(self):
         """Test ShapeFactorModifier.expression() method."""

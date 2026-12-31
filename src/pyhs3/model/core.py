@@ -49,6 +49,14 @@ from pyhs3.graph_viz import (
     OpParamMode,
     visualize_graph,
 )
+from pyhs3.model.generate import (
+    ExpectedDataFunction,
+    ParameterFunction,
+    compile_expected_data,
+    expected_data,
+    poisson_toys,
+    sample_auxdata,
+)
 from pyhs3.model.summary import entity_type, graph_summary, model_repr
 from pyhs3.networks import Family, build_dependency_graph, plan_families
 from pyhs3.nll_graph import vectorize_stacks
@@ -321,9 +329,7 @@ class Model:
         # The function sample_data() compiles for the parameters of the
         # auxiliary distributions on its first call with include_auxdata=True,
         # with the names of its inputs in positional order.
-        self._auxdata_parameters_function: (
-            tuple[Callable[..., list[npt.NDArray[np.float64]]], list[str]] | None
-        ) = None
+        self._auxdata_parameters_function: ParameterFunction | None = None
         # The context the graph was built in; constraint distributions of the
         # workspace evaluate their sampling parameters in it.
         self._build_context: Context | None = None
@@ -333,10 +339,7 @@ class Model:
         # The function expected_data() compiles on its first call, with the
         # names of its inputs in positional order and of its outputs'
         # channels in output order.
-        self._expected_data_function: (
-            tuple[Callable[..., list[npt.NDArray[np.float64]]], list[str], list[str]]
-            | None
-        ) = None
+        self._expected_data_function: ExpectedDataFunction | None = None
         # (log-space, probability-space) expressions of each distinct
         # distribution, keyed by Distribution.structural_key(), so that
         # distributions identical apart from their name are built once.
@@ -783,85 +786,15 @@ class Model:
             array([60., 80.])
         """
         if self._expected_data_function is None:
-            rates = self._expected_bin_rates()
-            if not rates:
-                msg = (
-                    "The model has no HistFactory channel or bin-count "
-                    "distribution; expected data is defined only for the bins "
-                    "of those channels."
-                )
-                raise ValueError(msg)
-            self._expected_data_function = (
-                *self._compile_parameter_function(
-                    list(rates.values()), "expected_data"
-                ),
-                list(rates),
+            assert self._build_context is not None
+            self._expected_data_function = compile_expected_data(
+                self._distribution_objects,
+                self._hfdc_expected_rates,
+                self.log_distributions,
+                self._build_context,
+                self.mode,
             )
-        compiled_function, names, channels = self._expected_data_function
-        values = self._call_parameter_function(
-            compiled_function, names, parametervalues
-        )
-        return dict(zip(channels, values, strict=True))
-
-    def _expected_bin_rates(self) -> dict[str, TensorVar]:
-        """Expected Poisson mean of every bin of each binned channel built in the model.
-
-        Keyed by distribution name in the order of the workspace's
-        distributions (the build order is the dependency graph's); each
-        entry has shape ``(B,)``.  A HistFactory channel's rates are recorded
-        when it is built; a bin-count distribution's are built here, in the
-        context the graph was built in.
-        """
-        assert self._build_context is not None
-        rates: dict[str, TensorVar] = {}
-        for dist in self._distribution_objects:
-            if dist.name in self._hfdc_expected_rates:
-                rates[dist.name] = self._hfdc_expected_rates[dist.name]
-            elif (
-                isinstance(dist, BinCountsDistribution)
-                and dist.name in self.log_distributions
-            ):
-                counts = dist.expected_counts(self._build_context)
-                # (B,), or (B, 1) for a density on an observable's (N, 1)
-                # view; reshaping to (B,) fails at evaluation for parameters
-                # batched over M > 1 points, which expected_data does not take.
-                rates[dist.name] = cast(TensorVar, counts.reshape((counts.shape[0],)))
-        return rates
-
-    def _compile_parameter_function(
-        self, outputs: Sequence[TensorVar], name: str
-    ) -> tuple[Callable[..., list[npt.NDArray[np.float64]]], list[str]]:
-        """Compile ``outputs`` as a function of the free parameters they depend on.
-
-        Returns the function and the names of its inputs in positional
-        order.  Every ``const`` parameter is baked in.
-        """
-        inputs = [var for var in explicit_graph_inputs(outputs) if var.name is not None]
-        compiled = function(
-            inputs=inputs,
-            outputs=list(outputs),
-            mode=self.mode,
-            on_unused_input="ignore",
-            name=name,
-        )
-        return (
-            cast(Callable[..., list[npt.NDArray[np.float64]]], compiled),
-            [cast(str, var.name) for var in inputs],
-        )
-
-    @staticmethod
-    def _call_parameter_function(
-        compiled_function: Callable[..., list[npt.NDArray[np.float64]]],
-        names: Sequence[str],
-        parametervalues: Mapping[str, float | npt.NDArray[np.float64]],
-    ) -> list[npt.NDArray[np.float64]]:
-        """Evaluate a function of :meth:`_compile_parameter_function` at a parameter point."""
-        if missing := sorted(set(names) - parametervalues.keys()):
-            msg = f"No value for free parameter(s): {', '.join(missing)}."
-            raise ValueError(msg)
-        return compiled_function(
-            *[np.asarray(parametervalues[name], dtype=np.float64) for name in names]
-        )
+        return expected_data(self._expected_data_function, parametervalues)
 
     def sample_data(
         self,
@@ -961,82 +894,19 @@ class Model:
             >>> toys["model_SR"].shape  # (n, B): 3 toys of 2 bins
             (3, 2)
         """
-        toys = {}
-        for name, rates in self.expected_data(**parametervalues).items():
-            # NaN >= 0 is False, so this rejects NaN as well as negative means.
-            if not np.all(rates >= 0):
-                msg = (
-                    f"Channel '{name}' has expected bin counts {rates}; a "
-                    "Poisson mean must be non-negative and not NaN."
-                )
-                raise ValueError(msg)
-            # rates has shape (B,); size (n, B) draws each row around it.
-            toys[name] = rng.poisson(rates, size=(n, rates.shape[0])).astype(np.float64)
+        toys = poisson_toys(self.expected_data(**parametervalues), n, rng)
         if include_auxdata:
-            toys.update(self._sample_auxdata(n, rng, parametervalues))
-        return toys
-
-    def _sample_auxdata(
-        self,
-        n: int,
-        rng: np.random.Generator,
-        parametervalues: Mapping[str, float | npt.NDArray[np.float64]],
-    ) -> dict[str, npt.NDArray[np.float64]]:
-        """Draw ``n`` values of each global observable of :attr:`auxdata`.
-
-        Each is drawn from its constraint distribution, whose parameters
-        are evaluated at ``parametervalues`` by one function compiled at the
-        first call.  Returns arrays of shape ``(n,)`` or ``(n, B')``.
-        """
-        _ = self.log_prob
-        if self._unsampleable_auxdata_terms:
-            terms = ", ".join(
-                f"'{name}' ({kind})"
-                for name, kind in self._unsampleable_auxdata_terms.items()
+            _ = self.log_prob
+            auxdata, self._auxdata_parameters_function = sample_auxdata(
+                self._auxdata_terms,
+                self._unsampleable_auxdata_terms,
+                self._auxdata_parameters_function,
+                self.mode,
+                n,
+                rng,
+                parametervalues,
             )
-            msg = (
-                f"Cannot draw the auxiliary data of the constraint term(s) {terms}: "
-                "pyhs3 draws only a Gaussian, Poisson or log-normal term whose "
-                "global observable is a constant held by no other term. Use "
-                "include_auxdata=False for toys conditional on the observed "
-                "auxiliary data."
-            )
-            raise NotImplementedError(msg)
-        # One dict of symbolic sampling parameters per term, flattened into
-        # the outputs of one compiled function in the same order.
-        layout = {
-            name: term.distribution.sampling_parameters(term.context, term.field_name)
-            for name, term in self._auxdata_terms.items()
-        }
-        if self._auxdata_parameters_function is None:
-            outputs = [
-                tensor
-                for parameters in layout.values()
-                for tensor in parameters.values()
-            ]
-            self._auxdata_parameters_function = self._compile_parameter_function(
-                outputs, "auxdata_parameters"
-            )
-        values = iter(
-            self._call_parameter_function(
-                *self._auxdata_parameters_function, parametervalues
-            )
-        )
-        toys = {}
-        for name, parameters in layout.items():
-            term = self._auxdata_terms[name]
-            evaluated = {key: np.asarray(next(values)) for key in parameters}
-            try:
-                if not all(np.all(np.isfinite(v)) for v in evaluated.values()):
-                    msg = f"parameters {evaluated} are not all finite"
-                    raise ValueError(msg)
-                # Shape (n,) for a scalar observable, (n, B') per bin.
-                toys[name] = term.distribution.sample(
-                    rng, evaluated, (n, *np.shape(term.observable.data))
-                )
-            except ValueError as err:
-                msg = f"Cannot draw the auxiliary data of '{name}': {err}"
-                raise ValueError(msg) from err
+            toys.update(auxdata)
         return toys
 
     @cached_property

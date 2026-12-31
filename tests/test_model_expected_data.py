@@ -16,7 +16,7 @@ from scipy import integrate, stats
 from scipy.stats import poisson
 
 import pyhs3
-from pyhs3.model import core as model_module
+from pyhs3.model import generate
 
 
 def _channel(name: str, signal: list[float], background: list[float]) -> dict:
@@ -200,13 +200,13 @@ class TestExpectedData:
 
     def test_compiles_once(self, model, monkeypatch):
         calls = []
-        compile_function = model_module.function
+        compile_function = generate.function
 
         def counting_function(*args, **kwargs):
             calls.append(kwargs.get("name"))
             return compile_function(*args, **kwargs)
 
-        monkeypatch.setattr(model_module, "function", counting_function)
+        monkeypatch.setattr(generate, "function", counting_function)
         first = model.expected_data(mu=1.0, alpha=0.0)
         second = model.expected_data(mu=2.0, alpha=0.5)
         assert calls == ["expected_data"]

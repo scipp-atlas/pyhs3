@@ -21,7 +21,7 @@ from scipy.special import gammaln
 from scipy.stats import norm
 
 import pyhs3
-from pyhs3.model import core as model_module
+from pyhs3.model import generate
 
 # SR and CR share the normsys bkg_norm; SR has a staterror group, CR a
 # Poisson shapesys with one unconstrained (zero-uncertainty) bin, and every
@@ -743,13 +743,13 @@ class TestSampleAuxdata:
     def test_compiles_once(self, monkeypatch):
         model = spec_model()
         calls = []
-        compile_function = model_module.function
+        compile_function = generate.function
 
         def counting_function(*args, **kwargs):
             calls.append(kwargs.get("name"))
             return compile_function(*args, **kwargs)
 
-        monkeypatch.setattr(model_module, "function", counting_function)
+        monkeypatch.setattr(generate, "function", counting_function)
         for _ in range(2):
             model.sample_data(
                 2, rng=np.random.default_rng(0), include_auxdata=True, **POINT

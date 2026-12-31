@@ -77,7 +77,7 @@ def split_wide_make_vector(
     if len(node.inputs) <= MAX_VECTOR_INPUTS:
         return None
     chunks = [node.op(*args) for args in batched(node.inputs, MAX_VECTOR_INPUTS)]
-    return [pt.concatenate(chunks)]
+    return [pt.concatenate(chunks)]  # type: ignore[no-untyped-call]
 
 
 # The compiled function pickles its mode, so the rewriter wraps the function
@@ -86,14 +86,14 @@ SPLIT_WIDE_ELEMWISE = node_rewriter([Elemwise])(split_wide_elemwise)
 SPLIT_WIDE_MAKE_VECTOR = node_rewriter([MakeVector])(split_wide_make_vector)
 
 
-def _stack_group(values: list[TensorVar]) -> TensorVar:
+def _stack_group(values: Sequence[Variable[Any, Any]]) -> TensorVar:
     """Apply one common Op to the stacked operands, preserving shared inputs."""
-    columns = list(zip(*(v.owner.inputs for v in values), strict=True))
+    rows = [cast(Apply[Any], v.owner) for v in values]
+    columns = list(zip(*(row.inputs for row in rows), strict=True))
     stacked = {column: pt.stack(column) for column in dict.fromkeys(columns)}
-    return values[0].owner_op(*(stacked[column] for column in columns))
+    return cast(TensorVar, rows[0].op(*(stacked[column] for column in columns)))
 
 
-@node_rewriter([MakeVector])
 def local_make_vector_elemwise(
     _fgraph: FunctionGraph, node: Apply[Any]
 ) -> list[TensorVar] | None:
@@ -116,7 +116,7 @@ def local_make_vector_elemwise(
         if not isinstance(op, Elemwise | XLogY):
             continue
         row = value.owner
-        if op.destroy_map or row.nout != 1 or not row.nin:
+        if op.destroy_map or row.nout != 1 or not row.inputs:
             continue
         key = op, tuple(arg.type for arg in row.inputs)
         groups.setdefault(key, []).append(i)
@@ -138,11 +138,14 @@ def local_make_vector_elemwise(
     if rest:
         parts.append((rest, pt.stack([node.inputs[i] for i in rest])))
     parts.sort(key=lambda part: part[0][0])
-    joined = pt.concatenate([part for _, part in parts])
+    joined = pt.concatenate([part for _, part in parts])  # type: ignore[no-untyped-call]
     order = [i for indices, _ in parts for i in indices]
     if order != list(range(len(order))):
         joined = joined[np.argsort(order)]
     return [joined]
+
+
+LOCAL_MAKE_VECTOR_ELEMWISE = node_rewriter([MakeVector])(local_make_vector_elemwise)
 
 
 def vectorize_stacks(output: TensorVar) -> TensorVar:
@@ -150,7 +153,7 @@ def vectorize_stacks(output: TensorVar) -> TensorVar:
     # Clone apply nodes only. Individual model expressions must be unchanged,
     # and later substitutions need the original parameters and data constants.
     graph = FunctionGraph(outputs=[output], copy_inputs=False)
-    out2in(local_make_vector_elemwise).rewrite(graph)
+    out2in(LOCAL_MAKE_VECTOR_ELEMWISE).rewrite(graph)
     return cast(TensorVar, graph.outputs[0])
 
 

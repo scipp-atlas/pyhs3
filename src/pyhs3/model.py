@@ -33,7 +33,12 @@ from pyhs3.base import HasInternalNodes
 from pyhs3.compiled import CompiledNLL, compile_nll
 from pyhs3.context import Context
 from pyhs3.data import BinnedData
-from pyhs3.distributions import Distribution, Distributions, HistFactoryDistChannel
+from pyhs3.distributions import (
+    BinCountsDistribution,
+    Distribution,
+    Distributions,
+    HistFactoryDistChannel,
+)
 from pyhs3.distributions.core import BatchableDistribution, SampleableDistribution
 from pyhs3.distributions.histfactory import joint_log_likelihood
 from pyhs3.functions import Functions
@@ -342,11 +347,12 @@ class Model:
 
     @property
     def observed_data(self) -> dict[str, npt.NDArray[np.float64]]:
-        """Observed bin counts of each HistFactory channel, keyed by channel name.
+        """Observed bin counts of each binned channel, keyed by channel name.
 
         Unlike :attr:`data`, which holds unbinned events keyed by observable,
-        this holds the binned data each HistFactory channel of the likelihood
-        is paired with: for each channel, keyed by distribution name in the
+        this holds the binned data each HistFactory channel or bin-count
+        distribution (:class:`~pyhs3.distributions.BinCountsDistribution`)
+        of the likelihood is paired with: for each channel, keyed by distribution name in the
         order of the workspace's distributions, a float64 array of shape
         ``(B,)``, ``B`` the channel's total number of bins.  These are the
         counts :attr:`log_prob` bakes in as constants, and the default
@@ -517,13 +523,13 @@ class Model:
                 return values ``(K,)`` and gradients ``(K, P)``; XLA compiles
                 once per batch size ``K``, at the first call with that size.
             data_inputs: Make the binned observed counts of the HistFactory
-                channels inputs of the compiled function instead of
+                channels and bin-count distributions inputs of the compiled function instead of
                 constants, so that one compiled likelihood evaluates on other
                 datasets (toys, Asimov data) without recompiling: its
                 ``value``, ``grad`` and ``value_and_grad`` then take a
                 ``data`` mapping keyed and shaped like :attr:`observed_data`,
-                which is the default.  The data of channels that are not
-                HistFactory channels (unbinned data) stay baked in, and so
+                which is the default.  The data of the other channels
+                (unbinned data) stay baked in, and so
                 do the constraint centres (auxiliary data) unless
                 ``auxdata_inputs=True``.  Off by default, since
                 data-dependent terms such as ``log(n!)`` are then computed on
@@ -569,7 +575,7 @@ class Model:
                 ``mode=``, for ``fuse``/``mode`` with ``backend="jax"``, and
                 for ``batched=True`` without ``backend="jax"``, for
                 ``data_inputs=True`` when the likelihood has no binned
-                HistFactory channel, and for ``auxdata_inputs=True`` when it
+                channel, and for ``auxdata_inputs=True`` when it
                 has no auxiliary data.  Also if ``fixed`` names a ``const``
                 parameter, or a name that is not a free parameter of the
                 likelihood.
@@ -633,7 +639,7 @@ class Model:
             if not self._observed_constants:
                 msg = (
                     "data_inputs=True swaps the observed counts of binned "
-                    "HistFactory channels; this likelihood has none."
+                    "channels; this likelihood has none."
                 )
                 raise ValueError(msg)
             swappable = {
@@ -1060,8 +1066,9 @@ class Model:
 
             if entries is None:
                 # HFDC: log_prob uses the Poisson-only term here; the
-                # constraint terms are listed terms of their own.  Non-HFDC distributions
-                # paired with BinnedData raise: HS3 does not define the
+                # constraint terms are listed terms of their own.  Bin-count
+                # distributions add their summed Poisson log-pmf.  Other
+                # distributions paired with BinnedData raise: HS3 does not define the
                 # likelihood of a continuous pdf evaluated on binned data
                 # (bin centers vs bin integrals), and ROOT exports do not record
                 # which convention the original fit used.  Native support is
@@ -1075,11 +1082,21 @@ class Model:
                         joint_channels.append(self._hfdc_joint_channels[dist_name])
                     else:
                         terms.append(self._hfdc_log_poisson[dist_name])
+                elif isinstance(datum, BinnedData) and isinstance(
+                    dist := self._distribution_objects[dist_name],
+                    BinCountsDistribution,
+                ):
+                    # A distribution of bin counts (HS3 v0.3 section 2.1.2):
+                    # its log-density is the summed Poisson log-pmf of the
+                    # counts it reads from this data.
+                    dist.check_data_binning(datum)
+                    terms.append(self.log_distributions[dist_name])
                 elif isinstance(datum, BinnedData):
                     msg = (
                         f"Distribution '{dist_name}' is paired with binned data "
                         f"'{datum.name}', but HS3 does not define the likelihood "
-                        f"of a non-HistFactory distribution on binned data "
+                        f"of a distribution on binned data other than a "
+                        f"HistFactory or bin-count distribution "
                         f"(see https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/93). "
                         f"Convert the binned data to unbinned data instead: "
                         f"entries = bin centres, weights = bin contents."

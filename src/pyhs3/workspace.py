@@ -46,7 +46,7 @@ from pyhs3.exceptions import (
     UnlistedParameterError,
     WorkspaceValidationError,
 )
-from pyhs3.functions import Functions
+from pyhs3.functions import Functions, IntegralFunction
 from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata, declared_hs3_version
@@ -168,8 +168,9 @@ class Workspace(BaseModel):
         copy is enough for a likelihood, an analysis, a decay distribution or
         a mixture model: resolution assigns new values to their fields and
         never changes a list in place, and an analysis names its likelihood,
-        which resolves to the workspace's copy. Nothing else is rebound, so
-        nothing else is copied.
+        which resolves to the workspace's copy. An integral function's domain
+        is rebound too, and a shallow copy of the integral is enough for the
+        same reason. Nothing else is rebound, so nothing else is copied.
         """
 
         def own(item: Any) -> Any:
@@ -177,7 +178,10 @@ class Workspace(BaseModel):
                 return item.model_copy(
                     update={"components": [c.model_copy() for c in item.components]}
                 )
-            if isinstance(item, Likelihood | Analysis | DecayDist | MixtureModel):
+            if isinstance(
+                item,
+                Likelihood | Analysis | DecayDist | MixtureModel | IntegralFunction,
+            ):
                 return item.model_copy()
             return item
 
@@ -185,6 +189,8 @@ class Workspace(BaseModel):
             self.distributions = Distributions([own(d) for d in self.distributions])
         if self.data is not None:
             self.data = Data([own(d) for d in self.data])
+        if self.functions is not None:
+            self.functions = Functions([own(f) for f in self.functions])
         if self.likelihoods is not None:
             self.likelihoods = Likelihoods([own(lk) for lk in self.likelihoods])
         if self.analyses is not None:
@@ -255,6 +261,8 @@ class Workspace(BaseModel):
             if len(errors) == count:
                 resolved.append(likelihood)
 
+        self._resolve_integral_domains(errors)
+
         # Resolve the components of the combined distributions and data sets,
         # check them and the arrays, then the pairs of each resolved
         # likelihood, with its combined and array distributions replaced by
@@ -307,6 +315,20 @@ class Workspace(BaseModel):
                 f"  - {e}" for e in errors
             )
             raise WorkspaceValidationError(msg)
+
+    def _resolve_integral_domains(self, errors: list[str]) -> None:
+        """Resolve the domain each integral function names to the workspace's domain."""
+        for func in self.functions or []:
+            if isinstance(func, IntegralFunction) and func.domain is not None:
+                resolved = self._resolve_fk_list(
+                    [func.domain],
+                    self.domains or Domains([]),
+                    f"Function '{func.name}'",
+                    "domain",
+                    errors,
+                )
+                if resolved:
+                    func.domain = resolved[0]
 
     def _resolve_analysis(
         self,

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -21,6 +21,7 @@ from pydantic import (
     model_serializer,
 )
 from pytensor.gradient import grad, jacobian
+from pytensor.graph.traversal import ancestors
 from pytensor.tensor.shape import specify_shape
 from pytensor.tensor.variable import TensorConstant
 
@@ -30,10 +31,13 @@ from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histogram import HistogramData
 from pyhs3.distributions.mathematical import polynomial
+from pyhs3.domains import ProductDomain
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.generic_parse import GenericExpressionMixin
+from pyhs3.normalization import gauss_legendre_integral
 from pyhs3.tensorutils import is_scalar_multiplicative_identity
 from pyhs3.typing.aliases import TensorVar
+from pyhs3.typing.annotations import FKSchema, FKSerializer, FKValidator
 
 log = logging.getLogger(__name__)
 
@@ -1004,6 +1008,201 @@ class RooRecursiveFractionFunction(Function):
         return result
 
 
+class IntegralFunction(Function):
+    r"""
+    The definite integral of another function or distribution over one variable.
+
+    .. math::
+
+        \text{Integral}(f, x) = \int_a^b f(x)\,\mathrm{d}x
+
+    ``integrand`` names the entity :math:`f`, a function or a distribution, and
+    ``variables`` the one variable :math:`x` it is integrated over. :math:`f` is
+    the value the model builds for that name, the same tensor that any other
+    entity referencing it receives; for a distribution this is its density,
+    normalized over the observables of the model.
+
+    The range :math:`[a, b]` is the axis of :math:`x` in ``domain`` when one is
+    named. Without a domain, :math:`x` must be an observable, and the range is
+    its bounds. With a ``normalization`` set, which must name the integration
+    variable, the integral is divided by the integral of :math:`f` over the
+    full range of :math:`x`, its observable bounds:
+
+    .. math::
+
+        \frac{\int_a^b f(x)\,\mathrm{d}x}{\int_{x_\text{min}}^{x_\text{max}} f(x)\,\mathrm{d}x}
+
+    pyhs3 integrates by 64-point Gauss-Legendre quadrature, the numerical
+    fallback of distribution normalization
+    (:func:`~pyhs3.normalization.gauss_legendre_integral`).
+
+    Shapes: integrating over a scalar parameter keeps the shape of :math:`f`,
+    a scalar when :math:`f` depends only on parameters. Integrating over an
+    observable reduces the event axis of :math:`f`: an ``(N, 1)`` density
+    gives ``(1,)``, and an ``(N, M)`` density of ``M`` parameter points gives
+    ``(M,)``.
+
+    Parameters:
+        name: Name of the function.
+        integrand: Name of the function or distribution to integrate.
+        variables: Names of the integration variables; pyhs3 integrates over
+            one.
+        domain: Name of the domain whose axis gives the range, or the
+            :class:`~pyhs3.domains.ProductDomain` itself.  A
+            :class:`~pyhs3.Workspace` resolves the name to its domain.
+        normalization: Names of the normalization set.
+
+    HS3 Reference:
+        https://hep-statistics-serialization-standard.github.io/chapters/2.2_functions/#integral-function
+
+    ROOT Reference:
+        :root:`RooRealIntegral`
+    """
+
+    hs3_since = "0.3"
+    hs3_ref = "hs3.integral-function"
+
+    type: Literal["integral"] = Field(default="integral", repr=False)
+    integrand: str = Field(..., repr=False)
+    variables: list[str] = Field(..., min_length=1, repr=False)
+    domain: Annotated[
+        str | ProductDomain | None, FKValidator, FKSerializer, FKSchema
+    ] = Field(default=None, json_schema_extra={"preprocess": False}, repr=False)
+    normalization: list[str] | None = Field(
+        default=None, json_schema_extra={"preprocess": False}, repr=False
+    )
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler: Callable[[Any], Any]) -> Any:
+        """Do not serialize domain or normalization if it is unspecified (None)."""
+        data = handler(self)
+        for key in ("domain", "normalization"):
+            if getattr(self, key) is None:
+                # exclude_none / exclude may already have dropped the key.
+                data.pop(key, None)
+        return data
+
+    def _full_range(
+        self, context: Context, variable: str
+    ) -> tuple[TensorVar, TensorVar]:
+        """The bounds of the observable ``variable``, its full range."""
+        observables = context.observables
+        if variable not in observables:
+            msg = (
+                f"Integral '{self.name}': '{variable}' is not an observable, and "
+                f"pyhs3 knows the full range only of an observable. Name a domain "
+                f"with an axis for '{variable}' and no normalization set."
+            )
+            raise NotImplementedError(msg)
+        lower, upper = observables[variable]
+        if any(
+            isinstance(bound, TensorConstant) and not np.isfinite(bound.data).all()
+            for bound in (lower, upper)
+        ):
+            msg = (
+                f"Integral '{self.name}': there is no finite range for "
+                f"'{variable}'; give the axis of '{variable}' both min and max."
+            )
+            raise ValueError(msg)
+        return lower, upper
+
+    def _range(self, context: Context, variable: str) -> tuple[TensorVar, TensorVar]:
+        """The range of ``variable``: its axis in the domain, else its full range."""
+        if self.domain is None:
+            return self._full_range(context, variable)
+        if isinstance(self.domain, str):
+            msg = (
+                f"Integral '{self.name}': domain '{self.domain}' is a name; load "
+                f"the integral through a Workspace, which resolves it, or pass "
+                f"the ProductDomain itself."
+            )
+            raise TypeError(msg)
+        lower, upper = self.domain.get(variable)
+        if lower is None or upper is None or not np.isfinite([lower, upper]).all():
+            msg = (
+                f"Integral '{self.name}': domain '{self.domain.name}' gives no "
+                f"finite range for '{variable}'."
+            )
+            raise ValueError(msg)
+        return (
+            cast(TensorVar, pt.constant(lower, dtype="float64")),
+            cast(TensorVar, pt.constant(upper, dtype="float64")),
+        )
+
+    def _expression(self, context: Context) -> TensorVar:
+        """
+        Integrate ``integrand`` over the variable.
+
+        Args:
+            context: Mapping of names to PyTensor variables.
+
+        Returns:
+            TensorVar: The integral, shaped as described in the class docstring.
+
+        Raises:
+            NotImplementedError: For more than one variable, a normalization
+                set other than the variable, a batched variable, or a range
+                pyhs3 does not know (see :meth:`_full_range`).
+            TypeError: If the domain is a name, not resolved to its domain.
+            ValueError: If the domain gives no finite range for the variable.
+        """
+        if len(self.variables) > 1:
+            msg = (
+                f"Integral '{self.name}' over {self.variables}: integrals over "
+                f"more than one variable need multi-dimensional quadrature, "
+                f"which pyhs3 does not support. See "
+                f"https://github.com/scipp-atlas/pyhs3/issues/214."
+            )
+            raise NotImplementedError(msg)
+        (variable,) = self.variables
+        if self.normalization and self.normalization != self.variables:
+            msg = (
+                f"Integral '{self.name}': the normalization set "
+                f"{self.normalization} differs from the integration variables "
+                f"{self.variables}, which pyhs3 does not support."
+            )
+            raise NotImplementedError(msg)
+
+        # The leaf, not the (N, 1) view of an observable, so that the
+        # substitution reaches every view of it in the integrand.
+        leaf = context.parameters[variable]
+        if leaf.ndim > 0 and variable not in context.observables:
+            msg = (
+                f"Integral '{self.name}': '{variable}' is batched over "
+                f"parameter points, and pyhs3 integrates over a scalar "
+                f"parameter or an observable."
+            )
+            raise NotImplementedError(msg)
+        integrand = context[self.integrand]
+        # Quadrature substitutes its points for the variable on the event
+        # axis, where another observable's events would broadcast against them.
+        graph = set(ancestors([integrand]))
+        leaves = context.parameters
+        # Observables of data this graph never builds have no leaf.
+        others = sorted(
+            name
+            for name in context.observables
+            if name != variable and name in leaves and leaves[name] in graph
+        )
+        if others:
+            msg = (
+                f"Integral '{self.name}': '{self.integrand}' also depends on the "
+                f"observables {others}, and pyhs3 integrates over '{variable}' "
+                f"only an integrand without other observables."
+            )
+            raise NotImplementedError(msg)
+        lower, upper = self._range(context, variable)
+        integral = gauss_legendre_integral(integrand, leaf, lower, upper)
+        if self.normalization:
+            full_lower, full_upper = self._full_range(context, variable)
+            integral = cast(
+                TensorVar,
+                integral
+                / gauss_legendre_integral(integrand, leaf, full_lower, full_upper),
+            )
+        return integral
+
+
 class GaussModelFunction(Function, ResolutionModel):
     r"""
     Gaussian resolution model.
@@ -1345,6 +1544,7 @@ functions: dict[str, type[Function]] = {
     "roorecursivefraction_dist": RooRecursiveFractionFunction,
     "polynomial": PolynomialFunction,
     "histfactory": HistFactoryFunction,
+    "integral": IntegralFunction,
     "gauss_model_function": GaussModelFunction,
     "truth_model_function": TruthModelFunction,
     "derivative": DerivativeFunction,

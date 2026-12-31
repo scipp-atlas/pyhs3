@@ -381,9 +381,11 @@ Utilities
    :toctree: _generated/
    :nosignatures:
 
+    normalization.bound_tensors
     normalization.gauss_legendre_bin_integrals
     normalization.gauss_legendre_integral
     normalization.gauss_legendre_log_integral
+    normalization.multidimensional_normalization_error
     normalization.require_finite_bounds
     normalization.substitute_variable
     tensorutils.ensure_array

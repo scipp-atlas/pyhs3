@@ -321,14 +321,15 @@ class TestBatchedDistributionFallback:
         alphas = [pt.dscalar(f"alpha_{k}") for k in range(2)]
         context = Context(
             parameters={"x": x, **{a.name: a for a in alphas}},
-            observables={"x": (pt.constant(-5.0), pt.constant(5.0))},
+            # An (N, 1) input that is not an observable, so only the
+            # variate's range normalizes the members.
             views={"x": x[:, None]},
             normalization_ranges={
                 a.name: (pt.constant(-3.0), pt.constant(3.0 + k))
                 for k, a in enumerate(alphas)
             },
         )
-        # The variate is the ranged parameter; the shared observable is the mean.
+        # The variate is the ranged parameter; the shared (N, 1) input is the mean.
         members = [
             GaussianDist(name=f"g{k}", x=f"alpha_{k}", mean="x", sigma=1.0 + k)
             for k in range(2)

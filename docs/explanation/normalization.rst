@@ -226,10 +226,11 @@ take no ranges from domains.
 
 A constraint term normalized over a domain range still sums with the other
 constraint terms of its type from one evaluation on stacked inputs (see
-:meth:`~pyhs3.distributions.Distribution.stacked_log_likelihood`): the
-lower and upper bounds of the ranged terms are stacked too, and each ranged
-term subtracts the log of its own analytic normalization integral. A term
-without a range subtracts nothing.
+:meth:`~pyhs3.distributions.Distribution.stackable`): each ranged term
+subtracts the log of its own analytic normalization integral, a scalar like
+the term, and the model lifts the matching operations of the terms,
+normalization included, into operations on stacked inputs. A term without a
+range subtracts nothing.
 
 See also
 ========

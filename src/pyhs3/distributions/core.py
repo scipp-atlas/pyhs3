@@ -23,7 +23,6 @@ from pytensor.tensor.shape import specify_shape
 
 from pyhs3.base import Evaluable
 from pyhs3.context import Context
-from pyhs3.nll_graph import vectorize_stacks
 from pyhs3.normalization import (
     gauss_legendre_integral,
     require_finite_bounds,
@@ -571,7 +570,12 @@ class Distribution(Evaluable, ABC):
         )
 
     def stackable(self, context: Context) -> bool:
-        """Whether :meth:`stacked_log_likelihood` can evaluate this distribution in ``context``.
+        """Whether the model can sum this log-density with others of its type from one stack.
+
+        The model stacks the scalar :meth:`log_expression` of the stackable
+        auxiliary distributions of each type, and
+        :func:`~pyhs3.nll_graph.vectorize_stacks` lifts their matching
+        operations into operations on stacked inputs.
 
         That needs an :attr:`elementwise` type, a scalar input for every field
         (no list-valued fields, no batched parameters), and no observable of
@@ -585,8 +589,9 @@ class Distribution(Evaluable, ABC):
         names = self._parameters.values()
         if any(context[name].ndim != 0 for name in names):
             return False
-        # The range of a variate is a pair of scalars per member, which
-        # stacked_log_likelihood stacks like the fields; an observable is not.
+        # The range of a variate is a pair of scalars per member, so its
+        # normalization is a scalar that stacks like the fields; an
+        # observable is not.
         ranges = context.normalization_ranges
         return not self._normalizable or all(
             name in ranges
@@ -594,25 +599,6 @@ class Distribution(Evaluable, ABC):
             and self._normalization_integral(context, name, lower, upper) is not None
             for name, lower, upper in self._matching_observables(context)
         )
-
-    @classmethod
-    def stacked_log_likelihood(
-        cls, members: Sequence[Self], context: Context
-    ) -> TensorVar:
-        """Sum the members' scalar log-likelihoods.
-
-        Every member must be :meth:`stackable` in ``context``.
-
-        A member whose variate has a range in ``context.normalization_ranges``
-        subtracts the log of its normalization integral, as in
-        :meth:`log_expression`; :func:`~pyhs3.nll_graph.vectorize_stacks` then
-        lifts the matching scalar operations of the members into stacks.
-
-        Raises:
-            NotImplementedError: If a member's range is open on a side.
-        """
-        terms = [member.log_expression(context) for member in members]
-        return vectorize_stacks(pt.stack(terms).sum())
 
     def log_prob_terms(
         self,

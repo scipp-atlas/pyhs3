@@ -10,9 +10,10 @@ import pytensor.tensor as pt
 import pytest
 from pytensor.graph.basic import equal_computations
 from pytensor.graph.traversal import ancestors, applys_between, explicit_graph_inputs
-from pytensor.scalar.basic import Log
+from pytensor.scalar.basic import Log, exp
 from pytensor.scalar.math import GammaLn
 from pytensor.tensor.elemwise import Elemwise
+from pytensor.tensor.subtensor import AdvancedSubtensor
 from scipy import stats
 
 import pyhs3
@@ -50,6 +51,28 @@ def test_vectorize_interleaved_groups():
     expected, actual, *grads = fn(0.3, 0.6, 0.7, -0.5)
     np.testing.assert_allclose(actual, expected)
     np.testing.assert_allclose(grads[4:], grads[:4])
+
+
+def test_vectorize_groups_in_order_without_a_gather():
+    """Groups that already sit in order, with no unmatched scalar, join as is."""
+    a, b, c, d = inputs = pt.dscalars("a", "b", "c", "d")
+    original = pt.stack([a * b, c * d, pt.exp(a), pt.exp(d)])
+    result = vectorize_stacks(original)
+    assert not any(
+        isinstance(node.op, AdvancedSubtensor)
+        for node in applys_between(inputs, [result])
+    )
+    fn = pytensor.function(inputs, [original, result], mode="FAST_COMPILE")
+    expected, actual = fn(0.3, 0.6, 0.7, -0.5)
+    np.testing.assert_allclose(actual, expected)
+
+
+def test_vectorize_leaves_operations_that_write_in_place():
+    """An Op that overwrites its input is not lifted out of the stack."""
+    a, b = pt.dscalars("a", "b")
+    exp_inplace = Elemwise(exp, inplace_pattern={0: 0})
+    original = pt.stack([exp_inplace(a * b), exp_inplace(b * a)])
+    assert equal_computations([vectorize_stacks(original)], [original])
 
 
 def test_parameter_vector_keeps_data_constants_in_a_stack():
@@ -92,16 +115,23 @@ def members_and_context(
     return members, Context(parameters={n: pt.dscalar(n) for n in names}), names
 
 
+def stacked_sum(members: list[Distribution], context: Context) -> Any:
+    """The members' log-densities summed from one stack, as the model builds it."""
+    return vectorize_stacks(
+        pt.stack([m.log_expression(context) for m in members]).sum()
+    )
+
+
 def random_values(kind: type[Distribution], names: list[str], rng) -> list[float]:
     ranges = ELEMENTWISE[kind]
     return [rng.uniform(*ranges[name.rsplit("_", 1)[0]]) for name in names]
 
 
 @pytest.mark.parametrize("kind", list(ELEMENTWISE), ids=lambda c: c.__name__)
-class TestStackedLogLikelihood:
+class TestStackedConstraintSum:
     def test_is_the_sum_of_the_members_log_densities(self, kind):
         members, context, names = members_and_context(kind, 5)
-        stacked = kind.stacked_log_likelihood(members, context)
+        stacked = stacked_sum(members, context)
         reference = pt.add(*(m.log_expression(context) for m in members))
         inputs = [context[n] for n in names]
         fn = pytensor.function(
@@ -293,7 +323,7 @@ class TestStackedGaussiansWithRanges:
 
     def test_is_the_sum_of_the_members_log_densities(self):
         members, context, names = ranged_gaussians()
-        stacked = GaussianDist.stacked_log_likelihood(members, context)
+        stacked = stacked_sum(members, context)
         reference = pt.add(*(pt.sum(m.log_expression(context)) for m in members))
         inputs = [context[n] for n in names]
         fn = pytensor.function(
@@ -330,7 +360,7 @@ class TestStackedGaussiansWithRanges:
     def test_half_open_range_is_not_implemented(self):
         members, context, _ = ranged_gaussians(lower_of_first=-np.inf)
         with pytest.raises(NotImplementedError, match="unbounded"):
-            GaussianDist.stacked_log_likelihood(members, context)
+            stacked_sum(members, context)
 
     def test_mean_built_from_the_variate_is_not_stackable(self):
         """Without an analytic normalization the member is built on its own."""

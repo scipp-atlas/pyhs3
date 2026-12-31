@@ -218,17 +218,16 @@ class MixtureDist(Distribution):
     )
 
     # PyTensor nodes built by the most recent likelihood() call, reused by
-    # unnormalized_expression() and expected_yield() so that model.log_prob
+    # log_likelihood() and log_prob_terms() so that model.log_prob
     # shares the same subgraphs instead of building duplicates the compiler
     # then has to merge (a measurable compile-time cost on large workspaces).
     # Components are already-normalized densities; re-normalizing over the
     # observables they depend on would add a redundant integral.
     _normalizable: bool = PrivateAttr(default=False)
-    _cached_unnorm_expr: TensorVar | None = PrivateAttr(default=None)
     _cached_nu_expr: TensorVar | None = PrivateAttr(default=None)
 
     # Per-summand coefficient nodes (context[coeff] for each entry in
-    # self.coefficients, N==N case only), cached alongside _cached_unnorm_expr
+    # self.coefficients, N==N case only), cached alongside _cached_nu_expr
     # so that log_prob_terms can build the log-space logsumexp directly from
     # the same coefficient tensors used in the probability-space sum, rather
     # than re-resolving them from a context it is not given.
@@ -365,11 +364,6 @@ class MixtureDist(Distribution):
             ]
             mixturesum = balanced_sum(mixture_terms, pt.constant(0.0))
 
-            # Cache the unnormalized Σcᵢfᵢ so that model.log_prob can build
-            # the extended log-likelihood as Σⱼ log(Σcᵢfᵢ(xⱼ)) - nu without
-            # introducing a separate pt.log(nu) node that triggers costly
-            # optimizer rewrites when combined with log(Σcᵢfᵢ/nu).
-            self._cached_unnorm_expr = mixturesum
             # Cache the per-summand coefficient nodes (same order as
             # self.summands) so log_prob_terms can build the log-space
             # equivalent Σᵢ cᵢfᵢ = logsumexp(log cᵢ + log fᵢ) directly, which
@@ -383,7 +377,7 @@ class MixtureDist(Distribution):
                     [context[norm_coeff] for norm_coeff in self.ref_coef_norm],
                     pt.constant(0.0),
                 )
-                # Cache the normalisation sum so expected_yield() can reuse
+                # Cache the normalisation sum so log_prob_terms() can reuse
                 # the same PyTensor node rather than building a duplicate
                 # summation subgraph that the compiler then has to merge.
                 self._cached_nu_expr = norm_sum
@@ -394,7 +388,7 @@ class MixtureDist(Distribution):
                     [context[coeff] for coeff in self.coefficients],
                     pt.constant(0.0),
                 )
-                # Cache so expected_yield() reuses this node.
+                # Cache so log_prob_terms() reuses this node.
                 self._cached_nu_expr = coeffsum
                 mixturesum = mixturesum / coeffsum
 
@@ -451,7 +445,7 @@ class MixtureDist(Distribution):
         """The weight wᵢ of each summand, as :meth:`log_likelihood` lists them."""
         if len(self.coefficients) == len(self.summands):
             # likelihood() fills the coefficient and yield caches that
-            # log_prob_terms() and expected_yield() read; reuse its nodes.
+            # log_prob_terms() reads; reuse its nodes.
             self.likelihood(context)
             coeffs = cast(list[TensorVar], self._cached_coeffs)
             nu = cast(TensorVar, self._cached_nu_expr)
@@ -460,69 +454,8 @@ class MixtureDist(Distribution):
         last = 1 - balanced_sum(coeffs, pt.constant(0.0))
         return [*coeffs, cast(TensorVar, last)]
 
-    def expected_yield(self, context: Context) -> TensorVar:
-        """
-        Compute the total expected yield nu in the extended case.
-
-        - N coefficients case: nu = sum(coefficients) or sum(ref_coef_norm) if specified
-        - N-1 coefficients case: not defined (extended=False always)
-
-        Args:
-            context: Mapping of names to pytensor variables
-
-        Returns:
-            Expected yield (nu) for extended likelihood
-
-        Raises:
-            RuntimeError: If called on non-extended PDF
-        """
-        if not self.extended:
-            msg = "expected_yield only valid for extended PDFs"
-            raise RuntimeError(msg)
-
-        # Reuse the normalisation sum cached by likelihood() to avoid building
-        # a duplicate PyTensor summation subgraph (which would slow compilation).
-        if self._cached_nu_expr is not None:
-            return self._cached_nu_expr
-
-        # Fallback: likelihood() hasn't been called yet, compute fresh.
-        coeff_names = (
-            self.ref_coef_norm if self.ref_coef_norm is not None else self.coefficients
-        )
-        return balanced_sum([context[coeff] for coeff in coeff_names], pt.constant(0.0))
-
-    def unnormalized_expression(self, context: Context) -> TensorVar:
-        """Return the unnormalized mixture Σcᵢfᵢ (before dividing by Σcᵢ).
-
-        After :meth:`likelihood` has been called this just returns the cached
-        intermediate result.  This is a probability-space quantity: for the
-        per-event log-likelihood, :meth:`log_prob_terms` builds
-        log(Σcᵢfᵢ(xⱼ)) directly from each summand's own log-space expression
-        via logsumexp instead of taking ``pt.log`` of this sum, so that the
-        result stays finite where the probability-space fᵢ(xⱼ) underflow to
-        0.0.  This method remains available for callers wanting the raw
-        probability-space value itself.
-
-        The Poisson yield term enters the likelihood once per channel and
-        involves the observed event count, so it is assembled by
-        :meth:`pyhs3.Model.log_prob` (which owns the channel-dataset
-        pairing) through :meth:`log_prob_terms`, rather than multiplied into
-        the per-event density, where it would be overcounted when summing
-        over events.
-        """
-        if self._cached_unnorm_expr is not None:
-            return self._cached_unnorm_expr
-
-        # Fallback: recompute (likelihood() hasn't been called yet).
-        unnorm_terms = [
-            context[coeff] * context[self.summands[i]]
-            for i, coeff in enumerate(self.coefficients)
-        ]
-        return balanced_sum(unnorm_terms, pt.constant(0.0))
-
     def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
-        expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
         distributions: Distributions,
     ) -> LogProbTerms:
@@ -538,14 +471,14 @@ class MixtureDist(Distribution):
         log(nu) terms cancel).  This is algebraically identical to the full
         extended likelihood but avoids introducing pt.log(nu) into the graph,
         preventing costly optimizer rewrite cascades triggered by
-        log(a/b) + N·log(b).  For weighted data this form also reproduces
-        RooFit's sum-of-weights convention: weighting the log(Σᵢcᵢfᵢ) term
-        gives Σⱼwⱼ·log(PDF) + (Σwⱼ)·log(nu) - nu.
+        log(a/b) + N·log(b).  For weighted data, weighting the log(Σᵢcᵢfᵢ)
+        term gives Σⱼwⱼ·log(PDF) + W·log(nu) - nu with W = Σⱼwⱼ, the weighted
+        extended contribution of the HS3 pairing table.
 
         log(Σᵢcᵢfᵢ(xⱼ)) is evaluated as logsumexp(log cᵢ + log fᵢ(xⱼ)) using
         each summand's own log-space expression (``log_expressions``) rather
-        than ``pt.log`` of the probability-space sum
-        (``_cached_unnorm_expr``).  fᵢ(xⱼ) can underflow to 0.0 in
+        than ``pt.log`` of the probability-space sum built by
+        :meth:`likelihood`.  fᵢ(xⱼ) can underflow to 0.0 in
         float64 for xⱼ far in a component's tail, which would make every
         cᵢfᵢ(xⱼ) — and hence their sum — exactly 0.0 and ``pt.log`` of it
         ``-inf``, even though log fᵢ(xⱼ) itself is finite.  Building the sum
@@ -570,26 +503,24 @@ class MixtureDist(Distribution):
         also keeps the gradient with respect to cᵢ finite at cᵢ = 0, the
         usual starting point of e.g. a spurious-signal yield.
 
-        The data-only -log(N!) constant is omitted and N_eff = Σwⱼ is used
-        for weighted data; both are RooFit conventions adopted because HS3
-        does not specify the extended term exactly.  See
-        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/91
-        and https://github.com/scipp-atlas/pyhs3/issues/241.
+        The parameter-independent -log(N!) (unweighted) and -log Γ(W+1)
+        (weighted) terms are omitted, which HS3 allows when documented (see
+        :doc:`/explanation/comparing_nll_with_roofit`).  RooFit omits the
+        same terms.
+
+        HS3 Reference:
+            https://hep-statistics-serialization-standard.github.io/chapters/2.4_likelihoods/#sec:likelihood-pairings
 
         Non-extended mixtures contribute the default per-event log(PDF).
         """
         if not self.extended:
-            return super().log_prob_terms(expressions, log_expressions, distributions)
+            return super().log_prob_terms(log_expressions, distributions)
 
-        if (
-            self._cached_unnorm_expr is None
-            or self._cached_nu_expr is None
-            or self._cached_coeffs is None
-        ):
+        if self._cached_nu_expr is None or self._cached_coeffs is None:
             msg = (
                 f"log_prob_terms for extended mixture '{self.name}' requires "
                 f"likelihood() to have been called (the model graph build does "
-                f"this) so the unnormalized mixture and yield nodes exist."
+                f"this) so the coefficient and yield nodes exist."
             )
             raise RuntimeError(msg)
 
@@ -779,7 +710,6 @@ class ProductDist(Distribution):
 
     def log_prob_terms(  # pylint: disable=redefined-outer-name  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
-        expressions: Mapping[str, TensorVar],
         log_expressions: Mapping[str, TensorVar],
         distributions: Distributions,
     ) -> LogProbTerms:
@@ -800,7 +730,7 @@ class ProductDist(Distribution):
         terms = LogProbTerms()
         for factor_name in self.factors:
             factor_terms = distributions[factor_name].log_prob_terms(
-                expressions, log_expressions, distributions
+                log_expressions, distributions
             )
             terms.per_event.extend(factor_terms.per_event)
             terms.channel.extend(factor_terms.channel)

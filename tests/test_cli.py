@@ -1069,11 +1069,10 @@ def test_plot_missing_data_name(binned_workspace):
     assert "does_not_exist" in result.output
 
 
-@requires_matplotlib
 def test_plot_missing_matplotlib(binned_workspace, monkeypatch):
-    """Setting sys.modules['matplotlib'] to None forces the next import to
-    raise ImportError, exercising the missing-optional-dependency path."""
-    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    """The module holds None for matplotlib.figure when the import failed,
+    exercising the missing-optional-dependency path."""
+    monkeypatch.setattr("pyhs3.cli._figures.mpl_figure", None)
     result = runner.invoke(
         app, ["plot", str(binned_workspace), "--data-name", "hist_data"]
     )

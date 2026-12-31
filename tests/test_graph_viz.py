@@ -346,3 +346,11 @@ class TestRenderGraphEndToEnd:
 
         assert Path(outfile).exists()
         assert "digraph" in Path(outfile).read_text()
+
+
+def test_render_graph_without_pydot(tmp_path, monkeypatch):
+    """Without pydot, render_graph names the extra that installs it."""
+    monkeypatch.setattr("pyhs3.graph_viz.pydot", None)
+    x = pt.dscalar("x")
+    with pytest.raises(ImportError, match=re.escape("pip install 'pyhs3[graph]'")):
+        render_graph(x + 1, str(tmp_path / "g.svg"))

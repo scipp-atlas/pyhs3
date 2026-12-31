@@ -24,11 +24,17 @@ from typing import TYPE_CHECKING, Literal, cast
 import numpy as np
 from pytensor.graph.basic import Constant
 from pytensor.graph.fg import FunctionGraph
+from pytensor.printing import pydotprint
+
+try:  # pydot is an optional dependency, needed only to render graphs.
+    import pydot
+except ImportError:  # pragma: no cover - exercised by the non-pydot CI variants
+    pydot = None
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    import pydot
+    from pydot import Dot
 
     from pyhs3.typing.aliases import TensorVar
 
@@ -116,7 +122,7 @@ def _strip_op_params(label: str) -> str:
 
 
 def _elide_nodes(
-    graph: pydot.Dot, op_params: OpParamMode | Mapping[str, OpParamMode]
+    graph: Dot, op_params: OpParamMode | Mapping[str, OpParamMode]
 ) -> None:
     """Splice single-input plumbing nodes (e.g. ExpandDims) out of the drawing.
 
@@ -148,7 +154,7 @@ def _elide_nodes(
             return
 
 
-def _reset_layout(graph: pydot.Dot) -> None:
+def _reset_layout(graph: Dot) -> None:
     """Drop pydotprint's precomputed layout.
 
     Node boxes/positions were sized for the original dtype/shape-annotated
@@ -163,7 +169,7 @@ def _reset_layout(graph: pydot.Dot) -> None:
 
 
 def _clean_labels(
-    graph: pydot.Dot,
+    graph: Dot,
     *,
     op_params: OpParamMode | Mapping[str, OpParamMode],
     show_id: bool,
@@ -277,11 +283,16 @@ def render_graph(
 
     Returns:
         The path the image was written to.
+
+    Raises:
+        ImportError: If pydot is not installed.
     """
-    import pydot  # noqa: PLC0415  # pylint: disable=import-outside-toplevel,import-error
-    from pytensor.printing import (  # noqa: PLC0415  # pylint: disable=import-outside-toplevel
-        pydotprint,
-    )
+    if pydot is None:
+        msg = (
+            "Graph visualization requires pydot. Install with: "
+            "pip install 'pyhs3[graph]'"
+        )
+        raise ImportError(msg)
 
     var = _prepare_constants(
         var, const_arrays=const_arrays, threshold=const_array_threshold

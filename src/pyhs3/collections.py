@@ -145,7 +145,8 @@ class NamedCollection(RootModel[list[T]]):
         """Initialize computed collections after Pydantic validation.
 
         Raises:
-            ValueError: If ``_enforce_unique_names`` is set and two items share a
+            PydanticCustomError: A ``duplicate_name`` error, if
+                ``_enforce_unique_names`` is set and two items share a
                 name. Duplicate names would otherwise silently shadow one another
                 (last-wins), so collections that opt in fail loudly instead.
                 Items without a name never clash.
@@ -159,12 +160,20 @@ class NamedCollection(RootModel[list[T]]):
                     duplicates.append(name)
                 seen.add(name)
             if duplicates:
-                names = ", ".join(repr(name) for name in duplicates)
-                msg = (
-                    f"{type(self).__name__} contains duplicate item name(s): "
-                    f"{names}. Names must be unique within a collection."
+                # A ``duplicate_name`` error carrying the names, so a
+                # workspace can name each duplicated object
+                # (:func:`~pyhs3.exceptions.named_validation_error`).
+                error_type = "duplicate_name"
+                raise PydanticCustomError(
+                    error_type,
+                    "{collection} contains duplicate item name(s): {names}. "
+                    "Names must be unique within a collection.",
+                    {
+                        "collection": type(self).__name__,
+                        "names": ", ".join(repr(name) for name in duplicates),
+                        "duplicates": duplicates,
+                    },
                 )
-                raise ValueError(msg)
         self._map = dict(named)
 
     def __getitem__(self, item: str | int) -> T:

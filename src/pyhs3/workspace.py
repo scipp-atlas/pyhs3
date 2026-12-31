@@ -45,6 +45,7 @@ from pyhs3.exceptions import (
     UnknownParameterOfInterestError,
     UnlistedParameterError,
     WorkspaceValidationError,
+    named_validation_error,
 )
 from pyhs3.functions import Functions, IntegralFunction
 from pyhs3.identifiers import check_identifier
@@ -138,6 +139,8 @@ class Workspace(BaseModel):
         the input before the metadata is validated, so only a supported
         version string is set; otherwise the metadata fails validation.
         Resetting the token restores the version of an enclosing workspace.
+        Each error names the objects it is about
+        (:func:`~pyhs3.exceptions.named_validation_error`).
         """
         metadata = (
             data.get("metadata")
@@ -147,6 +150,8 @@ class Workspace(BaseModel):
         token = DOCUMENT_HS3_VERSION.set(declared_hs3_version(metadata))
         try:
             return handler(data)
+        except ValidationError as exc:
+            raise named_validation_error(exc, data) from None
         finally:
             DOCUMENT_HS3_VERSION.reset(token)
 
@@ -969,34 +974,10 @@ class Workspace(BaseModel):
         errors_to_show = errors if verbose else errors[:20]
         parts.append(f"\nErrors for debugging ({'all' if verbose else 'first 20'}):\n")
         for i, error in enumerate(errors_to_show):
-            # Format location more readably using list comprehension
-            loc_parts = [
-                f"[{part}]" if isinstance(part, int) else str(part)
-                for part in error.get("loc", [])
-            ]
-
-            # Build readable location string
-            if not loc_parts:
-                readable_loc = ""
-            else:
-                readable_loc = loc_parts[0]
-                for part in loc_parts[1:]:
-                    if part.startswith("["):
-                        readable_loc += part  # Index directly follows
-                    else:
-                        readable_loc += f" -> {part}"
-
-            # Add name from input if available
-
-            # Add name from input if available
-            input_data: Any = error.get("input", {})
-            if isinstance(input_data, dict) and "name" in input_data:
-                name = input_data["name"]
-                if readable_loc and not readable_loc.endswith("]"):
-                    readable_loc += f"('{name}')"
-
+            # Each message names the objects it is about
+            # (pyhs3.exceptions.named_validation_error).
             msg = error.get("msg", "Unknown error")
-            parts.append(f"  {i + 1}. {readable_loc}: {msg}\n")
+            parts.append(f"  {i + 1}. {msg}\n")
 
         if not verbose and error_count > 20:
             parts.append(

@@ -7,6 +7,7 @@ https://github.com/hep-statistics-serialization-standard/hep-statistics-serializ
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -178,7 +179,10 @@ class TestGlobalNamespace:
         """Analyses must be unique among analyses."""
         spec = _workspace()
         spec["analyses"].append(dict(spec["analyses"][0]))
-        with pytest.raises(ValidationError, match="duplicate item name"):
+        name = spec["analyses"][0]["name"]
+        with pytest.raises(
+            ValidationError, match=re.escape(f"analyses['{name}']: duplicate name")
+        ):
             Workspace(**spec)
 
 

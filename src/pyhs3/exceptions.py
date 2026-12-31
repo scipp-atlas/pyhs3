@@ -6,9 +6,12 @@ Custom exception hierarchy for better error handling and debugging.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 from pydantic import (
+    BaseModel,
+    RootModel,
     ValidationError,
     ValidationInfo,
     WrapValidator,
@@ -154,6 +157,180 @@ class DuplicateEntityError(HS3Exception):
     A parameter declared in ``parameter_points`` that also appears as a graph
     parameter is the *same* logical entity and is not a collision.
     """
+
+
+def object_label(
+    collection: str,
+    name: str | None,
+    kind: str | None = None,
+    index: int | None = None,
+) -> str:
+    """The label error messages give one object of a collection.
+
+    An object is named by its collection, its name and its ``type``; an
+    object without a name, such as an unnamed HistFactory sample, by its
+    position in the collection.
+
+    >>> object_label("distributions", "g", "gaussian_dist")
+    "distributions['g'] (gaussian_dist)"
+    >>> object_label("samples", None, index=0)
+    'samples[0]'
+    """
+    label = f"{collection}[{name!r}]" if name is not None else f"{collection}[{index}]"
+    return f"{label} ({kind})" if kind is not None else label
+
+
+#: The value of a key or position an input does not have.
+_ABSENT = object()
+
+
+def _child(value: Any, key: str | int) -> Any:
+    """The entry of ``value`` at ``key``, or :data:`_ABSENT`.
+
+    ``value`` is part of a document being validated: a mapping or a list as
+    the JSON gives them, or an object already validated, such as a
+    :class:`~pyhs3.collections.NamedCollection`.
+    """
+    if isinstance(value, RootModel):
+        value = value.root
+    if isinstance(key, int):
+        if isinstance(value, Sequence) and not isinstance(value, str):
+            return value[key] if 0 <= key < len(value) else _ABSENT
+        return _ABSENT
+    if isinstance(value, Mapping):
+        return value.get(key, _ABSENT)
+    if isinstance(value, BaseModel):
+        return getattr(value, key, _ABSENT)
+    return _ABSENT
+
+
+def _string_field(value: Any, key: str) -> str | None:
+    """The string ``value`` holds at ``key``, or ``None``."""
+    field = _child(value, key)
+    return field if isinstance(field, str) else None
+
+
+def _is_object(value: Any) -> bool:
+    """Whether ``value`` is an object of the document, not a number or a list."""
+    return isinstance(value, Mapping | BaseModel) and not isinstance(value, RootModel)
+
+
+def object_path(loc: tuple[str | int, ...], data: Any) -> str:
+    """The location ``loc`` in the document ``data``, its objects named.
+
+    Each object in a list is named by :func:`object_label` from its own
+    ``name`` and ``type``, and nested objects are joined by ``" > "``; a
+    field follows its object after a dot. A key of the location the
+    document does not have is the tag pydantic adds for the branch of a
+    union, such as ``normfactor`` or ``str``, and is left out.
+
+    >>> data = {"distributions": [{"name": "g", "type": "gaussian_dist", "sigma": [1]}]}
+    >>> object_path(("distributions", 0, "sigma"), data)
+    "distributions['g'] (gaussian_dist).sigma"
+    """
+    segments: list[str] = []
+    # The label of the innermost object reached, and the fields and
+    # positions after it.
+    current = ""
+    parts: list[str | int] = []
+    value = data
+    for key in loc:
+        child = _child(value, key)
+        if isinstance(key, str) and child is _ABSENT:
+            continue
+        if (
+            isinstance(key, int)
+            and _is_object(child)
+            and parts
+            and isinstance(parts[-1], str)
+        ):
+            # The key before the position names the collection of the object.
+            collection = cast(str, parts.pop())
+            if current or parts:
+                segments.append(_join(current, parts))
+            current = object_label(
+                collection,
+                _string_field(child, "name"),
+                _string_field(child, "type"),
+                key,
+            )
+            parts = []
+        else:
+            parts.append(key)
+        value = child
+    if current or parts:
+        segments.append(_join(current, parts))
+    return " > ".join(segments)
+
+
+def _join(label: str, parts: list[str | int]) -> str:
+    """``label`` followed by fields after a dot and positions in brackets."""
+    text = label
+    for part in parts:
+        if isinstance(part, int):
+            text += f"[{part}]"
+        else:
+            text += f".{part}" if text else part
+    return text
+
+
+def _problem(error: ErrorDetails) -> tuple[tuple[str | int, ...], str]:
+    """The location of the object ``error`` is about, and what is wrong with it.
+
+    A key the object should not have, or lacks, is named in the problem
+    rather than in the location.
+    """
+    loc = tuple(error["loc"])
+    if error["type"] == "extra_forbidden":
+        return loc[:-1], f"unknown key {loc[-1]!r}"
+    if error["type"] == "missing":
+        return loc[:-1], f"missing required key {loc[-1]!r}"
+    if error["type"] == "value_error":
+        # pydantic prefixes "Value error, " to the message of the ValueError.
+        return loc, str(error.get("ctx", {})["error"])
+    return loc, error["msg"]
+
+
+def named_validation_error(exc: ValidationError, data: Any) -> ValidationError:
+    """``exc`` with each message naming the objects of ``data`` it is about.
+
+    Each message becomes ``"<path>: <problem>"``, the path as
+    :func:`object_path` gives it, such as
+    ``distributions['g'] (gaussian_dist): unknown key 'width'``. The type,
+    location and input of each error are kept, so code reading them is
+    unaffected; the context of each error is dropped, as the rewritten
+    message is final.
+
+    A ``duplicate_name`` error of a :class:`~pyhs3.collections.NamedCollection`
+    names each duplicated object instead of the collection.
+    """
+    line_errors: list[InitErrorDetails] = []
+    for error in exc.errors():
+        if error["type"] == "duplicate_name":
+            path = object_path(tuple(error["loc"]), data)
+            names = ", ".join(
+                object_label(path, name) for name in error.get("ctx", {})["duplicates"]
+            )
+            message = (
+                f"{names}: duplicate name; names must be unique within a collection"
+            )
+        else:
+            loc, problem = _problem(error)
+            path = object_path(loc, data)
+            message = f"{path}: {problem}" if path else problem
+        line_errors.append(
+            InitErrorDetails(
+                # No context, so pydantic leaves the braces of the message as
+                # they are.
+                type=PydanticCustomError(
+                    error["type"],  # ty: ignore[invalid-argument-type]
+                    message,  # ty: ignore[invalid-argument-type]
+                ),
+                loc=error["loc"],
+                input=error["input"],
+            )
+        )
+    return ValidationError.from_exception_data(title=exc.title, line_errors=line_errors)
 
 
 def custom_error_msg(custom_messages: dict[str, str]) -> Any:

@@ -1,0 +1,213 @@
+"""Errors raised while loading a workspace name the object they come from (issue #526)."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+from pydantic import ValidationError
+
+from pyhs3 import Workspace
+from pyhs3.distributions import Distributions, GaussianDist
+from pyhs3.exceptions import WorkspaceValidationError, object_label
+
+METADATA = {"hs3_version": "0.3"}
+GAUSSIAN = {"name": "g", "type": "gaussian_dist", "x": "x", "mean": "m", "sigma": "s"}
+
+
+def histfactory(modifier: dict, sample_name: str | None = "s1") -> dict:
+    """A one-bin histfactory_dist named ``h`` whose single sample holds ``modifier``."""
+    sample = {"data": {"contents": [1.0]}, "modifiers": [modifier]}
+    if sample_name is not None:
+        sample["name"] = sample_name
+    return {
+        "name": "h",
+        "type": "histfactory_dist",
+        "axes": [{"name": "obs", "min": 0.0, "max": 1.0, "nbins": 1}],
+        "samples": [sample],
+    }
+
+
+def messages(exc: ValidationError) -> list[str]:
+    """The message of each error of ``exc``."""
+    return [error["msg"] for error in exc.errors()]
+
+
+class TestObjectLabel:
+    """The label of one object of a collection."""
+
+    def test_named_with_type(self):
+        assert (
+            object_label("distributions", "g", "gaussian_dist")
+            == "distributions['g'] (gaussian_dist)"
+        )
+
+    def test_named_without_type(self):
+        assert object_label("likelihoods", "L") == "likelihoods['L']"
+
+    def test_unnamed_falls_back_to_index(self):
+        assert (
+            object_label("modifiers", None, "normfactor", index=2)
+            == "modifiers[2] (normfactor)"
+        )
+
+
+class TestPydanticErrorsNameTheObject:
+    """Errors pydantic raises name each object on the path by collection, name and type."""
+
+    def test_unknown_key_on_a_distribution(self):
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[{**GAUSSIAN, "width": 1}])
+        assert messages(excinfo.value) == [
+            "distributions['g'] (gaussian_dist): unknown key 'width'"
+        ]
+        # The location stays pydantic's, for callers that read it.
+        assert excinfo.value.errors()[0]["loc"] == ("distributions", 0, "width")
+        assert excinfo.value.errors()[0]["type"] == "extra_forbidden"
+
+    def test_unknown_key_on_a_modifier_keeps_the_nested_path(self):
+        modifier = {"name": "mu", "type": "normfactor", "parameters": ["mu"], "foo": 1}
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[histfactory(modifier)])
+        assert messages(excinfo.value) == [
+            (
+                "distributions['h'] (histfactory_dist) > samples['s1'] > "
+                "modifiers['mu'] (normfactor): unknown key 'foo'"
+            )
+        ]
+
+    def test_unnamed_entries_are_named_by_index(self):
+        modifier = {"type": "normfactor", "parameters": ["mu"], "foo": 1}
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(
+                metadata=METADATA,
+                distributions=[histfactory(modifier, sample_name=None)],
+            )
+        assert messages(excinfo.value) == [
+            (
+                "distributions['h'] (histfactory_dist) > samples[0] > "
+                "modifiers[0] (normfactor): unknown key 'foo'"
+            )
+        ]
+
+    def test_missing_required_key(self):
+        gaussian = {k: v for k, v in GAUSSIAN.items() if k != "sigma"}
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[gaussian])
+        assert messages(excinfo.value) == [
+            "distributions['g'] (gaussian_dist): missing required key 'sigma'"
+        ]
+
+    def test_missing_required_key_of_the_workspace(self):
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace()
+        assert messages(excinfo.value) == ["missing required key 'metadata'"]
+
+    def test_unknown_type(self):
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[{**GAUSSIAN, "type": "nope"}])
+        (message,) = messages(excinfo.value)
+        assert message.startswith(
+            "distributions['g'] (nope): Unknown distribution type 'nope' "
+            "does not match any of the expected distributions: 'gaussian_dist'"
+        )
+
+    def test_value_error_of_a_field(self):
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata={"hs3_version": "0.2"})
+        (message,) = messages(excinfo.value)
+        assert message.startswith(
+            "metadata.hs3_version: pyhs3 reads HS3 v0.3; this document declares"
+        )
+
+    def test_wrong_value_type_drops_union_branches(self):
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[{**GAUSSIAN, "sigma": [1]}])
+        assert set(messages(excinfo.value)) == {
+            "distributions['g'] (gaussian_dist).sigma: Input should be a valid string",
+            "distributions['g'] (gaussian_dist).sigma: Input should be a valid number",
+            "distributions['g'] (gaussian_dist).sigma: Input should be a valid integer",
+        }
+
+    def test_index_into_a_list_of_values(self):
+        dist = histfactory({"name": "mu", "type": "normfactor", "parameters": ["mu"]})
+        dist["samples"][0]["data"]["contents"] = ["a"]
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[dist])
+        assert messages(excinfo.value) == [
+            (
+                "distributions['h'] (histfactory_dist) > samples['s1'].data.contents[0]: "
+                "Input should be a valid number, unable to parse string as a number"
+            )
+        ]
+
+    def test_type_newer_than_the_document(self, monkeypatch):
+        # Every type pyhs3 reads came with HS3 0.3, so a raised hs3_since
+        # stands in for a later type.
+        monkeypatch.setattr(GaussianDist, "hs3_since", "0.4")
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(metadata=METADATA, distributions=[GAUSSIAN])
+        assert messages(excinfo.value) == [
+            (
+                "distributions['g'] (gaussian_dist): gaussian_dist was added in HS3 "
+                "0.4; this document declares 0.3"
+            )
+        ]
+
+    def test_duplicate_names(self):
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(
+                metadata=METADATA,
+                distributions=[
+                    GAUSSIAN,
+                    GAUSSIAN,
+                    {**GAUSSIAN, "name": "k"},
+                    {**GAUSSIAN, "name": "k"},
+                ],
+            )
+        assert messages(excinfo.value) == [
+            (
+                "distributions['g'], distributions['k']: duplicate name; names must "
+                "be unique within a collection"
+            )
+        ]
+        assert excinfo.value.errors()[0]["type"] == "duplicate_name"
+
+    def test_duplicate_names_outside_a_workspace_keep_the_collection_message(self):
+        with pytest.raises(
+            ValidationError,
+            match=re.escape("Distributions contains duplicate item name(s): 'g'."),
+        ):
+            Distributions([GAUSSIAN, GAUSSIAN])
+
+    def test_validated_objects_are_named_from_their_fields(self):
+        dists = Distributions([GaussianDist(name="g", x="x", mean="m", sigma="s")])
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(
+                metadata=METADATA,
+                distributions=dists,
+                functions=[{"name": "f", "type": "sum", "summands": ["a"], "foo": 1}],
+            )
+        assert messages(excinfo.value) == ["functions['f'] (sum): unknown key 'foo'"]
+
+    def test_model_validate_json(self):
+        spec = {"metadata": METADATA, "distributions": [{**GAUSSIAN, "width": 1}]}
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace.model_validate_json(json.dumps(spec))
+        assert messages(excinfo.value) == [
+            "distributions['g'] (gaussian_dist): unknown key 'width'"
+        ]
+
+    def test_load_lists_the_named_messages(self, tmp_path):
+        path = tmp_path / "ws.json"
+        path.write_text(
+            json.dumps(
+                {"metadata": METADATA, "distributions": [{**GAUSSIAN, "width": 1}]}
+            )
+        )
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace.load(path)
+        assert "  1. distributions['g'] (gaussian_dist): unknown key 'width'\n" in str(
+            excinfo.value
+        )

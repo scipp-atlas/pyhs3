@@ -917,7 +917,7 @@ class TestUnknownKeysIssue483:
         }
         with pytest.raises(
             ValueError,
-            match=r"distributions\.0\.width\n\s+Extra inputs are not permitted",
+            match=r"distributions\['gauss'\] \(gaussian_dist\): unknown key 'width'",
         ):
             Workspace(**self.workspace(distributions=[gauss]))
 
@@ -925,7 +925,7 @@ class TestUnknownKeysIssue483:
         total = {"name": "total", "type": "sum", "summands": ["a", "b"], "bogus": 1}
         with pytest.raises(
             ValueError,
-            match=r"functions\.0\.bogus\n\s+Extra inputs are not permitted",
+            match=r"functions\['total'\] \(sum\): unknown key 'bogus'",
         ):
             Workspace(**self.workspace(functions=[total]))
 
@@ -938,7 +938,7 @@ class TestUnknownKeysIssue483:
         }
         with pytest.raises(
             ValueError,
-            match=r"distributions\.0\.axes\n\s+Extra inputs are not permitted",
+            match=r"distributions\['pdf'\] \(generic_dist\): unknown key 'axes'",
         ):
             Workspace(**self.workspace(distributions=[generic]))
 
@@ -968,6 +968,6 @@ class TestUnknownKeysIssue483:
         }
         with pytest.raises(
             ValueError,
-            match=r"functions\.0\.kappa\n\s+Extra inputs are not permitted",
+            match=r"functions\['n_exp'\] \(CMS::process_normalization\): unknown key 'kappa'",
         ):
             Workspace(**self.workspace(functions=[norm]))

@@ -162,7 +162,7 @@ class CBuilder:
             # Blockwise they loop over the P columns in Python instead: a
             # slower evaluation, but a Hessian is evaluated a few times per
             # fit, not once per minimizer step.
-            mode = get_mode(mode).excluding("local_blockwise_inc_subtensor")  # type: ignore[no-untyped-call]
+            mode = get_mode(mode).excluding("local_blockwise_inc_subtensor")
             wrt = list(self._hessian_wrt)
             hessian = cast(TensorVar, pt.zeros((0, 0), dtype=outputs[0].dtype))
             if wrt:
@@ -170,7 +170,7 @@ class CBuilder:
                 # gradient with respect to scalar j; vectorize=True computes
                 # all P columns in one batched backward pass rather than a
                 # scan over rows.
-                columns = jacobian(outputs[0], wrt, vectorize=True)  # type: ignore[no-untyped-call]
+                columns = jacobian(outputs[0], wrt, vectorize=True)
                 # Chunked, since clang refuses one Join of more than 256 inputs.
                 hessian = stack_columns(cast(list[TensorVar], columns))
             outputs = [hessian]
@@ -233,6 +233,8 @@ class JaxBuilder:
         function returns its ``(P, P)`` Hessian (``(K, P, P)`` for a batch)
         from ``jax.hessian``.
         """
+        assert jax is not None
+        assert jax_export is not None
         # Likelihoods need double precision; JAX defaults to float32.  This
         # is a process-wide JAX setting.
         jax.config.update("jax_enable_x64", True)
@@ -260,6 +262,7 @@ class JaxBuilder:
         shapes, so a batched module is compiled by ``jax.jit`` once per batch
         size, at the first call with that size.
         """
+        assert jax is not None
         self._exported = exported
         call = jax.jit(exported.call)
         compiled = call if self._batched else call.lower(*self._specs).compile()
@@ -281,14 +284,12 @@ class JaxBuilder:
 
     def build(self) -> EvalFn:
         """Transpile the graph to JAX, export it and compile the exported module."""
+        assert jax is not None
+        assert jax_export is not None
         nll, *rest = cast(
             list[TensorVar], clone_replace(self._outputs, replace=self._givens)
         )
-        joint = (
-            pt.concatenate([nll[None], rest[0]])  # type: ignore[no-untyped-call]
-            if self._gradient
-            else nll[None]
-        )
+        joint = pt.concatenate([nll[None], rest[0]]) if self._gradient else nll[None]
         graph = jaxify(cast(TensorVar, joint), inputs=self._inputs)
 
         def evaluate_graph(xv: Any, *data: Any) -> Any:
@@ -298,7 +299,7 @@ class JaxBuilder:
         # the first argument: forward-over-reverse on the (1,) NLL, then the
         # leading axis of length 1 is dropped.
         def hessian_at(xv: Any, *data: Any) -> Any:
-            return jax.hessian(evaluate_graph)(xv, *data)[0]
+            return jax.hessian(evaluate_graph)(xv, *data)[0]  # ty: ignore[missing-union-attribute]
 
         one_point = hessian_at if self._hessian else evaluate_graph
 
@@ -317,4 +318,5 @@ class JaxBuilder:
 
     def load(self, data: bytes) -> EvalFn:
         """Compile the exported module serialized in ``data``."""
+        assert jax_export is not None
         return self._compile(jax_export.deserialize(bytearray(data)))

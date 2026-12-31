@@ -142,7 +142,7 @@ check-docstrings = { cmd = "pydocstyle src/pyhs3/", description = "Check docstri
 prek = "*"
 pylint = ">=3.2"
 tbump = ">=6.7.0"
-mypy = "*"
+ty = "*"
 ruff = "*"
 python-build = "*"
 twine = "*"

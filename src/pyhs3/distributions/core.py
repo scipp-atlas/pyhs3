@@ -617,7 +617,7 @@ class Distribution(Evaluable, ABC):
             NotImplementedError: If a member's range is open on a side.
         """
         stand_in, stacked_context = cls._stand_in(members, context, "__stack__")
-        log_density = pt.sum(stand_in.log_likelihood(stacked_context))  # type: ignore[no-untyped-call]
+        log_density = pt.sum(stand_in.log_likelihood(stacked_context))
         # Ranged members grouped by the variate field their range is on.
         # Members without a range are left out of the normalization rather
         # than given the bounds (-inf, inf): their integral would be 1, but
@@ -654,7 +654,7 @@ class Distribution(Evaluable, ABC):
                     stack_scalars([upper for _, _, upper in entries]),
                 ),
             )
-            log_density = log_density - pt.sum(pt.log(integral))  # type: ignore[no-untyped-call]
+            log_density = log_density - pt.sum(pt.log(integral))
         return cast(TensorVar, log_density)
 
     @classmethod
@@ -931,9 +931,7 @@ class BatchableDistribution(Distribution, ABC):
         k = len(members)
         last = batched.ndim - 1
         pieces = (
-            pt.split(batched, [1] * k, n_splits=k, axis=last)  # type: ignore[no-untyped-call]
-            if k > 1
-            else [batched]
+            pt.split(batched, [1] * k, n_splits=k, axis=last) if k > 1 else [batched]
         )
         outputs = {}
         for member, piece in zip(members, pieces, strict=True):

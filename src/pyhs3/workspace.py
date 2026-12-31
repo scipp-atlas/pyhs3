@@ -586,7 +586,7 @@ class Workspace(BaseModel):
         axes = {
             name
             for datum in likelihood.data or []
-            if not isinstance(datum, str | float)
+            if not isinstance(datum, str | int | float)
             for name in datum.axis_values()
         }
         for aux in likelihood.aux_distributions or []:
@@ -1060,7 +1060,7 @@ class Workspace(BaseModel):
             # Unresolved references and numbers given in-line have no axes,
             # and neither has combined data, whose sub-data sets the likelihood
             # pairs once its combined distributions are factored.
-            if isinstance(datum, str | float | CombinedData):
+            if isinstance(datum, str | int | float | CombinedData):
                 continue
             for axis in datum.axes or []:
                 if isinstance(axis, CategoricalAxis):
@@ -1379,7 +1379,7 @@ class Workspace(BaseModel):
         else:
             # Merge all domain axes into one ProductDomain
             all_axes = [ax for d in domains for ax in getattr(d, "axes", [])]
-            analysis_domain = ProductDomain(name=f"{target.name}_merged", axes=all_axes)  # type: ignore[arg-type]
+            analysis_domain = ProductDomain(name=f"{target.name}_merged", axes=all_axes)
 
         if target.init:
             if self.parameter_points is None:

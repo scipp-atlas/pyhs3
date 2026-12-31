@@ -216,7 +216,7 @@ class ChebychevDist(Distribution):
 
         Each entry has the shape of ``z``.
         """
-        polynomials = [cast(TensorVar, pt.ones_like(z)), z]  # type: ignore[no-untyped-call]
+        polynomials = [cast(TensorVar, pt.ones_like(z)), z]
         while len(polynomials) <= degree:
             polynomials.append(
                 cast(TensorVar, 2.0 * z * polynomials[-1] - polynomials[-2])

@@ -179,7 +179,7 @@ class NamedCollection(RootModel[list[T]]):
     def __contains__(self, name: str) -> bool:
         return name in self._map
 
-    def __iter__(self) -> Iterator[T]:  # type: ignore[override]
+    def __iter__(self) -> Iterator[T]:  # ty: ignore[incompatible-method-override]
         return iter(self.root)
 
     def __len__(self) -> int:

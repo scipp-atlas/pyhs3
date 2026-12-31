@@ -134,7 +134,7 @@ class GaussianDist(SampleableDistribution):
             ),
         )
 
-    def normalization_expression(
+    def normalization_expression(  # ty: ignore[lost-keyword-for-regular-parameter]
         self, context: Context, observable_name: str
     ) -> TensorVar | None:
         r"""
@@ -246,7 +246,7 @@ class NormalDist(GaussianDist):
 
     hs3_since = "0.3"
 
-    type: Literal["normal_dist"] = "normal_dist"  # type: ignore[assignment]
+    type: Literal["normal_dist"] = "normal_dist"  # ty: ignore[incompatible-attribute-override]
 
 
 class UniformDist(Distribution):
@@ -548,7 +548,7 @@ class PoissonContinuousDist(PoissonDist):
     hs3_since = "0.3"
     hs3_ref = "hs3.dist:poisson-continuous"
 
-    type: Literal["poisson_continuous_dist"] = "poisson_continuous_dist"  # type: ignore[assignment]
+    type: Literal["poisson_continuous_dist"] = "poisson_continuous_dist"  # ty: ignore[incompatible-attribute-override]
 
 
 class ExponentialDist(Distribution):
@@ -1079,7 +1079,7 @@ class GenNormalDist(Distribution):
             log_norm - (pt.abs(x - mu) / alpha) ** beta,
         )
 
-    def normalization_expression(
+    def normalization_expression(  # ty: ignore[lost-keyword-for-regular-parameter]
         self, context: Context, observable_name: str
     ) -> TensorVar | None:
         r"""

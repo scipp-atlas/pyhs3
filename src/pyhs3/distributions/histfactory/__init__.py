@@ -494,7 +494,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         self._cached_context = context
         # Convert from log probabilities to probabilities
         probs = pt.exp(log_probs)
-        main_prob = pt.prod(probs)  # type: ignore[no-untyped-call]
+        main_prob = pt.prod(probs)
 
         return cast(TensorVar, main_prob)
 
@@ -526,7 +526,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
             log_probs = self._bin_log_probs(context, expected_rates)
             self._cached_bin_log_probs = log_probs
             self._cached_context = context
-        return cast(TensorVar, pt.sum(log_probs))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, pt.sum(log_probs))
 
     def expected_rates(self, context: Context) -> TensorVar:
         r"""Expected Poisson mean of each bin, all modifiers applied.
@@ -612,7 +612,7 @@ class HistFactoryDistChannel(HistFactoryPrediction, Distribution):
         binning_axes = [axis.to_hist() for axis in self.axes]
 
         # Create histogram with all axes (categorical first, then binning axes)
-        h = hist.Hist(process_axis, *binning_axes, storage=hist.storage.Weight())
+        h = hist.Hist(process_axis, *binning_axes, storage=hist.storage.Weight())  # ty: ignore[invalid-argument-type]
 
         # Calculate shape from axes (excluding the sample axis)
         binning_shape = tuple(axis.nbins for axis in self.axes)
@@ -683,12 +683,12 @@ def joint_log_likelihood(
     kernel = HistFactoryKernel()
     for channel in channels:
         channel.add_to_kernel(kernel)
-    observed = pt.concatenate(  # type: ignore[no-untyped-call]
+    observed = pt.concatenate(
         [channel.observed_counts(context) for channel in channels]
     )  # (B,)
     return cast(
         TensorVar,
-        pt.sum(poisson_log_pmf(observed, kernel.rates(context))),  # type: ignore[no-untyped-call]
+        pt.sum(poisson_log_pmf(observed, kernel.rates(context))),
     )
 
 

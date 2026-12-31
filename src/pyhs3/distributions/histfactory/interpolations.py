@@ -96,7 +96,7 @@ def _code4_exponent_tensor(
         pattern = (0,) + ("x",) * alpha_ndim
         return cast(
             TensorVar,
-            exponents.dimshuffle(pattern),  # type: ignore[no-untyped-call]
+            exponents.dimshuffle(pattern),
         )
 
 
@@ -133,7 +133,7 @@ def interpolate_lin(
     """
     return cast(
         TensorVar,
-        pt.where(alpha >= 0, nom + alpha * (hi - nom), nom + alpha * (nom - lo)),  # type: ignore[no-untyped-call]
+        pt.where(alpha >= 0, nom + alpha * (hi - nom), nom + alpha * (nom - lo)),
     )
 
 
@@ -176,7 +176,7 @@ def interpolate_parabolic(
 
     return cast(
         TensorVar,
-        pt.where(alpha > 1, high_ext, pt.where(alpha < -1, low_ext, central)),  # type: ignore[no-untyped-call]
+        pt.where(alpha > 1, high_ext, pt.where(alpha < -1, low_ext, central)),
     )
 
 
@@ -209,7 +209,7 @@ def interpolate_poly6(
 
     return cast(
         TensorVar,
-        pt.where(alpha > 1, high_ext, pt.where(alpha < -1, low_ext, central)),  # type: ignore[no-untyped-call]
+        pt.where(alpha > 1, high_ext, pt.where(alpha < -1, low_ext, central)),
     )
 
 
@@ -228,10 +228,10 @@ def interpolate_exp(
     """
     return cast(
         TensorVar,
-        pt.where(  # type: ignore[no-untyped-call]
+        pt.where(
             alpha >= 0,
-            nom * pt.power(hi / nom, alpha),  # type: ignore[no-untyped-call]
-            nom * pt.power(lo / nom, -alpha),  # type: ignore[no-untyped-call]
+            nom * pt.power(hi / nom, alpha),
+            nom * pt.power(lo / nom, -alpha),
         ),
     )
 
@@ -268,8 +268,8 @@ def interpolate_code4(
     lo_ratio = lo / nom
 
     # Boundary values at alpha0
-    hi_at_alpha0 = pt.power(hi_ratio, alpha0)  # type: ignore[no-untyped-call]
-    lo_at_alpha0 = pt.power(lo_ratio, alpha0)  # type: ignore[no-untyped-call]
+    hi_at_alpha0 = pt.power(hi_ratio, alpha0)
+    lo_at_alpha0 = pt.power(lo_ratio, alpha0)
 
     # Reuse logarithms across the first- and second-derivative terms. The
     # HS3 v0.3 HistFactory chapter sets log t := 0 for t <= 0 in the
@@ -286,8 +286,8 @@ def interpolate_code4(
             lo_at_alpha0 - 1.0,
             log_hi_ratio * hi_at_alpha0,
             -log_lo_ratio * lo_at_alpha0,
-            pt.power(log_hi_ratio, 2) * hi_at_alpha0,  # type: ignore[no-untyped-call]
-            pt.power(log_lo_ratio, 2) * lo_at_alpha0,  # type: ignore[no-untyped-call]
+            pt.power(log_hi_ratio, 2) * hi_at_alpha0,
+            pt.power(log_lo_ratio, 2) * lo_at_alpha0,
         ]
     )
 
@@ -308,16 +308,16 @@ def interpolate_code4(
     # selected and its boundary elsewhere: pt.where passes a zero gradient to
     # the unselected branch, but for a negative ratio d(ratio**alpha)/dalpha is
     # NaN at non-integer alpha, and 0 * NaN is NaN.
-    alpha_hi = pt.where(alpha >= alpha0, alpha, alpha0)  # type: ignore[no-untyped-call]
-    alpha_lo = pt.where(alpha <= -alpha0, alpha, -alpha0)  # type: ignore[no-untyped-call]
-    exp_hi = nom * pt.power(hi_ratio, alpha_hi)  # type: ignore[no-untyped-call]
-    exp_lo = nom * pt.power(lo_ratio, -alpha_lo)  # type: ignore[no-untyped-call]
+    alpha_hi = pt.where(alpha >= alpha0, alpha, alpha0)
+    alpha_lo = pt.where(alpha <= -alpha0, alpha, -alpha0)
+    exp_hi = nom * pt.power(hi_ratio, alpha_hi)
+    exp_lo = nom * pt.power(lo_ratio, -alpha_lo)
 
     # Combine based on alpha value
-    result = pt.where(  # type: ignore[no-untyped-call]
+    result = pt.where(
         alpha >= alpha0,
         exp_hi,
-        pt.where(alpha <= -alpha0, exp_lo, poly_result),  # type: ignore[no-untyped-call]
+        pt.where(alpha <= -alpha0, exp_lo, poly_result),
     )
 
     return cast(TensorVar, result)
@@ -348,7 +348,7 @@ def _code4_poly_sum(
         alpha.dtype,
         alpha.ndim,
     )
-    alpha_powers_tensor = pt.power(  # type: ignore[no-untyped-call]
+    alpha_powers_tensor = pt.power(
         alpha,
         exponents,
     )
@@ -358,7 +358,7 @@ def _code4_poly_sum(
         pattern = (
             (0,) + ("x",) * (target_ndim - coeffs.ndim) + tuple(range(1, coeffs.ndim))
         )
-        coeffs = coeffs.dimshuffle(pattern)  # type: ignore[no-untyped-call]
+        coeffs = coeffs.dimshuffle(pattern)
     if alpha_powers_tensor.ndim < target_ndim:
         pattern = (
             (0,)
@@ -367,7 +367,7 @@ def _code4_poly_sum(
         )
         alpha_powers_tensor = alpha_powers_tensor.dimshuffle(pattern)
 
-    higher_sum = pt.sum(coeffs * alpha_powers_tensor, axis=0)  # type: ignore[no-untyped-call]
+    higher_sum = pt.sum(coeffs * alpha_powers_tensor, axis=0)
     return cast(TensorVar, linear_coeff * alpha + higher_sum)
 
 
@@ -398,7 +398,7 @@ def _align(alpha: TensorVar, *arrays: FloatArray) -> tuple[TensorVar, list[Float
     ndim = max(alpha.ndim, *(array.ndim for array in arrays))
     if alpha.ndim < ndim:
         pattern = ("x",) * (ndim - alpha.ndim) + tuple(range(alpha.ndim))
-        alpha = cast(TensorVar, alpha.dimshuffle(pattern))  # type: ignore[no-untyped-call]
+        alpha = cast(TensorVar, alpha.dimshuffle(pattern))
     return alpha, [
         array.reshape((1,) * (ndim - array.ndim) + array.shape) for array in arrays
     ]
@@ -442,7 +442,7 @@ def _precomputed_lin(
 ) -> TensorVar:
     """:func:`interpolate_lin` for constant ``nom``, ``hi`` and ``lo``."""
     alpha, (nom, hi, lo) = _align(alpha, nom, hi, lo)
-    slope = pt.where(alpha >= 0, hi - nom, nom - lo)  # type: ignore[no-untyped-call]
+    slope = pt.where(alpha >= 0, hi - nom, nom - lo)
     return _offset(nom, cast(TensorVar, alpha * slope))
 
 
@@ -452,10 +452,10 @@ def _precomputed_exp(
     """:func:`interpolate_exp` for constant ``nom``, ``hi`` and ``lo``."""
     alpha, (nom, hi, lo) = _align(alpha, nom, hi, lo)
     hi_ratio, lo_ratio = _ratios(nom, hi, lo)
-    response = pt.where(  # type: ignore[no-untyped-call]
+    response = pt.where(
         alpha >= 0,
-        pt.power(hi_ratio, alpha),  # type: ignore[no-untyped-call]
-        pt.power(lo_ratio, -alpha),  # type: ignore[no-untyped-call]
+        pt.power(hi_ratio, alpha),
+        pt.power(lo_ratio, -alpha),
     )
     return _scale(nom, response)
 
@@ -470,10 +470,10 @@ def _precomputed_parabolic(
     central = s * alpha**2 + d * alpha
     high_ext = (2 * s + d) * (alpha - 1) + (hi - nom)
     low_ext = (lo - nom) - (2 * s - d) * (alpha + 1)
-    response = pt.where(  # type: ignore[no-untyped-call]
+    response = pt.where(
         alpha > 1,
         high_ext,
-        pt.where(alpha < -1, low_ext, central),  # type: ignore[no-untyped-call]
+        pt.where(alpha < -1, low_ext, central),
     )
     return _offset(nom, response)
 
@@ -491,10 +491,10 @@ def _precomputed_poly6(
     A = (1.0 / 16.0) * (hi + lo - 2 * nom)
     alpha_sq = alpha**2
     poly_term = S + alpha * A * (15 + alpha_sq * (3 * alpha_sq - 10))
-    slope = pt.where(  # type: ignore[no-untyped-call]
+    slope = pt.where(
         alpha > 1,
         hi - nom,
-        pt.where(alpha < -1, nom - lo, poly_term),  # type: ignore[no-untyped-call]
+        pt.where(alpha < -1, nom - lo, poly_term),
     )
     return _offset(nom, cast(TensorVar, alpha * slope))
 
@@ -536,14 +536,14 @@ def _precomputed_code4(
     # it is selected, so the unselected one cannot leak a NaN gradient.
     upper = alpha >= 1.0
     lower = alpha <= -1.0
-    alpha_hi = pt.where(upper, alpha, 1.0)  # type: ignore[no-untyped-call]
-    alpha_lo = pt.where(lower, alpha, -1.0)  # type: ignore[no-untyped-call]
-    response = pt.where(  # type: ignore[no-untyped-call]
+    alpha_hi = pt.where(upper, alpha, 1.0)
+    alpha_lo = pt.where(lower, alpha, -1.0)
+    response = pt.where(
         upper,
-        pt.power(hi_ratio, alpha_hi),  # type: ignore[no-untyped-call]
-        pt.where(  # type: ignore[no-untyped-call]
+        pt.power(hi_ratio, alpha_hi),
+        pt.where(
             lower,
-            pt.power(lo_ratio, -alpha_lo),  # type: ignore[no-untyped-call]
+            pt.power(lo_ratio, -alpha_lo),
             one + poly_sum,
         ),
     )

@@ -1,7 +1,7 @@
 ci:
   autoupdate_commit_msg: "chore: update pre-commit hooks"
   autofix_commit_msg: "style: pre-commit fixes"
-  skip: [mypy]
+  skip: [ty]
   autoupdate_schedule: monthly
 
 exclude: ^(\.copier-answers\.yml|pixi\.lock)$
@@ -50,24 +50,13 @@ repos:
         args: ["--fix", "--show-fixes"]
       - id: ruff-format
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: "ad26ebfa797fcb9b8f83275937c1c1d6e126719c" # frozen: v2.4.1
+  - repo: https://github.com/astral-sh/ty-pre-commit
+    rev: "f9a43c7988c5e69c3889462b567eafc3524a8f23" # frozen: v1.5.0
     hooks:
-      - id: mypy
-        files: ^src
-        args: []
-        additional_dependencies:
-          - pytest
-          - numpy
-          - rich
-          - "pytensor >= 2.33.0"
-          - rustworkx
-          - sympy
-          - lark
-          - pydantic
-          - hist
-          - pytensor_distributions
-          - typer
+      - id: ty
+        # uv installs pyhs3 and the extras that src imports into a temporary
+        # environment, so ty resolves those imports.
+        args: [--isolated, --extra=jax, --extra=graph, --extra=plot]
 
   - repo: https://github.com/codespell-project/codespell
     rev: "57b21406f092110c18776e39b0bda50d37c945c8" # frozen: v2.4.3

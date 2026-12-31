@@ -308,7 +308,7 @@ class HistFactoryKernel:
             offset += len(cells)
         pad = offset
         pieces.append(pt.ones((1,)))
-        table = cast(TensorVar, pt.concatenate(pieces))  # type: ignore[no-untyped-call]  # (F,)
+        table = cast(TensorVar, pt.concatenate(pieces))  # (F,)
 
         rates: TensorVar = cast(TensorVar, pt.as_tensor_variable(nominal))  # (N,)
         if self._histosys:
@@ -338,9 +338,9 @@ class HistFactoryKernel:
             # Each element adds to its cell; elements of one cell accumulate.
             rates = cast(
                 TensorVar,
-                pt.inc_subtensor(  # type: ignore[no-untyped-call]
+                pt.inc_subtensor(
                     rates[np.concatenate(delta_cells)],
-                    deltas[0] if len(deltas) == 1 else pt.concatenate(deltas),  # type: ignore[no-untyped-call]
+                    deltas[0] if len(deltas) == 1 else pt.concatenate(deltas),
                 ),
             )
 
@@ -359,7 +359,7 @@ class HistFactoryKernel:
         # Each cell adds to its bin; the cells of a bin's samples accumulate.
         return cast(
             TensorVar,
-            pt.inc_subtensor(  # type: ignore[no-untyped-call]
+            pt.inc_subtensor(
                 pt.zeros(self.n_bins, dtype=rates.dtype)[bin_of_cell], rates
             ),
         )

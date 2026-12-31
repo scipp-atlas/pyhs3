@@ -75,7 +75,7 @@ def stack_columns(columns: Sequence[TensorVar]) -> TensorVar:
     n = len(columns)
     if n <= _STACK_CHUNK:
         return cast(TensorVar, pt.stack(list(columns), axis=1))
-    zero = pt.zeros_like(columns[0])  # type: ignore[no-untyped-call]
+    zero = pt.zeros_like(columns[0])
     padded = [*columns, *([zero] * (-n % _STACK_CHUNK))]
     blocks = [
         pt.stack(padded[i : i + _STACK_CHUNK], axis=1)
@@ -616,7 +616,7 @@ class Evaluable(NamedModel, ABC):
             # Borrowed tensor (a context value) — don't mutate it in place.
             # Variable.copy(name=...) returns a fresh identity view that carries
             # the new name without touching the borrowed tensor's own name.
-            result = cast(TensorVar, result.copy(name=self.name))  # type: ignore[no-untyped-call]
+            result = cast(TensorVar, result.copy(name=self.name))
         else:
             result.name = self.name
         return result

@@ -308,7 +308,7 @@ class TestCategoricalValues:
     def test_unknown_category_raises(self):
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A'.*'p'.*'mu'.*'VR'.*categories \['SR', 'CR'\]",
+            match=r"analyses\['A'\].*'p'.*'mu'.*'VR'.*categories \['SR', 'CR'\]",
         ):
             Workspace(**workspace_with_init([self.CATEGORICAL], "VR"))
 
@@ -325,14 +325,14 @@ class TestCategoricalValues:
     def test_string_on_other_axis_raises(self, mu_axis):
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A'.*'p'.*'mu'.*'SR'.*not a categorical axis",
+            match=r"analyses\['A'\].*'p'.*'mu'.*'SR'.*not a categorical axis",
         ):
             Workspace(**workspace_with_init([mu_axis], "SR"))
 
     def test_string_without_axis_raises(self):
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A'.*'p'.*'mu'.*'SR'.*no categorical axis",
+            match=r"analyses\['A'\].*'p'.*'mu'.*'SR'.*no categorical axis",
         ):
             Workspace(**workspace_with_init([], "SR"))
 

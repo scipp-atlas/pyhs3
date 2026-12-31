@@ -26,6 +26,7 @@ from pyhs3.data import BinnedData, CombinedData, DataType, Datum
 if TYPE_CHECKING:
     from pyhs3.workspace import Workspace
 from pyhs3.distributions.core import Distribution
+from pyhs3.exceptions import object_label
 from pyhs3.typing.annotations import (
     FKListSchema,
     FKListSerializer,
@@ -128,7 +129,7 @@ class Likelihood(NamedModel):
                     )
         if duplicates:
             msg = (
-                f"Likelihood '{self.name}' has duplicate observable axis names "
+                f"{object_label('likelihoods', self.name)}: has duplicate observable axis names "
                 "with different axes or observed values: " + ", ".join(duplicates)
             )
             raise ValueError(msg)
@@ -191,15 +192,16 @@ class Likelihood(NamedModel):
     def validate_distributions_data_pairing(self) -> Likelihood:
         """Validate that distributions and data are properly paired."""
         if self.data is not None and len(self.distributions) != len(self.data):
+            # A workspace names the likelihood in front of the message.
             msg = (
-                f"Likelihood '{self.name}': distributions and data must have the same length, "
+                "distributions and data must have the same length, "
                 f"got {len(self.distributions)} distributions and {len(self.data)} data entries"
             )
             raise ValueError(msg)
         if len(self.distributions) == 0 and not self.aux_distributions:
             msg = (
-                f"Likelihood '{self.name}': must have at least one distribution/data pair "
-                f"or provide aux_distributions"
+                "must have at least one distribution/data pair "
+                "or provide aux_distributions"
             )
             raise ValueError(msg)
         return self

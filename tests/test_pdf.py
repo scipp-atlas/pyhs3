@@ -291,8 +291,7 @@ def test_workspace_validation_error(tmp_path):
 
 
 def test_workspace_validation_error_with_named_fields(tmp_path):
-    """Test WorkspaceValidationError with named fields to cover readable_loc conditional."""
-    # Create invalid workspace with named distributions to trigger the readable_loc branch
+    """The errors Workspace.load lists name the distribution they come from."""
     invalid_workspace = {
         "metadata": {"hs3_version": "0.3"},  # Valid metadata to get to distributions
         "distributions": [
@@ -312,7 +311,10 @@ def test_workspace_validation_error_with_named_fields(tmp_path):
         json.dump(invalid_workspace, f)
 
     # Verify that loading raises WorkspaceValidationError
-    with pytest.raises(WorkspaceValidationError, match="Workspace validation failed"):
+    with pytest.raises(
+        WorkspaceValidationError,
+        match=r"1\. distributions\['named_dist'\] \(gaussian_dist\): missing required key 'sigma'",
+    ):
         Workspace.load(invalid_json_path)
 
 
@@ -341,5 +343,5 @@ def test_format_validation_error_handles_empty_loc(tmp_path):
         verbose=True,
     )
 
-    # Location should be blank before the colon
-    assert "1. : Something broke" in result
+    # The message is listed as it is: it names the objects it is about.
+    assert "1. Something broke\n" in result

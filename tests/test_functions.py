@@ -8,6 +8,7 @@ and Functions implementations.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, ClassVar
 
 import numpy as np
@@ -2878,7 +2879,10 @@ class TestIntegralFunctionWorkspace:
         document["functions"][0]["domain"] = "nowhere"
         with pytest.raises(
             WorkspaceValidationError,
-            match="Function 'gx_Int_x_signal_Norm_x' references unknown domain 'nowhere'",
+            match=re.escape(
+                "functions['gx_Int_x_signal_Norm_x'] (integral): references "
+                "unknown domain 'nowhere'"
+            ),
         ):
             Workspace(**document)
 

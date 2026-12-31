@@ -1023,10 +1023,13 @@ class IntegralFunction(Function):
     normalized over the observables of the model.
 
     The range :math:`[a, b]` is the axis of :math:`x` in ``domain`` when one is
-    named. Without a domain, :math:`x` must be an observable, and the range is
-    its bounds. With a ``normalization`` set, which must name the integration
-    variable, the integral is divided by the integral of :math:`f` over the
-    full range of :math:`x`, its observable bounds:
+    named. Without a domain, the range is the full range of :math:`x`: its
+    data axis when :math:`x` is an observable, and otherwise its axis in the
+    domains of the analysis
+    (:attr:`~pyhs3.context.Context.normalization_ranges`, HS3 v0.3 section
+    2.1, "Normalization range"). With a ``normalization`` set, which must name
+    the integration variable, the integral is divided by the integral of
+    :math:`f` over that full range:
 
     .. math::
 
@@ -1085,16 +1088,19 @@ class IntegralFunction(Function):
     def _full_range(
         self, context: Context, variable: str
     ) -> tuple[TensorVar, TensorVar]:
-        """The bounds of the observable ``variable``, its full range."""
-        observables = context.observables
-        if variable not in observables:
+        """The full range of ``variable``: its data axis, else its analysis domain axis."""
+        bounds = context.observables.get(variable)
+        if bounds is None:
+            bounds = context.normalization_ranges.get(variable)
+        if bounds is None:
             msg = (
-                f"Integral '{self.name}': '{variable}' is not an observable, and "
-                f"pyhs3 knows the full range only of an observable. Name a domain "
-                f"with an axis for '{variable}' and no normalization set."
+                f"Integral '{self.name}': '{variable}' has no data axis and no "
+                f"axis in the analysis domains, so it has no full range. Give "
+                f"'{variable}' an axis in the analysis domain, or name a domain "
+                f"with an axis for it and no normalization set."
             )
-            raise NotImplementedError(msg)
-        lower, upper = observables[variable]
+            raise ValueError(msg)
+        lower, upper = bounds
         if any(
             isinstance(bound, TensorConstant) and not np.isfinite(bound.data).all()
             for bound in (lower, upper)
@@ -1141,10 +1147,10 @@ class IntegralFunction(Function):
 
         Raises:
             NotImplementedError: For more than one variable, a normalization
-                set other than the variable, a batched variable, or a range
-                pyhs3 does not know (see :meth:`_full_range`).
+                set other than the variable, or a batched variable.
             TypeError: If the domain is a name, not resolved to its domain.
-            ValueError: If the domain gives no finite range for the variable.
+            ValueError: If the domain gives no finite range for the variable,
+                or the variable has no full range (see :meth:`_full_range`).
         """
         if len(self.variables) > 1:
             msg = (

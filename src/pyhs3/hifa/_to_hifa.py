@@ -765,22 +765,20 @@ def _choose_poi(analysis: Analysis, poi: str | None) -> str:
 
 
 def _analysis_bounds(analysis: Analysis) -> dict[str, tuple[float, float]]:
-    """Bounds of each parameter: the intersection over the analysis's domains.
+    """Bounds of each parameter in the analysis's domains.
 
     A side an axis leaves open is infinite. Fixed and categorical axes give
     no bounds.
     """
-    bounds: dict[str, tuple[float, float]] = {}
-    for domain in analysis.domains:
-        # The workspace resolves domain references, and product_domain is HS3
-        # v0.3's only domain type.
-        assert isinstance(domain, ProductDomain)
-        for axis in domain.axes:
-            if isinstance(axis, FixedAxis | CategoricalAxis):
-                continue
-            old_lo, old_hi = bounds.get(axis.name, (-math.inf, math.inf))
-            bounds[axis.name] = (max(old_lo, axis.min), min(old_hi, axis.max))
-    return bounds
+    domain = analysis.domain()
+    # The workspace resolves domain references, and product_domain is HS3
+    # v0.3's only domain type.
+    assert isinstance(domain, ProductDomain)
+    return {
+        axis.name: (axis.min, axis.max)
+        for axis in domain.axes
+        if not isinstance(axis, FixedAxis | CategoricalAxis)
+    }
 
 
 def _config_entry(
@@ -980,15 +978,13 @@ def _analysis_constants(
         for point in parameter_set or []
         if point.const and not isinstance(point.value, str)
     }
-    for domain in analysis.domains:
-        # The workspace resolves domain references, and product_domain is HS3
-        # v0.3's only domain type.
-        assert isinstance(domain, ProductDomain)
-        constants.update(
-            (axis.name, axis.value)
-            for axis in domain.axes
-            if isinstance(axis, FixedAxis)
-        )
+    domain = analysis.domain()
+    # The workspace resolves domain references, and product_domain is HS3
+    # v0.3's only domain type.
+    assert isinstance(domain, ProductDomain)
+    constants.update(
+        (axis.name, axis.value) for axis in domain.axes if isinstance(axis, FixedAxis)
+    )
     return constants
 
 
@@ -1179,8 +1175,7 @@ def to_hifa(
     only in their parameter points, do) takes the first parameter point in
     which every parameter outside its domains is ``const``, as
     :class:`~pyhs3.exceptions.UnlistedParameterError` suggests, and logs a
-    warning naming it. Bounds come from the analysis's domains (intersected
-    when a parameter is in several). The config lists only
+    warning naming it. Bounds come from the analysis's domains. The config lists only
     ``inits``, ``bounds`` and ``auxdata`` that differ from pyhf's defaults
     (see :func:`~pyhs3.from_hifa`; a bin pyhf fixes on its own keeps
     ``auxdata`` 1) and ``fixed: true`` for ``const`` parameters,

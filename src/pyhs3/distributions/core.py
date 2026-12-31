@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -34,6 +35,10 @@ from pyhs3.normalization import (
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)
+
+# A key of Evaluable._parameters: a field name, or ``field[i]`` for element
+# ``i`` of a list-valued field (keys of nested fields match neither).
+_FIELD_KEY = re.compile(r"(\w+)(?:\[(\d+)\])?")
 
 if TYPE_CHECKING:
     from pyhs3.distributions import Distributions
@@ -829,10 +834,12 @@ class BatchableDistribution(Distribution, ABC):
     stacked along that axis.  The default :meth:`batch_log_expressions` relies
     on that and needs no code in the subclass.
 
-    No built-in distribution inherits this class: on large workspaces,
-    batching them made the cold C compile slower (stacked parameter math needs
-    C modules of its own) for gains only on the JAX backend.  See
-    ``docs/explanation/batched_families.rst`` before opting a type in.
+    The built-in distributions whose math is elementwise inherit this class,
+    so :class:`~pyhs3.Model` batches their per-event densities unless it is
+    built with ``batch_distributions=False``.  A type whose normalization is
+    split at :meth:`~Distribution.breakpoints` does not: batched, its
+    breakpoints are no longer scalars and the split falls back to the single
+    rule.  See ``docs/explanation/batched_families.rst``.
     """
 
     @classmethod
@@ -849,21 +856,21 @@ class BatchableDistribution(Distribution, ABC):
         that batch axis (length 1 for scalar parameters), so the stack has
         shape ``(1, K)`` for ``K`` members and the log density comes out
         ``(N, K)``.  Normalization works unchanged, since Gauss-Legendre
-        quadrature also sums over axis 0.  Members without shared tensors (a
-        constraint on a parameter) stack to ``(K,)``.  One
-        :meth:`log_expression` of a member whose fields name those stacks,
-        normalization included, is then split along the last axis into one
-        expression per member with the member's own shape: ``(N, 1)``, or a
-        scalar.
+        quadrature also sums over axis 0.  One :meth:`log_expression` of a
+        member whose fields name those stacks, normalization included, is
+        then split along the last axis into one ``(N, 1)`` expression per
+        member.  A list-valued field is stacked element by element.
 
-        Members are first split by the non-scalar inputs their fields name
-        (for example, shapes on one observable and constraints on parameters
-        are batched separately), and each such group is batched on its own;
-        a group of one member is simply that member's
-        :meth:`log_expression`.  If a group's fields are list-valued or a
-        shared input is not ``(N, 1)``-like (its last axis already batches
-        parameters), each of its members is built with its own
-        :meth:`log_expression` and the reason is logged at debug level.
+        Members are first split by the non-scalar inputs their fields name,
+        and each such group is batched on its own; a group of one member is
+        simply that member's :meth:`log_expression`.  Members whose inputs
+        are all scalars (a constraint on parameters) are each built with
+        their own :meth:`log_expression`: :attr:`~pyhs3.Model.log_prob` sums
+        the scalar constraints of an :attr:`~Distribution.elementwise` type
+        from one stack already.  If a shared input of a group is not
+        ``(N, 1)``-like (its last axis already batches parameters), each of
+        its members is built with its own :meth:`log_expression` and the
+        reason is logged at debug level.
 
         Args:
             members: Instances of this class with the same observables.
@@ -881,7 +888,12 @@ class BatchableDistribution(Distribution, ABC):
             )
             groups.setdefault(signature, []).append(member)
         outputs: dict[str, TensorVar] = {}
-        for group in groups.values():
+        for signature, group in groups.items():
+            if all(name is None for _, name in signature):
+                # Constraints on parameters stay scalar expressions of their
+                # own, for Model.log_prob to stack by type.
+                outputs.update({m.name: m.log_expression(context) for m in group})
+                continue
             if len(group) > 1:
                 outputs.update(cls._batch_log_expressions_of_one_shape(group, context))
                 continue
@@ -896,6 +908,43 @@ class BatchableDistribution(Distribution, ABC):
         return outputs
 
     @classmethod
+    def _family_layout(
+        cls, members: Sequence[Self], context: Context
+    ) -> tuple[str | None, dict[str, list[str]], int]:
+        """Work out how members of one shape stack (see :meth:`_batch_log_expressions_of_one_shape`).
+
+        Returns ``(reason, differing, shared_ndim)``: why the members cannot be
+        batched (``None`` if they can), the input names of each field that
+        differs between members, and the largest ``ndim`` of their shared inputs.
+        """
+        keys = list(members[0]._parameters)  # pylint: disable=protected-access
+        differing: dict[str, list[str]] = {}
+        # Every group has a shared non-scalar input (batch_log_expressions
+        # builds the others member by member), so this ends up >= 2.
+        shared_ndim = 0
+        if not all(_FIELD_KEY.fullmatch(key) for key in keys):
+            return "it has nested fields", differing, shared_ndim
+        for key in keys:
+            names = [m._parameters[key] for m in members]  # pylint: disable=protected-access
+            if len(set(names)) > 1:
+                differing[key] = names
+                continue
+            tensor = context[names[0]]
+            if tensor.ndim == 1 or (
+                tensor.ndim > 1 and not tensor.type.broadcastable[-1]
+            ):
+                reason = f"its shared '{key}' input has no length-1 batch axis"
+                return reason, differing, shared_ndim
+            shared_ndim = max(shared_ndim, tensor.ndim)
+        # A stacked variate has no name in context.normalization_ranges, so
+        # the stand-in would drop the members' ranges from their normalization.
+        ranges, variates = context.normalization_ranges, members[0].variates
+        if any(name in ranges for key in variates for name in differing.get(key, ())):
+            reason = "a variate has a normalization range from the domains"
+            return reason, differing, shared_ndim
+        return None, differing, shared_ndim
+
+    @classmethod
     def _batch_log_expressions_of_one_shape(
         cls, members: Sequence[Self], context: Context
     ) -> dict[str, TensorVar]:
@@ -904,32 +953,7 @@ class BatchableDistribution(Distribution, ABC):
         # their non-scalar inputs, so every member has the same keys, and a
         # field whose input names differ between members is scalar for each.
         first = members[0]
-        keys = list(first._parameters)  # pylint: disable=protected-access
-        reason = None
-        if any("[" in key for key in keys):
-            reason = "it has list-valued fields"
-        differing: dict[str, list[str]] = {}
-        shared_ndim = 0
-        if reason is None:
-            for key in keys:
-                names = [m._parameters[key] for m in members]  # pylint: disable=protected-access
-                if len(set(names)) == 1:
-                    tensor = context[names[0]]
-                    if tensor.ndim == 1 or (
-                        tensor.ndim > 1 and not tensor.type.broadcastable[-1]
-                    ):
-                        reason = f"its shared '{key}' input has no length-1 batch axis"
-                        break
-                    shared_ndim = max(shared_ndim, tensor.ndim)
-                else:
-                    differing[key] = names
-        # A stacked variate has no name in context.normalization_ranges, so
-        # the stand-in would drop the members' ranges from their normalization.
-        ranges = context.normalization_ranges
-        if reason is None and any(
-            name in ranges for key in first.variates for name in differing.get(key, ())
-        ):
-            reason = "a variate has a normalization range from the domains"
+        reason, differing, shared_ndim = cls._family_layout(members, context)
         if reason is not None:
             for member in members:
                 log.debug(
@@ -950,10 +974,14 @@ class BatchableDistribution(Distribution, ABC):
             placeholder = f"__family__{first.name}__{key}"
             stacked = pt.stack([context[name] for name in names])  # (K,)
             # (1, ..., 1, K): the members ride on the shared inputs' last
-            # (parameter-batch) axis; no extra axis when nothing is shared.
-            stacked = stacked.dimshuffle(*(["x"] * max(shared_ndim - 1, 0)), 0)
+            # (parameter-batch) axis.
+            stacked = stacked.dimshuffle(*(["x"] * (shared_ndim - 1)), 0)
             batched_context.add_parameter(placeholder, cast(TensorVar, stacked))
-            fields[key] = placeholder
+            field_name, index = cast(re.Match[str], _FIELD_KEY.fullmatch(key)).groups()
+            if index is None:
+                fields[field_name] = placeholder
+            else:
+                fields[field_name][int(index)] = placeholder
         fields["name"] = f"__family__{first.name}"
         batched = type(first).model_validate(fields).log_expression(batched_context)
         k = len(members)
@@ -963,11 +991,8 @@ class BatchableDistribution(Distribution, ABC):
         )
         outputs = {}
         for member, piece in zip(members, pieces, strict=True):
-            # Restore the member's own shape: (N, 1) keeps its length-1 batch
-            # axis; a scalar member drops it.
-            fixed = specify_shape(piece, (None,) * last + (1,))
+            # Restore the member's own (N, 1) shape, length-1 batch axis included.
             outputs[member.name] = cast(
-                TensorVar,
-                fixed.dimshuffle(tuple(range(last))) if shared_ndim == 0 else fixed,
+                TensorVar, specify_shape(piece, (None,) * last + (1,))
             )
         return outputs

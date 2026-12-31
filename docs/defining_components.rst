@@ -230,7 +230,7 @@ Batch many instances of a component
 
 A workspace can hold hundreds of instances of one function or distribution
 type, such as one :class:`~pyhs3.functions.InterpolationFunction` per sample
-and systematic, or one Gaussian constraint per nuisance parameter. A type that
+and systematic, or several crystal-ball signal shapes per channel. A type that
 inherits :class:`~pyhs3.functions.BatchableFunction` or
 :class:`~pyhs3.distributions.BatchableDistribution` lets the model build all
 instances that feed one likelihood channel with a single vectorised
@@ -341,8 +341,7 @@ tensor of several members' values, broadcast against the observable. The
 inherited :meth:`~pyhs3.distributions.BatchableDistribution.batch_log_expressions`
 then evaluates the class's own ``log_expression`` once for the whole family,
 normalization included, and splits the result back into one log density per
-member, of shape ``(N, 1)`` for an observable with ``N`` events, or a scalar
-for a distribution of parameters only (a constraint).
+member, of shape ``(N, 1)`` for an observable with ``N`` events.
 
 Formulas built from elementwise PyTensor operations (``+``, ``*``, ``pt.exp``,
 ``pt.switch``, and so on) keep that promise. A formula that reduces over an
@@ -350,17 +349,26 @@ axis, indexes or reshapes its inputs, or depends on Python-level control flow
 on parameter values does not, and its type should not inherit
 ``BatchableDistribution``. Members are batched together when their fields name
 the same non-scalar inputs, such as one observable, and differ only in scalar
-parameters; a type used both as a shape and as a constraint forms one batch of
-each, and a member that matches no other is built on its own, logged at debug
-level. Because a member is one row of its batch, :meth:`~pyhs3.Model.pdf` of
-that member takes the inputs of every member batched with it.
+parameters; a member that matches no other is built on its own, logged at debug
+level. A member whose inputs are all scalars, such as a constraint on a
+parameter, is never batched: it keeps its own scalar expression. Because a
+member is one row of its batch, :meth:`~pyhs3.Model.pdf` of that member takes
+the inputs of every member batched with it.
 
-No built-in distribution opts in. On large workspaces, batching
-its crystal-ball shapes made the JAX compile faster but the cold C compile
-slower, and batching its Gaussian constraints slowed C evaluation without any
-gain; :doc:`explanation/batched_families` gives the measurements and the
-reason. Before opting in a type of your own, measure the cold compile and the
-evaluation time with both backends on your workspaces.
+The built-in distributions whose math is elementwise, such as the Gaussian
+and crystal-ball shapes, inherit ``BatchableDistribution`` too, so the model
+batches their per-event densities by default; a type of your own opts in the
+same way. :doc:`explanation/batched_families` lists the built-in types and
+gives the reasons for the default. Batching makes the cold compile of the C
+backend slower. To build every distribution on its own instead, pass
+``batch_distributions=False`` when you build the model:
+
+.. code-block:: python
+
+    model = ws.model("analysis_name", batch_distributions=False)
+
+:class:`~pyhs3.Model` takes the same argument. Functions are batched either
+way.
 
 For example, an exponential decay with an analytic normalization:
 

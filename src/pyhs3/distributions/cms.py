@@ -14,7 +14,7 @@ from typing import ClassVar, Literal, cast
 import pytensor.tensor as pt
 
 from pyhs3.context import Context
-from pyhs3.distributions.core import Distribution
+from pyhs3.distributions.core import BatchableDistribution, Distribution
 from pyhs3.typing.aliases import TensorVar
 
 log = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ class FastVerticalInterpHistPdf2Dist(Distribution):
         raise NotImplementedError(msg)
 
 
-class GGZZBackgroundDist(Distribution):
+class GGZZBackgroundDist(BatchableDistribution):
     r"""
     CMS ggZZ background distribution.
 
@@ -142,7 +142,7 @@ class GGZZBackgroundDist(Distribution):
         return cast(TensorVar, pt.log(a1) + a2 * pt.log(m4l) - a3 * m4l)
 
 
-class QQZZBackgroundDist(Distribution):
+class QQZZBackgroundDist(BatchableDistribution):
     r"""
     CMS qqZZ background distribution.
 

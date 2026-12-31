@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from pyhs3.base import DecayType, ResolutionModel, balanced_sum
 from pyhs3.context import Context
-from pyhs3.distributions.core import Distribution
+from pyhs3.distributions.core import BatchableDistribution, Distribution
 from pyhs3.typing.aliases import TensorVar
 
 # Lower bound applied to Crystal Ball shape parameters (alpha, n, sigma) inside
@@ -89,7 +89,7 @@ def _crystalball_log_tail(n: TensorVar, alpha: TensorVar, u: TensorVar) -> Tenso
     return cast(TensorVar, log_A - n * pt.log(safe_u))
 
 
-class CrystalBallDist(Distribution):
+class CrystalBallDist(BatchableDistribution):
     r"""
     Single-sided Crystal Ball distribution implementation.
 
@@ -240,7 +240,7 @@ class CrystalBallDist(Distribution):
         return cast(TensorVar, pt.switch(t < -alpha, log_tail, log_core))
 
 
-class AsymmetricCrystalBallDist(Distribution):
+class AsymmetricCrystalBallDist(BatchableDistribution):
     r"""
     Crystal Ball distribution implementation.
 
@@ -579,7 +579,7 @@ class AsymmetricCrystalBallDist(Distribution):
         )
 
 
-class ArgusDist(Distribution):
+class ArgusDist(BatchableDistribution):
     r"""
     ARGUS probability distribution.
 

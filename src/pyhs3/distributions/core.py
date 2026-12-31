@@ -293,7 +293,11 @@ class Distribution(Evaluable, ABC):
 
         Bounds come from the observable domain of ``x`` in the context, for
         a distribution whose density is defined through the domain of its
-        variable ``x`` (e.g. ``uniform_dist``, ``chebychev_dist``).
+        variable ``x`` (e.g. ``uniform_dist``, ``chebychev_dist``).  An ``x``
+        with no data axis takes its range from
+        :attr:`~pyhs3.context.Context.normalization_ranges`, filled from the
+        domains of the analysis (HS3 v0.3 section 2.1, "Normalization range");
+        a data axis takes precedence.
 
         Args:
             context: Mapping of names to pytensor variables (includes observables).
@@ -307,10 +311,12 @@ class Distribution(Evaluable, ABC):
         name = self._parameters["x"]
         bounds = context.observables.get(name)
         if bounds is None:
+            bounds = context.normalization_ranges.get(name)
+        if bounds is None:
             msg = (
                 f"{self.type} {self.name!r} requires domain/observable bounds "
                 f"for {name!r}, but none were found in the context. "
-                f"Provide the observable range via the model's domain "
+                f"Provide the range via a data axis or the analysis domain "
                 f"(e.g. observables={{{name!r}: (lower, upper)}})."
             )
             raise ValueError(msg)
@@ -673,7 +679,7 @@ class Distribution(Evaluable, ABC):
             NotImplementedError: If a member's range is open on a side.
         """
         stand_in, stacked_context = cls._stand_in(members, context, "__stack__")
-        log_density = pt.sum(stand_in.log_likelihood(stacked_context))  # type: ignore[no-untyped-call]
+        log_density = pt.sum(stand_in.log_likelihood(stacked_context))
         # Ranged members grouped by the variate field their range is on.
         # Members without a range are left out of the normalization rather
         # than given the bounds (-inf, inf): their integral would be 1, but
@@ -710,7 +716,7 @@ class Distribution(Evaluable, ABC):
                     stack_scalars([upper for _, _, upper in entries]),
                 ),
             )
-            log_density = log_density - pt.sum(pt.log(integral))  # type: ignore[no-untyped-call]
+            log_density = log_density - pt.sum(pt.log(integral))
         return cast(TensorVar, log_density)
 
     @classmethod
@@ -987,9 +993,7 @@ class BatchableDistribution(Distribution, ABC):
         k = len(members)
         last = batched.ndim - 1
         pieces = (
-            pt.split(batched, [1] * k, n_splits=k, axis=last)  # type: ignore[no-untyped-call]
-            if k > 1
-            else [batched]
+            pt.split(batched, [1] * k, n_splits=k, axis=last) if k > 1 else [batched]
         )
         outputs = {}
         for member, piece in zip(members, pieces, strict=True):

@@ -214,7 +214,7 @@ def _isclose(a: Any, b: Any) -> Any:
     unit of least precision; this takes four float64 units of ``b``,
     ``|a - b| <= 4 eps |b|``.
     """
-    return pt.math.isclose(a, b, rtol=4 * np.finfo(np.float64).eps, atol=0.0)  # type: ignore[no-untyped-call]
+    return pt.math.isclose(a, b, rtol=4 * np.finfo(np.float64).eps, atol=0.0)
 
 
 def _require_boolean(what: str, *operands: Any) -> None:
@@ -385,31 +385,31 @@ class _ToSymPy(Transformer[Token, sp.Basic]):
         if name not in _FUNCTIONS:
             msg = f"'{name}' is not a function of the HS3 expression grammar"
             raise ExpressionParseError(msg)
-        return _FUNCTIONS[name](*args)
+        return _FUNCTIONS[name](*args)  # ty: ignore[not-callable]
 
     def add(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
-        return a + b
+        return a + b  # ty: ignore[unsupported-operator]
 
     def sub(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
-        return a - b
+        return a - b  # ty: ignore[unsupported-operator]
 
     def mul(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
-        return a * b
+        return a * b  # ty: ignore[unsupported-operator]
 
     def div(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
-        return a / b
+        return a / b  # ty: ignore[unsupported-operator]
 
     def neg(self, a: sp.Basic) -> sp.Basic:
-        return -a
+        return -a  # ty: ignore[unsupported-operator]
 
     def pow(self, a: sp.Basic, b: sp.Basic) -> sp.Basic:
-        return a**b
+        return a**b  # ty: ignore[unsupported-operator]
 
     def __default__(self, data: str, children: list[Any], meta: Any) -> Any:
         """Build a comparison or logical operator; Lark's own helper rules pass through."""
         if data in _OPERATORS:
-            return _OPERATORS[data](*children)
-        return super().__default__(data, children, meta)  # type: ignore[no-untyped-call]
+            return _OPERATORS[data](*children)  # ty: ignore[not-callable]
+        return super().__default__(data, children, meta)
 
 
 # LALR, since the grammar has no conflicts; the transformer runs while parsing,
@@ -477,7 +477,7 @@ class GenericExpressionMixin:
     model_config = ConfigDict(arbitrary_types_allowed=True, serialize_by_alias=True)
 
     expression_str: str = Field(alias="expression", repr=False)
-    _sympy_expr: sp.Expr = PrivateAttr(default=None)
+    _sympy_expr: sp.Expr = PrivateAttr(default=None)  # ty: ignore[invalid-assignment]
 
     @model_validator(mode="after")
     def setup_expression(self) -> GenericExpressionMixin:

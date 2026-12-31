@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Any, cast
 
 from pytensor.compile import mode as _ptmode
 from pytensor.graph.fg import FunctionGraph
@@ -60,7 +60,7 @@ class JaxifiedGraph:
 
     inputs: tuple[TensorVar, ...]
     input_names: tuple[str, ...]
-    fn: Callable[..., tuple]  # type: ignore[type-arg]
+    fn: Callable[..., tuple[Any, ...]]
     _expected_names: frozenset[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:

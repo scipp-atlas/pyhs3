@@ -14,6 +14,7 @@ from scipy.stats import truncnorm
 
 import pyhs3
 from pyhs3 import Workspace
+from pyhs3 import _nll_build as nll_build
 from pyhs3 import compiled as compiled_module
 from pyhs3.base import stack_columns
 from pyhs3.compiled import CompiledNLL, default_nll_mode
@@ -228,8 +229,8 @@ class TestCompilerOptimization:
     def flags_seen(self, monkeypatch):
         """The ``gcc__cxxflags`` in effect at each compile and cache load."""
         seen = []
-        compile_function = compiled_module.function
-        load = compiled_module.pickle.loads
+        compile_function = nll_build.function
+        load = nll_build.pickle.loads
 
         def recording_function(*args, **kwargs):
             seen.append(pytensor.config.gcc__cxxflags)
@@ -239,8 +240,8 @@ class TestCompilerOptimization:
             seen.append(pytensor.config.gcc__cxxflags)
             return load(data)
 
-        monkeypatch.setattr(compiled_module, "function", recording_function)
-        monkeypatch.setattr(compiled_module.pickle, "loads", recording_load)
+        monkeypatch.setattr(nll_build, "function", recording_function)
+        monkeypatch.setattr(nll_build.pickle, "loads", recording_load)
         return seen
 
     @pytest.mark.slow
@@ -286,13 +287,13 @@ class TestCompiledNLLModelMode:
     def compile_modes(self, monkeypatch):
         """Modes passed to PyTensor's ``function`` while compiling the NLL."""
         modes = []
-        real_function = compiled_module.function
+        real_function = nll_build.function
 
         def recording_function(*args, **kwargs):
             modes.append(kwargs["mode"])
             return real_function(*args, **kwargs)
 
-        monkeypatch.setattr(compiled_module, "function", recording_function)
+        monkeypatch.setattr(nll_build, "function", recording_function)
         return modes
 
     def test_model_mode_is_used(self, compile_modes):
@@ -405,7 +406,7 @@ class TestCompiledNLLCacheLocations:
             msg = "cannot pickle"
             raise RuntimeError(msg)
 
-        monkeypatch.setattr(compiled_module.pickle, "dump", fail)
+        monkeypatch.setattr(nll_build.pickle, "dump", fail)
         ws = _workspace()
 
         with pytest.raises(RuntimeError, match="cannot pickle"):
@@ -660,7 +661,7 @@ class TestCompiledNLLHessian:
             msg = "Hessian built"
             raise AssertionError(msg)
 
-        monkeypatch.setattr(compiled_module, "jacobian", fail)
+        monkeypatch.setattr(nll_build, "jacobian", fail)
         nll = model.compile_nll()
         assert np.isfinite(nll.value(nll.initial))
 
@@ -742,7 +743,7 @@ class TestCompiledNLLHessian:
 
         second = ws.model("A", progress=False).compile_nll(cache=tmp_path)
         # A cache hit loads the Hessian instead of building it.
-        monkeypatch.setattr(compiled_module, "jacobian", None)
+        monkeypatch.setattr(nll_build, "jacobian", None)
 
         np.testing.assert_array_equal(second.hessian(x), expected)
 

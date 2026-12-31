@@ -64,7 +64,7 @@ def _resolve_op_mode(
     op_params: OpParamMode | Mapping[str, OpParamMode], op_name: str
 ) -> OpParamMode:
     if isinstance(op_params, str):
-        return op_params
+        return op_params  # ty: ignore[invalid-explicit-return]
     return op_params.get(op_name, "orig")
 
 
@@ -127,8 +127,8 @@ def _elide_nodes(
     """
     while True:
         for node in graph.get_nodes():
-            label = node.get_label()
-            if label is None or node.get_shape() != "ellipse":
+            label = node.get_label()  # ty: ignore[missing-attribute]
+            if label is None or node.get_shape() != "ellipse":  # ty: ignore[missing-attribute]
                 continue
             op_name = _op_name(label.strip('"'))
             if _resolve_op_mode(op_params, op_name) != "elide":
@@ -171,21 +171,21 @@ def _clean_labels(
     show_shape: bool,
 ) -> None:
     for node in graph.get_nodes():
-        label = node.get_label()
+        label = node.get_label()  # ty: ignore[missing-attribute]
         if label is None:
             continue
         label = label.strip('"')
         label = _clean_label(
             label, show_id=show_id, show_dtype=show_dtype, show_shape=show_shape
         )
-        if node.get_shape() == "ellipse":
+        if node.get_shape() == "ellipse":  # ty: ignore[missing-attribute]
             mode = _resolve_op_mode(op_params, _op_name(label))
             if mode == "none":
                 label = _strip_op_params(label)
-        node.set_label(f'"{label}"' if label else '""')
+        node.set_label(f'"{label}"' if label else '""')  # ty: ignore[missing-attribute]
 
     for edge in graph.get_edges():
-        label = edge.get_label()
+        label = edge.get_label()  # ty: ignore[missing-attribute]
         if label is None:
             continue
         label = label.strip('"')
@@ -195,7 +195,7 @@ def _clean_labels(
         if not label:
             edge.obj_dict["attributes"].pop("label", None)
         else:
-            edge.set_label(f'"{label}"')
+            edge.set_label(f'"{label}"')  # ty: ignore[missing-attribute]
 
 
 def _const_array_label(data: np.ndarray, mode: ConstArrayMode) -> str:
@@ -306,7 +306,7 @@ def render_graph(
             print_output_file=False,
         )
 
-        (graph,) = pydot.graph_from_dot_file(str(tmp_dot))
+        (graph,) = pydot.graph_from_dot_file(str(tmp_dot))  # ty: ignore[not-iterable]
         _elide_nodes(graph, op_params)
         _reset_layout(graph)
         _clean_labels(

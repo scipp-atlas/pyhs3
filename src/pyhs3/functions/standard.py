@@ -47,7 +47,7 @@ def _pad_to_ndim(var: TensorVar, ndim: int) -> TensorVar:
     if var.ndim == ndim:
         return var
     pattern = ("x",) * (ndim - var.ndim) + tuple(range(var.ndim))
-    return cast(TensorVar, var.dimshuffle(pattern))  # type: ignore[no-untyped-call]
+    return cast(TensorVar, var.dimshuffle(pattern))
 
 
 def _constant_to_ndim(var: TensorVar, ndim: int) -> npt.NDArray[np.float64]:
@@ -360,7 +360,7 @@ class InterpolationFunction(BatchableFunction):
                 # Each term has shape (K_interp, *batch); summing over the entry
                 # axis gives shape (*batch).
                 result = balanced_sum(
-                    [result, *(pt.sum(term, axis=0) for _, term in terms)],  # type: ignore[no-untyped-call]
+                    [result, *(pt.sum(term, axis=0) for _, term in terms)],
                     result,
                 )
             else:
@@ -381,7 +381,7 @@ class InterpolationFunction(BatchableFunction):
                 result = pt.mul(
                     result,
                     *(
-                        pt.prod(term, axis=0, no_zeros_in_input=True)  # type: ignore[no-untyped-call]
+                        pt.prod(term, axis=0, no_zeros_in_input=True)
                         for _, term in terms
                     ),
                 )
@@ -690,7 +690,7 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
                     pt.as_tensor_variable(lows[sl]),
                 )
             )
-        contributions = cast(TensorVar, pt.concatenate(blocks))  # type: ignore[no-untyped-call]  # (E,)
+        contributions = cast(TensorVar, pt.concatenate(blocks))  # (E,)
         additive = np.array([row.additive for row in rows])
         results: list[TensorVar] = []
         order: list[int] = []
@@ -706,18 +706,18 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
             # past the end, is the sentinel slot appended to the entry axis.
             table = _entry_table(row_of, members, sentinel=len(flat))
             if is_additive:
-                terms = pt.concatenate([contributions, pt.zeros(1)])[table]  # type: ignore[no-untyped-call]
-                results.append(nominal[members] + pt.sum(terms, axis=1))  # type: ignore[no-untyped-call]
+                terms = pt.concatenate([contributions, pt.zeros(1)])[table]
+                results.append(nominal[members] + pt.sum(terms, axis=1))
             else:
-                factors = pt.concatenate([contributions, pt.ones(1)])[table]  # type: ignore[no-untyped-call]
+                factors = pt.concatenate([contributions, pt.ones(1)])[table]
                 results.append(
-                    nominal[members] * pt.prod(factors, axis=1, no_zeros_in_input=True)  # type: ignore[no-untyped-call]
+                    nominal[members] * pt.prod(factors, axis=1, no_zeros_in_input=True)
                 )
             order.extend(members.tolist())
         result = (
             results[0]
             if len(results) == 1
-            else cast(TensorVar, pt.concatenate(results))  # type: ignore[no-untyped-call]
+            else cast(TensorVar, pt.concatenate(results))
         )
     else:
         result = pt.as_tensor_variable(nominal)
@@ -727,11 +727,7 @@ def _batched_interpolation(rows: Sequence[_InterpolationRow]) -> dict[str, Tenso
     if positive.any():
         result = pt.switch(positive, pt.maximum(result, 0.0), result)
     # One Split, not F Subtensors: the gradient of Split is one Join.
-    pieces = (
-        pt.split(result, [1] * n_rows, n_splits=n_rows)  # type: ignore[no-untyped-call]
-        if n_rows > 1
-        else [result]
-    )
+    pieces = pt.split(result, [1] * n_rows, n_splits=n_rows) if n_rows > 1 else [result]
     return {
         row.name: cast(
             TensorVar,
@@ -888,8 +884,8 @@ class CMSAsymPowFunction(Function):
             TensorVar,
             pt.switch(
                 theta < 0,
-                cast(TensorVar, pt.power(kappa_low, -theta)),  # type: ignore[no-untyped-call]
-                cast(TensorVar, pt.power(kappa_high, theta)),  # type: ignore[no-untyped-call]
+                cast(TensorVar, pt.power(kappa_low, -theta)),
+                cast(TensorVar, pt.power(kappa_high, theta)),
             ),
         )
 
@@ -1265,6 +1261,16 @@ class GaussModelFunction(Function, ResolutionModel):
             pt.exp(-0.5 * ((x - mean) / sigma) ** 2) / (sigma * np.sqrt(2.0 * np.pi)),
         )
 
+    def log_density_expression(self, context: Context) -> TensorVar:
+        """The log of the Gaussian density of ``x``, with the shape of ``x``."""
+        x = context[self._parameters["x"]]
+        mean = context[self._parameters["mean"]]
+        sigma = context[self._parameters["sigma"]]
+        return cast(
+            TensorVar,
+            -0.5 * ((x - mean) / sigma) ** 2 - pt.log(sigma * np.sqrt(2.0 * np.pi)),
+        )
+
     @staticmethod
     def _log_single_sided(u: TensorVar, sigma: TensorVar, tau: TensorVar) -> TensorVar:
         r"""
@@ -1380,7 +1386,7 @@ class TruthModelFunction(Function, ResolutionModel):
         x = context[self._parameters["x"]]
         return cast(TensorVar, pt.switch(pt.eq(x, 0.0), 1.0, 0.0))
 
-    def log_decay_convolution(
+    def log_decay_convolution(  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
         _context: Context,
         t: TensorVar,
@@ -1395,7 +1401,7 @@ class TruthModelFunction(Function, ResolutionModel):
             return cast(TensorVar, pt.switch(t <= 0, log_basis, -np.inf))
         return cast(TensorVar, log_basis)
 
-    def decay_convolution_antiderivative(
+    def decay_convolution_antiderivative(  # ty: ignore[lost-keyword-for-regular-parameter]
         self,
         _context: Context,
         t: TensorVar,
@@ -1493,7 +1499,7 @@ class DerivativeFunction(Function):
             # degree of a polynomial) has derivative 0 rather than an error.
             return cast(
                 TensorVar,
-                jacobian(value, x, vectorize=True, disconnected_inputs="ignore"),  # type: ignore[no-untyped-call]
+                jacobian(value, x, vectorize=True, disconnected_inputs="ignore"),
             )
         if value.ndim != x.ndim:
             msg = (
@@ -1506,7 +1512,7 @@ class DerivativeFunction(Function):
         # through x[i], since events are independent. The gradient of the sum
         # is then the diagonal of the (N, N) jacobian, d value[i] / d x[i],
         # from one backward pass instead of N.
-        total = cast(TensorVar, pt.sum(value))  # type: ignore[no-untyped-call]
+        total = cast(TensorVar, pt.sum(value))
         return cast(TensorVar, grad(total, x, disconnected_inputs="ignore"))
 
     def _expression(self, context: Context) -> TensorVar:

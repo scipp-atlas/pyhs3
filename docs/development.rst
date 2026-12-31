@@ -133,16 +133,18 @@ environment:
    # Format code
    pixi run -e dev ruff format src/pyhs3 tests
 
-Type Checking with mypy
-~~~~~~~~~~~~~~~~~~~~~~~
+Type Checking with ty
+~~~~~~~~~~~~~~~~~~~~~
 
-mypy runs as a hook on the files under ``src``, in strict mode, and requires
-every function in ``pyhs3`` to be fully annotated; its configuration is in
-``pyproject.toml``. To run the hook by hand on every file:
+ty runs as a hook on the package under ``src``, with every rule enabled except
+the ones ``pyproject.toml`` turns off, each with its reason. The hook runs ty
+through ``uv check``, which installs pyhs3 with its ``jax``, ``graph`` and
+``plot`` extras into a temporary environment so that ty resolves their imports;
+it needs network access. To run the hook by hand:
 
 .. code-block:: bash
 
-   pixi run -e dev prek run mypy --all-files
+   pixi run -e dev prek run ty --all-files
 
 Building Documentation
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -178,8 +180,8 @@ doctests.
 Setting Up Your Editor
 ~~~~~~~~~~~~~~~~~~~~~~
 
-In VS Code, install the Python, Pylance, Ruff and Mypy Type Checker
-extensions, and set Ruff as the Python formatter in your settings:
+In VS Code, install the Python, Pylance, Ruff and ty extensions, and set Ruff
+as the Python formatter in your settings:
 
 .. code-block:: json
 
@@ -193,7 +195,7 @@ extensions, and set Ruff as the Python formatter in your settings:
 In PyCharm:
 
 1. Enable ruff as external tool
-2. Configure mypy as external tool
+2. Configure ty as external tool
 3. Enable pytest as test runner
 4. Set up prek as file watcher
 
@@ -214,20 +216,22 @@ Common issues:
 
 - **Import sorting**: Let ruff handle it
 - **Formatting**: Let ruff format handle it
-- **Type errors**: Fix mypy errors before committing
+- **Type errors**: Fix ty errors before committing
 - **Trailing whitespace**: Auto-fixed by hooks
 
-When mypy Reports Errors
-~~~~~~~~~~~~~~~~~~~~~~~~
+When ty Reports Errors
+~~~~~~~~~~~~~~~~~~~~~~
 
-If mypy reports type errors:
+If ty reports type errors:
 
 1. Add missing type hints
 2. Keep ``from __future__ import annotations`` at the top of every file; ruff
    adds it if it is missing
 3. Import types from ``typing`` module
 4. Use ``Any`` sparingly for truly dynamic types
-5. Check mypy documentation: https://mypy.readthedocs.io/
+5. Suppress a false positive on its line with ``# ty: ignore[rule-name]``,
+   naming the rule
+6. Check the ty documentation: https://docs.astral.sh/ty/
 
 When CI Fails but Local Checks Pass
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -277,7 +281,7 @@ If you have dependency or environment issues:
 
    .. code-block:: bash
 
-      rm -rf .pytest_cache .mypy_cache .ruff_cache
+      rm -rf .pytest_cache .ruff_cache
       rm -rf docs/_build
       pixi clean cache
 
@@ -308,7 +312,7 @@ Environments
    * - ``docs``
      - Sphinx and its extensions, with JAX and plotting
    * - ``dev``
-     - prek, pylint, mypy, ruff and the build tools, with JAX and plotting
+     - prek, pylint, ty, ruff and the build tools, with JAX and plotting
 
 Tasks
 ~~~~~

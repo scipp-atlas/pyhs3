@@ -172,10 +172,10 @@ def gauss_legendre_bin_integrals(
         )
     trailing = [f_vals.shape[axis] for axis in range(1, f_vals.ndim)]
     # (64 * B, ...) -> (64, B, ...), undoing the flattening of x_points.
-    f_vals = f_vals.reshape((_GL_ORDER, n_bins, *trailing))  # type: ignore[no-untyped-call]
+    f_vals = f_vals.reshape((_GL_ORDER, n_bins, *trailing))
     weights = _GL_WEIGHTS.reshape((-1, 1) + (1,) * len(trailing))  # (64, 1, 1...)
     widths = half_width.reshape((-1,) + (1,) * len(trailing))  # (B, 1...)
-    return cast(TensorVar, widths * pt.sum(weights * f_vals, axis=0))  # type: ignore[no-untyped-call]
+    return cast(TensorVar, widths * pt.sum(weights * f_vals, axis=0))
 
 
 def gauss_legendre_integral(
@@ -246,8 +246,8 @@ def gauss_legendre_integral(
 
     half_width, f_vals = _at_gauss_legendre_nodes(expression, variable, lower, upper, n)
     _, weights_t = _gl_rule(n)
-    weights = weights_t.reshape((-1,) + (1,) * (f_vals.ndim - 1))  # type: ignore[no-untyped-call]
-    integral = half_width * pt.sum(weights * f_vals, axis=0)  # type: ignore[no-untyped-call]
+    weights = weights_t.reshape((-1,) + (1,) * (f_vals.ndim - 1))
+    integral = half_width * pt.sum(weights * f_vals, axis=0)
 
     return cast(TensorVar, integral)
 
@@ -299,12 +299,12 @@ def gauss_legendre_log_integral(
     _, weights_t = _gl_rule(_GL_ORDER)
     # g_vals is (64,) or (64, ...); the max over the node axis is () or (...),
     # which broadcasts against g_vals along its trailing axes.
-    shift = pt.max(g_vals, axis=0)  # type: ignore[no-untyped-call]
-    weights = weights_t.reshape((-1,) + (1,) * (g_vals.ndim - 1))  # type: ignore[no-untyped-call]
+    shift = pt.max(g_vals, axis=0)
+    weights = weights_t.reshape((-1,) + (1,) * (g_vals.ndim - 1))
     # The half width multiplies the float64 sum before the log: on its own it
     # can be float32 (pt.constant stores a float that float32 represents
     # exactly, e.g. 5.0, as float32), and its log would be rounded to float32.
-    shifted_integral = half_width * pt.sum(weights * pt.exp(g_vals - shift), axis=0)  # type: ignore[no-untyped-call]
+    shifted_integral = half_width * pt.sum(weights * pt.exp(g_vals - shift), axis=0)
     return cast(TensorVar, shift + pt.log(shifted_integral))
 
 

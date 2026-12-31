@@ -257,7 +257,7 @@ def test_version_does_not_outlive_a_failed_validation():
 def test_non_string_version_reports_only_the_version():
     """A number such as ``0.3`` is no version string; only the metadata fails."""
     with pytest.raises(ValidationError) as excinfo:
-        Workspace(**_workspace(0.3))  # type: ignore[arg-type]
+        Workspace(**_workspace(0.3))
     assert _locations(excinfo) == [("metadata", "hs3_version")]
 
 
@@ -266,7 +266,7 @@ def test_non_string_version_reports_only_the_version():
 def test_bytes_version_is_not_a_version_string(version):
     """Bytes would otherwise validate as "0.3" with no version in force."""
     with pytest.raises(ValidationError) as excinfo:
-        Workspace(**_workspace(version))  # type: ignore[arg-type]
+        Workspace(**_workspace(version))
     assert _locations(excinfo) == [("metadata", "hs3_version")]
 
 

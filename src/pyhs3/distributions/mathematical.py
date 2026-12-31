@@ -9,7 +9,7 @@ allow for flexible modeling using symbolic mathematical expressions.
 from __future__ import annotations
 
 import logging
-from typing import Literal, cast
+from typing import ClassVar, Literal, cast
 
 import pytensor.tensor as pt
 from pydantic import (
@@ -182,7 +182,9 @@ class ChebychevDist(Distribution):
 
     Note:
         The mapping onto :math:`[-1, 1]` uses the observable domain of ``x``,
-        as RooChebychev uses the range of its variable. A variable with no
+        as RooChebychev uses the range of its variable. An ``x`` without a
+        data axis takes its range from the analysis domain (HS3 v0.3 section
+        2.1, "Normalization range"). A variable with no
         domain/observable bounds has no such mapping, so :meth:`likelihood`
         raises ``ValueError`` naming that variable.
 
@@ -201,6 +203,8 @@ class ChebychevDist(Distribution):
     hs3_since = "0.3"
     hs3_ref = "hs3.chebychev-distribution"
 
+    variates: ClassVar[tuple[str, ...]] = ("x",)
+
     type: Literal["chebychev_dist"] = "chebychev_dist"
     x: str | float | int
     coefficients: list[str | float | int]
@@ -216,7 +220,7 @@ class ChebychevDist(Distribution):
 
         Each entry has the shape of ``z``.
         """
-        polynomials = [cast(TensorVar, pt.ones_like(z)), z]  # type: ignore[no-untyped-call]
+        polynomials = [cast(TensorVar, pt.ones_like(z)), z]
         while len(polynomials) <= degree:
             polynomials.append(
                 cast(TensorVar, 2.0 * z * polynomials[-1] - polynomials[-2])
@@ -298,9 +302,11 @@ class ChebychevDist(Distribution):
         coefficients = self.get_parameter_list(context, "coefficients")
         x_min, x_max = self._resolved_bounds(context)
 
-        def antiderivative(bound: TensorVar) -> TensorVar:
-            # The bound enters in the view's shape, e.g. (1, 1) for an (N, 1) view.
-            bound_t = pt.as_tensor_variable([bound], dtype=leaf.dtype)
+        lower_t, upper_t = self._bound_tensors(leaf, lower, upper)
+
+        def antiderivative(bound_t: TensorVar) -> TensorVar:
+            # The bound enters in the view's shape, e.g. (1, 1) for an (N, 1)
+            # view, and a scalar for a scalar variate.
             z = self._mapped(context, substitute_variable(view, leaf, bound_t))
             polynomials = self._polynomials(z, len(coefficients) + 1)
             result = polynomials[1]
@@ -316,7 +322,7 @@ class ChebychevDist(Distribution):
 
         return cast(
             TensorVar,
-            (x_max - x_min) / 2.0 * (antiderivative(upper) - antiderivative(lower)),
+            (x_max - x_min) / 2.0 * (antiderivative(upper_t) - antiderivative(lower_t)),
         )
 
 

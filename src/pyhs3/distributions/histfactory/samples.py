@@ -63,7 +63,7 @@ class Sample(OptionallyNamedModel):
         hist_axes = [axis.to_hist() for axis in axes]
 
         # Create histogram with Weight storage since we always have errors
-        h = hist.Hist(*hist_axes, storage=hist.storage.Weight())
+        h = hist.Hist(*hist_axes, storage=hist.storage.Weight())  # ty: ignore[invalid-argument-type]
 
         # Calculate shape from axes
         shape = tuple(axis.nbins for axis in axes)

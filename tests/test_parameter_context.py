@@ -141,7 +141,7 @@ class TestParameterContext:
 
     def test_frozen(self, context):
         with pytest.raises(dataclasses.FrozenInstanceError):
-            context.parameters_of_interest = ()  # type: ignore[misc]
+            context.parameters_of_interest = ()
 
     def test_defaults(self):
         context = ParameterContext(parameter_set=ParameterSet(name="p"))

@@ -54,23 +54,25 @@ Extended unbinned data
 For an extended unbinned distribution with :math:`N` events and expected yield
 :math:`\nu`, the HS3 specification writes the event-count term as
 :math:`\mathrm{Poisson}(N \mid \nu)`, which contains :math:`-\ln N!` in the
-log-likelihood. pyhs3 omits that term, as RooFit does. An extended mixture
-contributes :math:`\sum_j \ln \sum_i c_i f_i(x_j) - \nu` (see
-:meth:`pyhs3.distributions.MixtureDist.log_prob_terms`), so the
-pyhs3 NLL is smaller than the specification's literal form by
-:math:`\ln N!` per extended unbinned dataset. This constant is the same one
-RooFit omits, so it does not add to the RooFit offset above.
+log-likelihood. With event weights :math:`w_k` the term is
+:math:`\nu^W e^{-\nu} / \Gamma(W+1)` with :math:`W = \sum_k w_k`, which contains
+:math:`-\ln \Gamma(W+1)`. pyhs3 omits both terms, as RooFit does. An extended
+mixture contributes :math:`\sum_j w_j \ln \sum_i c_i f_i(x_j) - \nu` (see
+:meth:`pyhs3.distributions.MixtureDist.log_prob_terms`; :math:`w_j = 1` for
+unweighted data), so the pyhs3 NLL differs from the specification's literal
+form by :math:`\ln N!`, or :math:`\ln \Gamma(W+1)` for weighted data, per
+extended unbinned dataset. This constant is the same one RooFit omits, so it
+does not add to the RooFit offset above.
 
-The specification does not yet state whether omitting the term is allowed. The
-proposal to allow it is
-`hep-statistics-serialization-standard PR #164
-<https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/pull/164>`_,
-which follows
-`issue #91
-<https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/91>`_.
+The specification allows an implementation to omit these parameter-independent
+terms if it documents the omission; this section is that documentation. See
+`Contribution of a pairing
+<https://hep-statistics-serialization-standard.github.io/chapters/2.4_likelihoods/#sec:likelihood-pairings>`_
+in the HS3 likelihoods chapter, which also states the weighted form below.
 
 Weighted data enters as :math:`\sum_k w_k \ln f(x_k)`, without dividing by
-:math:`\sum_k w_k`, which matches RooFit's weighted NLL.
+:math:`\sum_k w_k` and without a :math:`\sum_k w_k^2` rescaling, which matches
+RooFit's weighted NLL.
 
 To compute an NLL to compare against a RooFit value, see
 :doc:`/howto/evaluate_model`.

@@ -538,9 +538,9 @@ class MixtureDist(Distribution):
         log(nu) terms cancel).  This is algebraically identical to the full
         extended likelihood but avoids introducing pt.log(nu) into the graph,
         preventing costly optimizer rewrite cascades triggered by
-        log(a/b) + N·log(b).  For weighted data this form also reproduces
-        RooFit's sum-of-weights convention: weighting the log(Σᵢcᵢfᵢ) term
-        gives Σⱼwⱼ·log(PDF) + (Σwⱼ)·log(nu) - nu.
+        log(a/b) + N·log(b).  For weighted data, weighting the log(Σᵢcᵢfᵢ)
+        term gives Σⱼwⱼ·log(PDF) + W·log(nu) - nu with W = Σⱼwⱼ, the weighted
+        extended contribution of the HS3 pairing table.
 
         log(Σᵢcᵢfᵢ(xⱼ)) is evaluated as logsumexp(log cᵢ + log fᵢ(xⱼ)) using
         each summand's own log-space expression (``log_expressions``) rather
@@ -570,11 +570,13 @@ class MixtureDist(Distribution):
         also keeps the gradient with respect to cᵢ finite at cᵢ = 0, the
         usual starting point of e.g. a spurious-signal yield.
 
-        The data-only -log(N!) constant is omitted and N_eff = Σwⱼ is used
-        for weighted data; both are RooFit conventions adopted because HS3
-        does not specify the extended term exactly.  See
-        https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/91
-        and https://github.com/scipp-atlas/pyhs3/issues/241.
+        The parameter-independent -log(N!) (unweighted) and -log Γ(W+1)
+        (weighted) terms are omitted, which HS3 allows when documented (see
+        :doc:`/explanation/comparing_nll_with_roofit`).  RooFit omits the
+        same terms.
+
+        HS3 Reference:
+            https://hep-statistics-serialization-standard.github.io/chapters/2.4_likelihoods/#sec:likelihood-pairings
 
         Non-extended mixtures contribute the default per-event log(PDF).
         """

@@ -160,10 +160,10 @@ def gauss_legendre_bin_integrals(
         )
     trailing = [f_vals.shape[axis] for axis in range(1, f_vals.ndim)]
     # (64 * B, ...) -> (64, B, ...), undoing the flattening of x_points.
-    f_vals = f_vals.reshape((_GL_ORDER, n_bins, *trailing))  # type: ignore[no-untyped-call]
+    f_vals = f_vals.reshape((_GL_ORDER, n_bins, *trailing))
     weights = _GL_WEIGHTS.reshape((-1, 1) + (1,) * len(trailing))  # (64, 1, 1...)
     widths = half_width.reshape((-1,) + (1,) * len(trailing))  # (B, 1...)
-    return cast(TensorVar, widths * pt.sum(weights * f_vals, axis=0))  # type: ignore[no-untyped-call]
+    return cast(TensorVar, widths * pt.sum(weights * f_vals, axis=0))
 
 
 def gauss_legendre_integral(

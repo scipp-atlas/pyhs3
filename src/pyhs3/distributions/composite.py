@@ -1682,14 +1682,14 @@ class BinCountsDistribution(Distribution, ABC):
         observed = self.observed_counts(context)
         # (B,) -> (B, 1, ...) so that the counts broadcast against the
         # trailing axes of the rates.
-        observed = observed.reshape((-1,) + (1,) * (expected.ndim - 1))  # type: ignore[no-untyped-call]
+        observed = observed.reshape((-1,) + (1,) * (expected.ndim - 1))
         # poisson_log_pmf returns -rate wherever the count is 0, which would
         # make a negative rate in an empty bin raise the likelihood above 1;
         # surface it as NaN, as a negative rate in a filled bin already is.
         log_pmf = pt.switch(
             pt.lt(expected, 0), np.float64(np.nan), poisson_log_pmf(observed, expected)
         )
-        return cast(TensorVar, pt.sum(log_pmf, axis=0))  # type: ignore[no-untyped-call]
+        return cast(TensorVar, pt.sum(log_pmf, axis=0))
 
     def likelihood(self, context: Context) -> TensorVar:
         """The product of the bins' Poisson pmfs, as ``exp`` of :meth:`log_likelihood`.

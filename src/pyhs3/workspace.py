@@ -5,7 +5,6 @@ import json
 import logging
 import math
 import os
-import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from functools import partial
@@ -933,7 +932,6 @@ class Workspace(BaseModel):
         path: str | os.PathLike[str],
         *,
         verbose: bool = False,
-        suppress_traceback: bool = True,
     ) -> Workspace:
         """
         Load workspace from a JSON file.
@@ -941,10 +939,14 @@ class Workspace(BaseModel):
         Args:
             path: Path to the JSON file containing the HS3 specification
             verbose: If True, show all errors. If False, show first 20 and summarize rest.
-            suppress_traceback: If True, suppress traceback on validation errors (default True).
 
         Returns:
             Workspace: The loaded workspace instance
+
+        Raises:
+            WorkspaceValidationError: If the file is not a valid workspace.
+                The pydantic error it summarizes is not chained to it; how
+                much of the traceback to show is left to the caller.
         """
         path_obj = Path(path)
         with path_obj.open("r", encoding="utf-8") as f:
@@ -954,9 +956,6 @@ class Workspace(BaseModel):
             return cls(**spec_dict)
         except ValidationError as e:
             error_summary = cls.format_validation_error(e, path, verbose)
-
-            if suppress_traceback:
-                sys.tracebacklimit = 0
             raise WorkspaceValidationError(error_summary) from None
 
     @classmethod

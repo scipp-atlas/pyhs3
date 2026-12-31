@@ -9,13 +9,16 @@ allow for flexible modeling using symbolic mathematical expressions.
 from __future__ import annotations
 
 import logging
+import math
 from typing import ClassVar, Literal, cast
 
+import numpy as np
 import pytensor.tensor as pt
 from pydantic import (
     Field,
 )
 
+from pyhs3.base import balanced_sum
 from pyhs3.context import Context
 from pyhs3.distributions.core import BatchableDistribution, Distribution
 from pyhs3.generic_parse import GenericExpressionMixin
@@ -378,17 +381,18 @@ class BernsteinPolyDist(BatchableDistribution):
         x = context[self._parameters["x"]]
         n = len(self.coefficients) - 1  # polynomial degree
 
-        result = pt.constant(0.0)
+        terms = []
         processed_coefficients = self.get_parameter_list(context, "coefficients")
         for i, coef in enumerate(processed_coefficients):
             # Bernstein basis polynomial: C(n,i) * x^i * (1-x)^(n-i)
-            # Use pt.gammaln for log(C(n,i)) = log(Γ(n+1)) - log(Γ(i+1)) - log(Γ(n-i+1))
-            log_binomial = pt.gammaln(n + 1) - pt.gammaln(i + 1) - pt.gammaln(n - i + 1)
-            binomial = pt.exp(log_binomial)
+            # C(n,i) is an exact integer known at build time; embed it as a
+            # float64 constant so the graph never derives it at a lower
+            # precision (a float32 exp(gammaln(...)) misses C(15,7) = 6435).
+            binomial = np.float64(math.comb(n, i))
             basis = binomial * (x**i) * ((1 - x) ** (n - i))
-            result = result + coef * basis
+            terms.append(coef * basis)
 
-        return cast(TensorVar, result)
+        return balanced_sum(terms, pt.constant(0.0))
 
 
 # Registry of mathematical distributions

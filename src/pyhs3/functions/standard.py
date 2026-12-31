@@ -22,10 +22,11 @@ from pydantic import (
 )
 from pytensor.gradient import grad, jacobian
 from pytensor.graph.traversal import ancestors
+from pytensor.scalar import upcast
 from pytensor.tensor.shape import specify_shape
 from pytensor.tensor.variable import TensorConstant
 
-from pyhs3.base import DecayType, ResolutionModel, balanced_sum
+from pyhs3.base import DecayType, ResolutionModel, balanced_product, balanced_sum
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
@@ -166,25 +167,29 @@ class ProductFunction(Function):
 
         # Get list of factors using flattened parameter keys
         factor_values = self.get_parameter_list(context, "factors")
-        result = factor_values[0]
+        kept = [factor_values[0]]
+        # dtype of the product of the kept factors, as Mul would upcast it
+        result_dtype = kept[0].dtype
 
         for factor_value in factor_values[1:]:
             if (
                 is_scalar_multiplicative_identity(factor_value)
-                and factor_value.dtype == result.dtype
+                and factor_value.dtype == result_dtype
             ):
                 continue
 
             if (
-                is_scalar_multiplicative_identity(result)
-                and result.dtype == factor_value.dtype
+                len(kept) == 1
+                and is_scalar_multiplicative_identity(kept[0])
+                and result_dtype == factor_value.dtype
             ):
-                result = factor_value
+                kept = [factor_value]
                 continue
 
-            result = result * factor_value
+            kept.append(factor_value)
+            result_dtype = upcast(result_dtype, factor_value.dtype)
 
-        return result
+        return balanced_product(kept, kept[0])
 
 
 class GenericFunction(GenericExpressionMixin, Function):
@@ -827,15 +832,16 @@ class ProcessNormalizationFunction(Function):
             asym_terms.append(_asym_interpolation(theta, kappa_sum, kappa_diff))
         asymShift = balanced_sum(asym_terms, pt.constant(0.0))
 
-        # Apply exponential scaling: nominal * exp(symShift + asymShift)
-        result = result * pt.exp(symShift + asymShift)
-
-        # Multiply by additional factors
-        for factor_name in self.otherFactorList:
-            factor = context[factor_name]
-            result = result * factor
-
-        return cast(TensorVar, result)
+        return balanced_product(
+            [
+                result,
+                # Apply exponential scaling: nominal * exp(symShift + asymShift)
+                cast(TensorVar, pt.exp(symShift + asymShift)),
+                # Multiply by additional factors
+                *(context[factor_name] for factor_name in self.otherFactorList),
+            ],
+            result,
+        )
 
 
 class CMSAsymPowFunction(Function):
@@ -995,17 +1001,16 @@ class RooRecursiveFractionFunction(Function):
 
         if not self.recursive:
             # Simple normalization: a_0 / sum(all)
-            total = sum(coeffs)
+            total = balanced_sum(coeffs, coeffs[0])
             return cast(TensorVar, coeffs[0] / total)
 
         # Recursive fraction (ROOT RooRecursiveFraction::evaluate):
         #   f = a_0 * prod_{i>=1} (1 - a_i)
         # A single coefficient yields a_0 (empty product).
-        result: TensorVar = coeffs[0]
-        for coeff in coeffs[1:]:
-            result = cast(TensorVar, result * (1.0 - coeff))
-
-        return result
+        return balanced_product(
+            [coeffs[0], *(cast(TensorVar, 1.0 - coeff) for coeff in coeffs[1:])],
+            coeffs[0],
+        )
 
 
 class IntegralFunction(Function):

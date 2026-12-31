@@ -3357,6 +3357,15 @@ class TestChebychevDist:
     def test_is_registered(self):
         assert registered_distributions["chebychev_dist"] is ChebychevDist
 
+    def test_likelihood_terms_share_one_add(self):
+        """T_0 and every a_i T_i are direct inputs of one n-ary Add rather
+        than a left-deep chain."""
+        _, context = self._context([0.2, -0.1, 0.3, -0.05])
+        result = self._dist(4).likelihood(context)
+
+        assert result.owner is not None
+        assert len(result.owner.inputs) == 5
+
     @pytest.mark.parametrize(
         "coefficients",
         [[], [0.3], [0.5, 0.2], [-0.4, 0.3, 0.1], [0.2, -0.1, 0.3, -0.05]],

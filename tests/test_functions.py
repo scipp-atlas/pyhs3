@@ -25,6 +25,7 @@ from pytensor.tensor.rewriting.elemwise import (
 from scipy import stats
 
 from pyhs3 import Workspace
+from pyhs3.base import balanced_product
 from pyhs3.context import Context
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import WorkspaceValidationError
@@ -79,6 +80,34 @@ class TestFunction:
                 name="test_func",
                 type="test",
             )
+
+
+class TestBalancedProduct:
+    """``balanced_product``, the multiplicative sibling of ``balanced_sum``."""
+
+    def test_empty_returns_default(self):
+        default = pt.constant(1.0, dtype="float64")
+        assert balanced_product([], default) is default
+
+    def test_single_factor_is_returned_unwrapped(self):
+        x = pt.dscalar("x")
+        assert balanced_product([x], pt.constant(1.0)) is x
+
+    def test_many_factors_share_one_mul_with_a_hessian(self):
+        """All factors are direct inputs of one Mul, and, unlike ``pt.prod``,
+        the product has a second derivative."""
+        x = pt.dvector("x")
+        factors = [x[i] for i in range(4)]
+        result = balanced_product(factors, pt.constant(1.0))
+
+        assert result.owner is not None
+        assert len(result.owner.inputs) == len(factors)
+        hess = function([x], pt.hessian(result, x))
+        values = np.array([2.0, 3.0, 5.0, 7.0])
+        # d^2/dx_i dx_j prod(x) = prod(x) / (x_i x_j) off the diagonal, 0 on it.
+        expected = np.prod(values) / np.outer(values, values)
+        np.fill_diagonal(expected, 0.0)
+        np.testing.assert_allclose(hess(values), expected, rtol=1e-14)
 
 
 class TestProductFunction:
@@ -172,6 +201,22 @@ class TestProductFunction:
 
         f = function([value], result)
         assert f(np.float32(2.5)) == pytest.approx(2.5)
+
+    def test_product_function_uses_balanced_nary_mul(self):
+        """ProductFunction builds one n-ary Mul over all factors, not a
+        left-deep chain of binary multiplications (``((a*b)*c)*d`` has a
+        Mul node with only 2 inputs at its root).
+        """
+        factors = [f"factor_{i}" for i in range(5)]
+        func = ProductFunction(name="balanced_product", factors=factors)
+        context = {name: pt.dscalar(name) for name in factors}
+        result = func.expression(context)
+
+        assert result.owner is not None
+        assert len(result.owner.inputs) == len(factors)
+        values = [2.0, 3.0, 0.5, 1.5, -4.0]
+        f = function([context[name] for name in factors], result)
+        assert f(*values) == pytest.approx(np.prod(values), rel=1e-15)
 
     @pytest.mark.parametrize(
         ("factors", "values", "expected"),
@@ -1005,6 +1050,25 @@ class TestProcessNormalizationFunction:
         # Should return 1.0 (baseline in simplified implementation)
         assert np.isclose(f(), 1.0)
 
+    def test_process_normalization_other_factors_share_one_mul(self):
+        """The nominal, the exponential and every other factor are direct
+        inputs of one n-ary Mul rather than a left-deep chain."""
+        func = ProcessNormalizationFunction(
+            name="norm",
+            nominalValue=2.0,
+            thetaList=["theta"],
+            logKappa=[0.1],
+            otherFactorList=["f1", "f2", "f3"],
+        )
+        context = {name: pt.dscalar(name) for name in ["theta", "f1", "f2", "f3"]}
+        result = func.expression(context)
+
+        assert result.owner is not None
+        assert len(result.owner.inputs) == 5
+        f = function([context[name] for name in ["theta", "f1", "f2", "f3"]], result)
+        expected = 2.0 * np.exp(0.1 * 0.5) * 1.5 * 3.0 * 0.25
+        assert f(0.5, 1.5, 3.0, 0.25) == pytest.approx(expected, rel=1e-15)
+
     def test_process_normalization_float32_exact_nominal_keeps_float64(self):
         """A float32-exact nominalValue alone still yields a float64 result.
 
@@ -1370,6 +1434,20 @@ class TestPolynomialFunction:
         np.testing.assert_allclose(
             f(x_values), np.polynomial.polynomial.polyval(x_values, coefficients)
         )
+
+    def test_terms_share_one_add(self):
+        """The terms a_i x^i are direct inputs of one n-ary Add rather than a
+        left-deep chain."""
+        func = PolynomialFunction(
+            name="poly", x="x", coefficients=["a0", "a1", "a2", "a3"]
+        )
+        context = {"x": pt.dvector("x")} | {
+            f"a{i}": pt.dscalar(f"a{i}") for i in range(4)
+        }
+        result = func.expression(context)
+
+        assert result.owner is not None
+        assert len(result.owner.inputs) == 4
 
     def test_numeric_coefficients(self):
         """Coefficients may be numbers as well as names."""
@@ -1949,6 +2027,22 @@ class TestRooRecursiveFractionFunction:
         # Should return some finite value
         assert np.isfinite(result_val)
         assert result_val >= 0.0
+
+    @pytest.mark.parametrize("recursive", [True, False])
+    def test_recursive_fraction_is_not_a_left_deep_chain(self, recursive):
+        """The recursive product a_0 prod(1 - a_i) is one n-ary Mul and the
+        non-recursive denominator sum(a_i) one n-ary Add."""
+        names = ["a", "b", "c", "d"]
+        func = RooRecursiveFractionFunction(
+            name="fraction", list=names, recursive=recursive
+        )
+        context = {name: pt.dscalar(name) for name in names}
+        result = func.expression(context)
+
+        # Non-recursive: a / sum, so the n-ary node is the denominator.
+        node = result if recursive else result.owner.inputs[1]
+        assert node.owner is not None
+        assert len(node.owner.inputs) == len(names)
 
     def test_recursive_fraction_zero_coefficients(self):
         """Test RooRecursiveFractionFunction with zero values."""

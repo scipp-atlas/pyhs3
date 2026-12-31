@@ -268,7 +268,11 @@ class Distribution(Evaluable, ABC):
 
         Bounds come from the observable domain of ``x`` in the context, for
         a distribution whose density is defined through the domain of its
-        variable ``x`` (e.g. ``uniform_dist``, ``chebychev_dist``).
+        variable ``x`` (e.g. ``uniform_dist``, ``chebychev_dist``).  An ``x``
+        with no data axis takes its range from
+        :attr:`~pyhs3.context.Context.normalization_ranges`, filled from the
+        domains of the analysis (HS3 v0.3 section 2.1, "Normalization range");
+        a data axis takes precedence.
 
         Args:
             context: Mapping of names to pytensor variables (includes observables).
@@ -282,10 +286,12 @@ class Distribution(Evaluable, ABC):
         name = self._parameters["x"]
         bounds = context.observables.get(name)
         if bounds is None:
+            bounds = context.normalization_ranges.get(name)
+        if bounds is None:
             msg = (
                 f"{self.type} {self.name!r} requires domain/observable bounds "
                 f"for {name!r}, but none were found in the context. "
-                f"Provide the observable range via the model's domain "
+                f"Provide the range via a data axis or the analysis domain "
                 f"(e.g. observables={{{name!r}: (lower, upper)}})."
             )
             raise ValueError(msg)

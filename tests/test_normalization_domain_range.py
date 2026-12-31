@@ -21,7 +21,7 @@ from scipy import stats
 
 from pyhs3 import Workspace
 from pyhs3.context import Context
-from pyhs3.distributions import GaussianDist
+from pyhs3.distributions import ChebychevDist, GaussianDist, UniformDist
 
 
 def _workspace(
@@ -351,3 +351,159 @@ class TestScalarVariateRangeNormalization:
             _truncnorm_logpdf(0.3, 0.1, -0.5, 1.5, sigma=0.8),
             rtol=1e-12,
         )
+
+
+def _domain_bounds_workspace(aux: dict[str, Any], x_axis: dict[str, Any]) -> Workspace:
+    """A Gaussian channel in ``x_obs`` with the auxiliary distribution ``aux`` of ``x``.
+
+    ``x`` has no data axis; its axis in the analysis domain is ``x_axis``.
+    """
+    axes = [{"name": "mean", "min": -10.0, "max": 10.0}, {"name": "x", **x_axis}]
+    return Workspace(
+        metadata={"hs3_version": "0.3"},
+        distributions=[
+            {
+                "name": "gauss1",
+                "type": "gaussian_dist",
+                "x": "x_obs",
+                "mean": "mean",
+                "sigma": 1.0,
+            },
+            aux,
+        ],
+        domains=[{"name": "main", "type": "product_domain", "axes": axes}],
+        data=[
+            {
+                "name": "data1",
+                "type": "unbinned",
+                "axes": [{"name": "x_obs", "min": -10.0, "max": 10.0}],
+                "entries": [[1.0], [2.0]],
+            }
+        ],
+        likelihoods=[
+            {
+                "name": "L",
+                "distributions": ["gauss1"],
+                "data": ["data1"],
+                "aux_distributions": [aux["name"]],
+            }
+        ],
+        analyses=[{"name": "A", "likelihood": "L", "domains": ["main"], "init": "p"}],
+        parameter_points=[
+            {
+                "name": "p",
+                "parameters": [
+                    {"name": "mean", "value": 2.0},
+                    {"name": "x", "value": 3.0},
+                ],
+            }
+        ],
+    )
+
+
+_CHEBYCHEV_AUX = {
+    "name": "aux",
+    "type": "chebychev_dist",
+    "x": "x",
+    "coefficients": [0.3],
+}
+_UNIFORM_AUX = {"name": "aux", "type": "uniform_dist", "x": "x"}
+
+
+def _chebychev_pdf(x: float, lower: float, upper: float, a1: float) -> float:
+    r"""Normalized :math:`1 + a_1 T_1(z)` on ``[lower, upper]``.
+
+    :math:`T_1(z) = z` is odd on :math:`[-1, 1]`, so the integral is the
+    width of the range.
+    """
+    z = 2.0 * (x - lower) / (upper - lower) - 1.0
+    return (1.0 + a1 * z) / (upper - lower)
+
+
+class TestDomainBoundsChebychevUniformIssue562:
+    """chebychev_dist and uniform_dist take x's bounds from the analysis domain.
+
+    An auxiliary distribution's variate has no data axis, so its range
+    comes from the analysis domain (HS3 v0.3 section 2.1, "Normalization
+    range"). A data axis keeps precedence.
+    """
+
+    @pytest.mark.parametrize("x", [2.5, 3.0, 6.9])
+    def test_chebychev_bounds_from_domain(self, x):
+        """z maps [2, 7] onto [-1, 1] and the series is normalized over [2, 7]."""
+        model = _domain_bounds_workspace(
+            _CHEBYCHEV_AUX, {"min": 2.0, "max": 7.0}
+        ).model("A", progress=False)
+        got = model.pdf_unsafe("aux", x=x)
+        np.testing.assert_allclose(got, _chebychev_pdf(x, 2.0, 7.0, 0.3), rtol=1e-10)
+
+    @pytest.mark.parametrize("x", [2.5, 3.0, 6.9])
+    def test_uniform_bounds_from_domain(self, x):
+        """The uniform density over [2, 7] is 1/5."""
+        model = _domain_bounds_workspace(_UNIFORM_AUX, {"min": 2.0, "max": 7.0}).model(
+            "A", progress=False
+        )
+        got = model.pdf_unsafe("aux", x=x)
+        np.testing.assert_allclose(got, 1.0 / 5.0, rtol=1e-10)
+
+    def test_chebychev_log_prob_includes_aux_term(self):
+        """log_prob adds the Chebychev log-density of x over [2, 7] to the channel term."""
+        model = _domain_bounds_workspace(
+            _CHEBYCHEV_AUX, {"min": 2.0, "max": 7.0}
+        ).model("A", progress=False)
+        inputs = list(explicit_graph_inputs([model.log_prob]))
+        values = {"mean": 2.0, "x": 3.0, "x_obs": np.array([1.0, 2.0])}
+        got = pytensor.function(inputs, model.log_prob)(
+            *(values[var.name] for var in inputs)
+        )
+        expected = (
+            stats.norm.logpdf([1.0, 2.0], loc=2.0).sum()
+            - np.log(stats.norm.cdf(10.0, loc=2.0) - stats.norm.cdf(-10.0, loc=2.0)) * 2
+            + np.log(_chebychev_pdf(3.0, 2.0, 7.0, 0.3))
+        )
+        np.testing.assert_allclose(got, expected, rtol=1e-10)
+
+    @pytest.mark.parametrize(
+        ("dist", "expected"),
+        [
+            (
+                ChebychevDist(name="c", x="x", coefficients=["a1"]),
+                _chebychev_pdf(1.0, -10.0, 10.0, 0.3),
+            ),
+            (UniformDist(name="u", x="x"), 1.0 / 20.0),
+        ],
+        ids=["chebychev_dist", "uniform_dist"],
+    )
+    def test_data_axis_takes_precedence(self, dist, expected):
+        """With a data axis [-10, 10] and a range [2, 7] for x, x uses the data axis.
+
+        A workspace never gives both (its domain ranges leave out the data
+        axes, and an analysis refuses a domain axis that disagrees with a
+        data axis), so the context is built by hand.
+        """
+        leaf = pt.dvector("x")
+        context = Context(
+            parameters={"x": leaf, "a1": pt.constant(0.3, dtype="float64")},
+            observables={
+                "x": (
+                    pt.constant(-10.0, dtype="float64"),
+                    pt.constant(10.0, dtype="float64"),
+                )
+            },
+            normalization_ranges={
+                "x": (
+                    pt.constant(2.0, dtype="float64"),
+                    pt.constant(7.0, dtype="float64"),
+                )
+            },
+        )
+        fn = pytensor.function([leaf], dist.expression(context))
+        np.testing.assert_allclose(fn(np.array([1.0])), [expected], rtol=1e-10)
+
+    @pytest.mark.parametrize("aux", [_CHEBYCHEV_AUX, _UNIFORM_AUX])
+    @pytest.mark.parametrize("x_axis", [{}, {"value": 3.0}])
+    def test_no_range_raises(self, aux, x_axis):
+        """Neither a data axis nor a domain range for x leaves no bounds."""
+        workspace = _domain_bounds_workspace(aux, x_axis)
+        with pytest.raises(ValueError, match="requires domain/observable bounds"):
+            workspace.model("A", progress=False)

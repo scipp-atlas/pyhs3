@@ -181,6 +181,7 @@ HistFactory
    modifiers.HistoSysModifier
    modifiers.ShapeFactorModifier
    modifiers.StatErrorModifier
+   modifiers.CustomModifier
    modifiers.NormSysData
    modifiers.HistoSysData
    modifiers.HistoSysDataContents

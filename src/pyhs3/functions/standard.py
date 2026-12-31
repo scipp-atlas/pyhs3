@@ -1261,6 +1261,16 @@ class GaussModelFunction(Function, ResolutionModel):
             pt.exp(-0.5 * ((x - mean) / sigma) ** 2) / (sigma * np.sqrt(2.0 * np.pi)),
         )
 
+    def log_density_expression(self, context: Context) -> TensorVar:
+        """The log of the Gaussian density of ``x``, with the shape of ``x``."""
+        x = context[self._parameters["x"]]
+        mean = context[self._parameters["mean"]]
+        sigma = context[self._parameters["sigma"]]
+        return cast(
+            TensorVar,
+            -0.5 * ((x - mean) / sigma) ** 2 - pt.log(sigma * np.sqrt(2.0 * np.pi)),
+        )
+
     @staticmethod
     def _log_single_sided(u: TensorVar, sigma: TensorVar, tau: TensorVar) -> TensorVar:
         r"""

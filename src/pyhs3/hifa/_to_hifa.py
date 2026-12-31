@@ -29,6 +29,7 @@ from pyhs3.distributions.composite import ArrayDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
+    CustomModifier,
     HistoSysModifier,
     Modifier,
     NormFactorModifier,
@@ -536,9 +537,17 @@ def _convert_modifier(
     Raises:
         ValueError: For a ``normfactor`` naming a constraint, a
             ``normsys``/``histosys`` not constrained by Gauss(0 | alpha, 1),
-            or a ``shapefactor`` with constraints other than pyhf's Gauss or
-            Poisson.
+            a ``shapefactor`` with constraints other than pyhf's Gauss or
+            Poisson, or a ``custom`` modifier, which pyhf has no type for.
     """
+    # The workspace's content, not an argument's type, is what pyhf cannot
+    # express (TRY004).
+    if isinstance(modifier, CustomModifier):
+        msg = (
+            f"custom modifier {modifier.label} in channel '{channel}' scales its "
+            "sample by a function, which no pyhf modifier type can express"
+        )
+        raise ValueError(msg)  # noqa: TRY004
     if isinstance(modifier, NormFactorModifier):
         if lumi and modifier.parameter == "lumi":
             registry.add_scalar("lumi", "lumi")

@@ -141,23 +141,25 @@ class Context:
         self._views[key] = view
 
     def add_log_density(self, key: str, log_value: TensorVar) -> None:
-        """Register the log-space tensor of the distribution ``key`` in place.
+        """Register the log-space tensor of the distribution or function ``key`` in place.
 
         The model builder records each built distribution's log-space
         expression here alongside its probability-space value
         (``context[key]``, which is ``pt.exp`` of it), so that composite
         distributions can combine their components in log space via
-        :meth:`log_density`.
+        :meth:`log_density`.  It records a function's
+        :meth:`~pyhs3.functions.Function.log_density_expression` the same
+        way, for a function that stands in for a density.
 
         Args:
-            key: Distribution name.
-            log_value: Log-space tensor of that distribution, with the same
+            key: Distribution or function name.
+            log_value: Log-space tensor of that entity, with the same
                 shape as ``context[key]``.
         """
         self._log_densities[key] = log_value
 
     def log_density(self, key: str) -> TensorVar:
-        """Log-space tensor of the distribution ``key``.
+        """Log-space tensor of the distribution or function ``key``.
 
         Returns the tensor registered with :meth:`add_log_density`.  A name
         without one (e.g. a context assembled by hand rather than by the
@@ -165,7 +167,7 @@ class Context:
         value wherever ``context[key]`` does not underflow to 0.0.
 
         Args:
-            key: Distribution name.
+            key: Distribution or function name.
 
         Returns:
             TensorVar: The log-space tensor.

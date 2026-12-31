@@ -6,6 +6,8 @@ Test coverage for all modifier types: their parameters and how they apply.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import numpy as np
 import pyhf.interpolators
 import pytensor.tensor as pt
@@ -16,6 +18,7 @@ from pytensor import function as pytensor_function
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
+    CustomModifier,
     HistoSysData,
     HistoSysDataContents,
     HistoSysModifier,
@@ -632,3 +635,47 @@ class TestOptionalModifierNames:
             ValidationError, match="normsys modifier on 'alpha_lumi' has 2 constraints"
         ):
             Modifiers.model_validate([spec])
+
+
+class TestCustomModifier:
+    """HS3 v0.3's ``custom`` modifier scales a sample by a function's value.
+
+    "A ``custom`` modifier is a multiplicative modifier that scales the sample
+    with the value of an arbitrary function f defined in the top-level
+    component ``functions``. The ``name`` of the modifier is the name of f.
+    [...] Its parameters are the parameters of f; the components
+    ``parameters``, ``data`` and ``constraints`` are not used for this type."
+    https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/3.3_histfactory.md
+    """
+
+    SPEC: ClassVar[dict[str, str]] = {"name": "mu_scaled", "type": "custom"}
+
+    def test_loads_and_dumps_back(self):
+        (modifier,) = Modifiers.model_validate([self.SPEC])
+        assert isinstance(modifier, CustomModifier)
+        assert modifier.is_multiplicative
+        assert modifier.model_dump() == self.SPEC
+
+    def test_depends_on_its_function(self):
+        assert CustomModifier(name="mu_scaled").dependencies == {"mu_scaled"}
+
+    def test_scales_the_rates_by_the_function(self):
+        modifier = CustomModifier(name="mu_scaled")
+        context = Context({"mu_scaled": pt.constant(1.5)})
+        rates = pt.constant([10.0, 20.0, 30.0])  # (B,) = (3,)
+        np.testing.assert_allclose(
+            modifier.apply(context, rates).eval(), [15.0, 30.0, 45.0]
+        )
+
+    def test_needs_a_name(self):
+        with pytest.raises(ValidationError, match="name"):
+            Modifiers.model_validate([{"type": "custom"}])
+
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [("parameters", ["mu"]), ("constraints", [None]), ("data", {}), ("x", 1)],
+    )
+    def test_unused_key_is_rejected(self, key, value):
+        """A key the spec gives no meaning for this type is an error, not ignored."""
+        with pytest.raises(ValidationError, match=key):
+            Modifiers.model_validate([{**self.SPEC, key: value}])

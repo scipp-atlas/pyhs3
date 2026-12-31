@@ -41,6 +41,7 @@ ExponentialDist = basic.ExponentialDist
 LogNormalDist = basic.LogNormalDist
 GenNormalDist = basic.GenNormalDist
 LandauDist = basic.LandauDist
+MultivariateNormalDist = basic.MultivariateNormalDist
 
 # Composite distributions
 MixtureDist = composite.MixtureDist
@@ -111,6 +112,7 @@ __all__ = [
     "LogProbTerms",
     "MixtureDist",
     "MixtureModel",
+    "MultivariateNormalDist",
     "NormalDist",
     "PoissonContinuousDist",
     "PoissonDist",

@@ -127,6 +127,7 @@ Distributions
    LogNormalDist
    GenNormalDist
    LandauDist
+   MultivariateNormalDist
    MixtureDist
    MixtureModel
    ProductDist

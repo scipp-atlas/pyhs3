@@ -332,9 +332,7 @@ class TestCompiledNLLModelMode:
 class TestCompiledNLLErrors:
     def test_batched_free_parameter_is_rejected(self):
         ws = _workspace()
-        ws.parameter_points["init"]["mu"].kind = pt.vector
-        with pytest.warns(UserWarning, match="kind override vector"):
-            model = ws.model("A", progress=False)
+        model = ws.model("A", vectorize=["mu"], progress=False)
         with pytest.raises(ValueError, match="mu"):
             model.compile_nll()
 

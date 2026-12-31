@@ -38,7 +38,11 @@ from pyhs3._nll_build import (
     use_xla_cache,
 )
 from pyhs3._version import version as pyhs3_version
-from pyhs3.nll_graph import SPLIT_WIDE_ELEMWISE, on_parameter_vector
+from pyhs3.nll_graph import (
+    SPLIT_WIDE_ELEMWISE,
+    SPLIT_WIDE_MAKE_VECTOR,
+    on_parameter_vector,
+)
 from pyhs3.typing.aliases import TensorVar
 
 try:  # JAX is an optional dependency, needed only for backend="jax".
@@ -87,6 +91,8 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
       them.  With those excluded it has no effect on evaluation, and its
       cost grows faster than linearly with the number of parameters read
       as separate scalars.
+    - A remaining ``MakeVector`` with more than 128 inputs is split into
+      shorter vectors to keep the generated C within Clang's nesting limit.
     - An elementwise sum or product of more than eight inputs is split into
       a tree of narrower ones.  The C compiler builds one module per number
       of inputs, so a likelihood summing hundreds of terms would otherwise
@@ -110,7 +116,9 @@ def default_nll_mode(*, fuse: bool = False) -> Mode:
         mode.register(
             # After the canonicalization and fusion rewrites, which would
             # merge the tree back into one wide node.
-            (in2out(SPLIT_WIDE_ELEMWISE, name="split_wide_elemwise"), 99)
+            # Separate walks keep the compiled mode pickleable.
+            (in2out(SPLIT_WIDE_ELEMWISE, name="split_wide_elemwise"), 99),
+            (in2out(SPLIT_WIDE_MAKE_VECTOR, name="split_wide_make_vector"), 99),
         ),
     )
 

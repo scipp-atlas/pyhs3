@@ -8,6 +8,7 @@ and Functions implementations.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, ClassVar
 
 import numpy as np
@@ -2626,17 +2627,93 @@ class TestIntegralFunction:
             function([mean], result)(-2.0), cdf(0.0) - cdf(-10.0)
         )
 
-    def test_scalar_parameter_without_a_domain_raises(self):
-        """A variable that is not an observable has no range without a domain."""
+    def test_scalar_parameter_over_its_normalization_range(self):
+        """Without a domain, a non-observable takes the analysis domain's range.
+
+        ``Context.normalization_ranges`` carries the axis of x_prime in the
+        analysis domain, here [-10, 0].
+        """
+        x_prime = pt.scalar("x_prime")
+        mean = pt.scalar("mean")
+        context = Context(
+            parameters={"x_prime": x_prime, "mean": mean},
+            normalization_ranges={
+                "x_prime": (pt.constant(-10.0), pt.constant(0.0)),
+            },
+        )
+        context.add_parameter("gx_cdf", _gaussian_density(x_prime, mean, 3.0))
+        func = IntegralFunction(
+            name="gx_cdf_Int", integrand="gx_cdf", variables=["x_prime"]
+        )
+        result = func.expression(context)
+        assert result.ndim == 0
+
+        cdf = stats.norm(-2.0, 3.0).cdf
+        np.testing.assert_allclose(
+            function([mean], result)(-2.0), cdf(0.0) - cdf(-10.0)
+        )
+
+    def test_observable_bounds_take_precedence(self):
+        """A data axis wins over a normalization range for the same name.
+
+        A workspace cannot express this: the analysis rejects a domain axis
+        that disagrees with a data axis.
+        """
+        mean = pt.scalar("mean")
+        x = pt.vector("x")
+        context = Context(
+            parameters={"x": x, "mean": mean},
+            observables={"x": (pt.constant(-1.0), pt.constant(2.0))},
+            views={"x": x[:, None]},
+            normalization_ranges={"x": (pt.constant(-5.0), pt.constant(5.0))},
+        )
+        context.add_parameter("gx", _gaussian_density(context["x"], mean, 1.5))
+        result = IntegralFunction(**self.FULL_RANGE).expression(context)
+        expected = stats.norm.cdf(2.0, 0.5, 1.5) - stats.norm.cdf(-1.0, 0.5, 1.5)
+        np.testing.assert_allclose(function([mean], result)(0.5), [expected])
+
+    def test_normalization_of_a_parameter_over_its_normalization_range(self):
+        """The full range of a non-observable is its normalization range."""
+        s = pt.scalar("s")
+        context = Context(
+            parameters={"s": s},
+            normalization_ranges={"s": (pt.constant(0.0), pt.constant(2.0))},
+        )
+        context.add_parameter("f", s**2)
+        domain = ProductDomain(name="d", axes=[{"name": "s", "min": 0.0, "max": 1.0}])
+        func = IntegralFunction(
+            name="f_Int_s",
+            integrand="f",
+            variables=["s"],
+            domain=domain,
+            normalization=["s"],
+        )
+        # (1/3) / (8/3)
+        np.testing.assert_allclose(function([], func.expression(context))(), 1 / 8)
+
+    def test_open_normalization_range_raises(self):
+        """Quadrature needs a finite range, so a half-open domain axis raises."""
+        s = pt.scalar("s")
+        context = Context(
+            parameters={"s": s},
+            normalization_ranges={"s": (pt.constant(0.0), pt.constant(np.inf))},
+        )
+        context.add_parameter("f", s**2)
+        func = IntegralFunction(name="f_Int_s", integrand="f", variables=["s"])
+        with pytest.raises(ValueError, match=r"f_Int_s.*no finite range.*'s'"):
+            func.expression(context)
+
+    def test_scalar_parameter_without_a_range_raises(self):
+        """A non-observable without a domain axis has no range."""
         s = pt.scalar("s")
         context = Context(parameters={"s": s})
         context.add_parameter("f", s**2)
         func = IntegralFunction(name="f_Int_s", integrand="f", variables=["s"])
-        with pytest.raises(NotImplementedError, match=r"f_Int_s.*'s'.*domain"):
+        with pytest.raises(ValueError, match=r"f_Int_s.*'s'.*no data axis.*domain"):
             func.expression(context)
 
-    def test_normalization_of_a_parameter_raises(self):
-        """The full range of a variable that is not an observable is unknown."""
+    def test_normalization_of_a_parameter_without_a_range_raises(self):
+        """The full range of a non-observable without a domain axis is unknown."""
         s = pt.scalar("s")
         context = Context(parameters={"s": s})
         context.add_parameter("f", s**2)
@@ -2648,7 +2725,7 @@ class TestIntegralFunction:
             domain=domain,
             normalization=["s"],
         )
-        with pytest.raises(NotImplementedError, match=r"f_Int_s.*'s'.*full range"):
+        with pytest.raises(ValueError, match=r"f_Int_s.*'s'.*no data axis.*domain"):
             func.expression(context)
 
     def test_batched_parameter_raises(self):
@@ -2802,7 +2879,10 @@ class TestIntegralFunctionWorkspace:
         document["functions"][0]["domain"] = "nowhere"
         with pytest.raises(
             WorkspaceValidationError,
-            match="Function 'gx_Int_x_signal_Norm_x' references unknown domain 'nowhere'",
+            match=re.escape(
+                "functions['gx_Int_x_signal_Norm_x'] (integral): references "
+                "unknown domain 'nowhere'"
+            ),
         ):
             Workspace(**document)
 
@@ -2826,6 +2906,77 @@ class TestIntegralFunctionWorkspace:
             cdf = stats.norm(mean, 3.0).cdf
             expected = (cdf(5.0) - cdf(-5.0)) / (cdf(10.0) - cdf(-10.0))
             np.testing.assert_allclose(evaluate(mean, 3.0), [expected], rtol=1e-12)
+
+
+class TestIntegralFunctionAnalysisRangeIssue556:
+    """An integral over a non-observable takes its full range from the analysis domain.
+
+    The channel's mean is ``I``, the integral of ``s**2`` over ``s``, which has
+    no data axis; the analysis domain gives ``s`` the range [1, 2].
+    """
+
+    @staticmethod
+    def workspace(s_axis: dict[str, Any] | None) -> Workspace:
+        """The analysis ``A``, with the axis ``s_axis`` of ``s`` in its domain.
+
+        Without an axis, ``s`` is const, which satisfies HS3 section 2.7.
+        """
+        axes = [{"name": "sigma", "min": 0.1, "max": 10.0}]
+        if s_axis is not None:
+            axes.append({"name": "s", **s_axis})
+        return Workspace(
+            metadata={"hs3_version": "0.3"},
+            distributions=[
+                {
+                    "name": "g",
+                    "type": "gaussian_dist",
+                    "x": "x_obs",
+                    "mean": "I",
+                    "sigma": "sigma",
+                }
+            ],
+            functions=[
+                {"name": "f", "type": "generic", "expression": "s*s"},
+                {"name": "I", "type": "integral", "integrand": "f", "variables": ["s"]},
+            ],
+            domains=[{"name": "main", "type": "product_domain", "axes": axes}],
+            data=[
+                {
+                    "name": "data1",
+                    "type": "unbinned",
+                    "axes": [{"name": "x_obs", "min": -10.0, "max": 10.0}],
+                    "entries": [[1.0], [2.0]],
+                }
+            ],
+            likelihoods=[{"name": "L", "distributions": ["g"], "data": ["data1"]}],
+            analyses=[
+                {"name": "A", "likelihood": "L", "domains": ["main"], "init": "p"}
+            ],
+            parameter_points=[
+                {
+                    "name": "p",
+                    "parameters": [
+                        {"name": "sigma", "value": 1.0},
+                        {"name": "s", "value": 1.5, "const": s_axis is None},
+                    ],
+                }
+            ],
+        )
+
+    def test_range_from_the_analysis_domain(self):
+        model = self.workspace({"min": 1.0, "max": 2.0}).model(
+            "A", progress=False, mode="FAST_COMPILE"
+        )
+        integral = model.functions["I"]
+        evaluate = function([model.parameters["s"]], integral, on_unused_input="ignore")
+        # The integral does not depend on the value of s, only on its range.
+        np.testing.assert_allclose(evaluate(1.5), 7.0 / 3.0, rtol=1e-12)
+        np.testing.assert_allclose(evaluate(0.0), 7.0 / 3.0, rtol=1e-12)
+
+    def test_no_domain_axis_raises(self):
+        ws = self.workspace(None)
+        with pytest.raises(ValueError, match=r"Integral 'I'.*'s'.*no data axis"):
+            ws.model("A", progress=False, mode="FAST_COMPILE")
 
 
 class TestDerivativeFunction:

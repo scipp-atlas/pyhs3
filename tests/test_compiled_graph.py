@@ -20,11 +20,11 @@ import pyhs3
 NBINS = 200
 
 
-def wide_channel_model() -> pyhs3.Model:
-    """One channel of ``NBINS`` bins: a free ``mu`` and one staterror per bin.
+def wide_channel_model(modifier: str = "staterror") -> pyhs3.Model:
+    """One channel of ``NBINS`` bins: a free ``mu`` and one nuisance parameter per bin.
 
-    The channel stacks its ``NBINS + 1`` parameters, more than one row of
-    the kernel's stacks, and the likelihood sums ``NBINS`` constraint terms.
+    The channel stacks its ``NBINS + 1`` parameters and the likelihood
+    sums ``NBINS`` constraint terms.
     """
     spec = {
         "channels": [
@@ -38,7 +38,7 @@ def wide_channel_model() -> pyhs3.Model:
                             {"name": "mu", "type": "normfactor", "data": None},
                             {
                                 "name": "stat",
-                                "type": "staterror",
+                                "type": modifier,
                                 "data": [5.0] * NBINS,
                             },
                         ],
@@ -83,6 +83,11 @@ class TestParameterVector:
         """Each stack of parameters is one gather from the parameter vector,
         and the gradient is taken with respect to that vector, so no
         MakeVector of parameters is left to compile."""
+        assert parameter_stacks(nll) == []
+
+    def test_shapesys_means_are_vectorized(self):
+        """A shapesys mean is gamma * tau per bin. Compile one vector product."""
+        nll = wide_channel_model("shapesys").compile_nll()
         assert parameter_stacks(nll) == []
 
     def test_fixed_parameters_are_gathered_too(self, model):

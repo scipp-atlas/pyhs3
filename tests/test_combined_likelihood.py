@@ -11,6 +11,8 @@ and https://github.com/hep-statistics-serialization-standard/hep-statistics-seri
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytensor
 import pytest
@@ -785,18 +787,27 @@ class TestSelectionKeys:
         spec["domains"].pop()
         _rejects(
             spec,
-            "column 'channel' of combined_dist 'model' is declared by no categorical axis",
+            re.escape(
+                "distributions['model'] (combined_dist): the column 'channel' is "
+                "declared by no categorical axis"
+            ),
         )
 
     def test_rejects_a_column_of_combined_data_no_domain_declares(self):
         spec = _base()
         _datum(spec, "obs")["columns"] = ["region"]
-        _rejects(spec, "column 'region' of combined data 'obs' is declared by no")
+        _rejects(
+            spec,
+            re.escape("data['obs'] (combined): the column 'region' is declared by no"),
+        )
 
     def test_rejects_a_label_outside_the_categories(self):
         spec = _base()
         _datum(spec, "obs")["components"][1]["key"] = ["XR"]
-        _rejects(spec, r"key \['XR'\] of combined data 'obs': 'XR' is not one of")
+        _rejects(
+            spec,
+            re.escape("data['obs'] (combined): in the key ['XR'], 'XR' is not one of"),
+        )
 
     def test_rejects_domains_that_disagree_on_the_categories(self):
         spec = _base()
@@ -808,20 +819,31 @@ class TestSelectionKeys:
             }
         )
         _rejects(
-            spec, "declare the categorical axis 'channel' with different categories"
+            spec,
+            re.escape(
+                "domains['more_labels'] (product_domain): declares the categorical "
+                "axis 'channel' with categories other than domains["
+            ),
         )
 
     def test_rejects_an_unknown_component_distribution(self):
         spec = _base()
         _distribution(spec, "model")["components"][2]["dist"] = "missing"
         _rejects(
-            spec, "combined_dist 'model' references unknown distribution 'missing'"
+            spec,
+            re.escape(
+                "distributions['model'] (combined_dist): references unknown "
+                "distribution 'missing'"
+            ),
         )
 
     def test_rejects_an_unknown_sub_data_set(self):
         spec = _base()
         _datum(spec, "obs")["components"][1]["dataset"] = "missing"
-        _rejects(spec, "combined data 'obs' references unknown data 'missing'")
+        _rejects(
+            spec,
+            re.escape("data['obs'] (combined): references unknown data 'missing'"),
+        )
 
 
 class TestPairing:
@@ -900,7 +922,12 @@ class TestPairing:
     def test_rejects_combined_dist_as_aux_distribution(self):
         spec = _base()
         spec["likelihoods"][1]["aux_distributions"] = ["model"]
-        _rejects(spec, "combined_dist 'model' is listed in aux_distributions")
+        _rejects(
+            spec,
+            re.escape(
+                "distributions['model'] (combined_dist) is listed in aux_distributions"
+            ),
+        )
 
     def test_pure_model_may_list_a_combined_dist(self):
         spec = _base()
@@ -960,7 +987,10 @@ class TestGlobalNamespace:
         spec["likelihoods"][0]["data"] = ["model"]
         with pytest.raises(
             WorkspaceValidationError,
-            match="'model' is defined 2 times: as distribution 'model' and as data 'model'",
+            match=re.escape(
+                "'model' is defined 2 times: as distributions['model'] "
+                "(combined_dist) and as data['model'] (combined)"
+            ),
         ):
             Workspace(**spec)
 

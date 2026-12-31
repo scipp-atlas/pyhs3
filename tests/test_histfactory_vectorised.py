@@ -22,7 +22,6 @@ from pytensor.graph.traversal import applys_between, explicit_graph_inputs
 from pytensor.tensor.subtensor import AdvancedIncSubtensor
 
 import pyhs3
-from pyhs3.base import stack_scalars
 from pyhs3.compiled import default_nll_mode
 from pyhs3.context import Context
 from pyhs3.distributions import HistFactoryDistChannel
@@ -189,14 +188,6 @@ class TestKernelHelpers:
         index = rng.integers(0, 10, size=(5, width))
         got = row_products(pt.as_tensor_variable(table), index).eval()
         np.testing.assert_allclose(got, np.prod(table[index], axis=1), rtol=1e-15)
-
-    @pytest.mark.parametrize("n", [1, 128, 129, 300])
-    def test_stack_scalars(self, n):
-        scalars = [pt.dscalar(f"x{i}") for i in range(n)]
-        values = np.arange(n, dtype=float)
-        stacked = stack_scalars(scalars)
-        fn = pytensor.function(scalars, stacked, mode=default_nll_mode())
-        np.testing.assert_array_equal(fn(*values), values)
 
     def test_channel_with_hundreds_of_parameters_compiles_with_the_c_backend(self):
         """The kernel gathers 300 parameters; one MakeVector of them would

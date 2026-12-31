@@ -16,7 +16,6 @@ import pytensor.tensor as pt
 from pytensor.compile.maker import function
 from pytensor.compile.mode import Mode
 from pytensor.configdefaults import config
-from pytensor.graph.basic import Variable
 from pytensor.graph.traversal import ancestors, applys_between, explicit_graph_inputs
 from pytensor.tensor.variable import TensorConstant
 from rich.progress import (
@@ -50,6 +49,7 @@ from pyhs3.graph_viz import (
     render_graph,
 )
 from pyhs3.networks import Family, build_dependency_graph, plan_families
+from pyhs3.nll_graph import vectorize_stacks
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.tensorutils import (
     ensure_array,
@@ -144,13 +144,6 @@ class Model:
     equals the sum of their terms.  A channel adds no
     constraint term: HS3 v0.3 has the likelihood list the constraint
     distributions its modifiers name, e.g. in ``aux_distributions``.
-
-    **Constraint terms.** ``log_prob`` sums the auxiliary distributions of
-    one :attr:`~pyhs3.distributions.Distribution.elementwise` type whose
-    inputs are all scalars as one term, from a single evaluation on their
-    stacked inputs (see
-    :meth:`~pyhs3.distributions.Distribution.stacked_log_likelihood`); it
-    equals the sum of their ``self.log_distributions`` entries.
 
     HS3 Reference:
         Models are computational representations of :external+hs3:ref:`HS3 workspaces <hs3.file-format>`.
@@ -263,6 +256,10 @@ class Model:
         # and does not underflow to -inf.
         self.log_distributions: dict[str, TensorVar] = {}
         self._likelihood = likelihood
+        auxiliary = likelihood.aux_distributions if likelihood is not None else None
+        self._aux_names = {
+            aux if isinstance(aux, str) else aux.name for aux in auxiliary or []
+        }
         # Views used internally for broadcasting: leaf[:, None] for observables,
         # leaf[None, :] for non-observable vector overrides.  Distributions see
         # these via Context; model.parameters[name] always holds the leaf.
@@ -1222,43 +1219,20 @@ class Model:
         # take values from the parameter point or fixed axes, never from data
         # (see Workspace._check_aux_distributions_use_no_data).  They broadcast
         # onto the parameter-scan axis when non-scalar params are present.
-        # Terms of one elementwise type whose inputs are all scalars (see
-        # Distribution.stackable) are summed from one evaluation on stacks of
-        # their inputs, so that the graph holds one Gaussian, one Poisson, ...
-        # evaluation rather than one per constraint.
-        aux_names = [
-            aux if isinstance(aux, str) else aux.name
-            for aux in self._likelihood.aux_distributions or []
-        ]
-        stacks: dict[type[Distribution], list[Distribution]] = {}
-        for aux_name in aux_names:
-            dist = self._distribution_objects[aux_name]
+        # Stack the existing log densities by type. The rewrite below can
+        # then batch common operations all the way to their scalar inputs.
+        stacks: dict[type[Distribution], list[TensorVar]] = {}
+        for aux in self._likelihood.aux_distributions or []:
+            name = aux if isinstance(aux, str) else aux.name
+            dist = self._distribution_objects[name]
+            term = self.log_distributions[name]
+            self._register_workspace_auxdata_term(name, term)
             if dist.stackable(self._build_context):
-                stacks.setdefault(type(dist), []).append(dist)
-        stacked_terms: dict[str, TensorVar] = {}
-        for kind, members in stacks.items():
-            if len(members) > 1:
-                stacked = kind.stacked_log_likelihood(members, self._build_context)
-                stacked_terms.update(dict.fromkeys((m.name for m in members), stacked))
-        # The ancestors of each stacked term, shared by the members of its
-        # stack, so that registering K members walks the stacked graph once,
-        # not K times.  Unstacked terms are walked once each and not kept.
-        # The ids are stable: stacked_terms holds every stacked term.
-        stack_graphs: dict[int, set[Variable[Any, Any]]] = {}
-        for aux_name in aux_names:
-            term = stacked_terms.get(aux_name)
-            if term is None:
-                term = self.log_distributions[aux_name]
-                terms.append(term)
-                graph = set(ancestors([term]))
+                stacks.setdefault(type(dist), []).append(term)
             else:
-                if id(term) not in stack_graphs:
-                    # One stacked term holds every listed member, a member
-                    # listed twice included twice, so it enters once.
-                    terms.append(term)
-                    stack_graphs[id(term)] = set(ancestors([term]))
-                graph = stack_graphs[id(term)]
-            self._register_workspace_auxdata_term(aux_name, graph)
+                terms.append(term)
+        for group in stacks.values():
+            terms.append(group[0] if len(group) == 1 else pt.stack(group).sum())
 
         if not terms:
             return pt.constant(np.float64(0.0))
@@ -1280,20 +1254,18 @@ class Model:
         # sample with the same contents, say, or the many 0s and 1s of the
         # graph) so that compile_nll can replace them alone.
         return merge_duplicate_nodes(
-            joint,
+            vectorize_stacks(joint),
             keep=[
                 *self._observed_constants.values(),
                 *(term.observable for term in self._auxdata_terms.values()),
             ],
         )
 
-    def _register_workspace_auxdata_term(
-        self, name: str, graph: set[Variable[Any, Any]]
-    ) -> None:
+    def _register_workspace_auxdata_term(self, name: str, log_term: TensorVar) -> None:
         """Record the global observable of a workspace distribution used as a constraint."""
         assert self._build_context is not None
         self._register_auxdata_term(
-            name, self._distribution_objects[name], self._build_context, graph
+            name, self._distribution_objects[name], self._build_context, log_term
         )
 
     def _try_bake_hfdc_observed(self, node_name: str) -> TensorVar | None:
@@ -1441,7 +1413,12 @@ class Model:
         of building (and later merging) a second copy.  The shared tensors
         keep the first distribution's name.
         """
-        key = dist.structural_key() if dist.share_identical_expressions else None
+        # Two equal literal observations on separate constraints must still
+        # be replaceable independently through auxdata_inputs.
+        share = dist.share_identical_expressions and not (
+            node_name in self._aux_names and dist.constants
+        )
+        key = dist.structural_key() if share else None
         if key is not None and key in self._shared_expressions:
             log_expr, full = self._shared_expressions[key]
             self.log_distributions[node_name] = log_expr
@@ -1485,23 +1462,19 @@ class Model:
         return self._register_log_expression(node_name, log_poisson)
 
     def _register_auxdata_term(
-        self,
-        name: str,
-        dist: Distribution,
-        context: Context,
-        graph: set[Variable[Any, Any]],
+        self, name: str, dist: Distribution, context: Context, log_term: TensorVar
     ) -> None:
-        """Record the global observable of a constraint term.
+        """Record the global observable of the constraint term ``log_term``.
 
-        ``graph`` is the set of ancestors of the term's log-density.  The
-        global observable is the first of the distribution's
+        The global observable is the first of the distribution's
         :attr:`~pyhs3.distributions.SampleableDistribution.sampled_fields`
-        that is a constant in ``graph``; for a Gaussian written as
+        that is a constant ``log_term`` depends on; for a Gaussian written as
         Gauss(alpha | nom_alpha, sigma), as ROOT does, that is its ``mean``.
         A term without one, or whose observable an earlier term already
         holds, is recorded as unsampleable.
         """
         if isinstance(dist, SampleableDistribution):
+            graph = set(ancestors([log_term]))
             for field_name in dist.sampled_fields:
                 tensor = dist.field_tensor(context, field_name)
                 if not isinstance(tensor, TensorConstant) or tensor not in graph:

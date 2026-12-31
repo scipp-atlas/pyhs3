@@ -11,10 +11,10 @@ systematic, several crystal-ball signal shapes per channel, and a Gaussian
 constraint per nuisance parameter. This page explains how pyhs3 builds such
 components as one vectorised computation per likelihood channel, and why.
 :class:`~pyhs3.Model` does this for every batchable function and distribution
-type without any option to set or turn off, and the likelihood it builds has
-the same value to rounding. Among pyhs3's own types, interpolation functions
-are batchable; no built-in distribution is, for the reasons given in `Why no
-built-in distribution opts in`_.
+type, and the likelihood it builds has the same value to rounding. Among
+pyhs3's own types, interpolation functions and the distributions whose math is
+elementwise are batchable (see `Which built-in distributions batch`_). Only
+distribution families can be turned off, with ``batch_distributions=False``.
 
 Why one subgraph per function is slow
 -------------------------------------
@@ -148,15 +148,16 @@ members stacked to shape ``(1, K)`` there, the log density comes out
 result. Normalization needs no special handling: an analytic antiderivative is
 elementwise anyway, and Gauss-Legendre quadrature substitutes its nodes for the
 observable and sums over axis 0, which the member axis leaves alone. A stack
-along a new leading axis would collide with that quadrature axis instead. For
-constraints on parameters, which have no observable, the stack is simply
-``(K,)``.
+along a new leading axis would collide with that quadrature axis instead. A
+list-valued field, such as the coefficients of a polynomial, is stacked
+element by element.
 
 Within a family, members are batched together only when their fields name
-the same non-scalar inputs: a type used both as a shape on an observable and as
-a constraint on a parameter forms one batch of shapes and one of constraints.
-A member that no other member matches, for example one with a batched
-(``kind=pt.vector``) parameter, is built on its own and logged at debug level.
+the same non-scalar inputs, such as one observable. A member that no other
+member matches, for example one with a batched (``kind=pt.vector``) parameter,
+is built on its own and logged at debug level. Members whose inputs are all
+scalars, constraints on parameters, are not batched: each keeps its own
+scalar expression, which the constraint stacks described below sum.
 Two distributions that are identical in every field but their name still share
 one expression, as without families; only the distinct ones become rows of a
 batch.
@@ -165,28 +166,54 @@ Because a member's log density is one row of its batch's computation,
 :meth:`~pyhs3.Model.pdf` of that member takes the inputs of every member
 batched with it, and :meth:`~pyhs3.Model.pars` lists them.
 
-Why no built-in distribution opts in
-------------------------------------
+Which built-in distributions batch
+----------------------------------
 
-The distribution formulas in pyhs3 are elementwise, so built-in types could
-opt in, but on large workspaces batching them traded one backend against the
-other rather than helping both, while the likelihood and its gradient stayed
-the same to rounding.
+Every built-in distribution whose likelihood, log-likelihood and analytic
+normalization are elementwise in its parameters inherits
+:class:`~pyhs3.distributions.BatchableDistribution`: the Gaussian,
+exponential, log-normal, Landau, generalized normal, crystal-ball, double-sided
+crystal-ball and ARGUS distributions, the polynomial, Chebychev and Bernstein
+polynomials, and the CMS ``ggZZ`` and ``qqZZ`` background shapes. Distributions
+that combine or index other inputs (mixtures, products, histograms and
+HistFactory channels), that read a structure from their fields in Python (the
+relativistic Breit-Wigner's channels, a generic expression), that read another
+object (the decay distribution's resolution model), or that have no parameter
+to stack (the uniform distribution) do not.
 
-Batching crystal-ball shapes makes the JAX compile faster, because XLA's work
-grows with the size of the graph, but makes the cold C compile slower. The C
-backend compiles one module per distinct operation and input type. As scalars,
-a crystal ball's parameter-only expressions (its tail constants and
-normalization terms) reuse modules that the rest of the graph already
-compiles; stacked into a ``(1, K)`` vector they need a new set of their own,
-roughly one fixed cost per distribution type and family size. Interpolation
-families do not have this cost, because without them every function's stack
-of entries already had its own length; batching removed that variety.
-Gaussian constraints are a handful of cheap scalar operations each, so
-stacking and splitting them costs more evaluation time on C than it saves,
-with no gain on JAX.
+The Poisson distributions are elementwise too, but the gradient of the
+PyTensor ``xlogy`` operation their log density uses does not sum over the axes
+it broadcasts, so the gradient of a batched Poisson shape fails to evaluate;
+they stay out until PyTensor fixes it.
 
-Constraint terms only contribute their sum. For each
+The Bukin distribution is elementwise too, but its numerical normalization is
+split at the two points where its formula changes (see
+:meth:`~pyhs3.distributions.Distribution.breakpoints`). Batched, those points
+are no longer scalars, and the split falls back to a single Gauss-Legendre
+rule, losing the accuracy the split exists for, so the Bukin distribution
+stays out.
+
+pyhs3 targets PyTensor's JAX backend and its planned LLVM backend. Both gain
+from a graph that does not grow with the number of distributions, because
+their compile work grows with the size of the graph. The C backend pays for it in
+its cold compile instead. It compiles one module per distinct operation and
+input type: as scalars, a crystal ball's parameter-only expressions (its tail
+constants and normalization terms) reuse modules that the rest of the graph
+already compiles, while stacked into a ``(1, K)`` vector they need a new set
+of their own, roughly one fixed cost per distribution type and family size.
+Interpolation families do not have this cost, because without them every
+function's stack of entries already had its own length; batching removed that
+variety. pyhs3 accepts the slower cold C compile of distribution families. Build the model with
+``batch_distributions=False`` to build every distribution on its own instead,
+as :doc:`/defining_components` shows; function families are not affected.
+
+Constraints are summed from stacks
+----------------------------------
+
+Constraints on parameters stay out of distribution families. A Gaussian
+constraint is a handful of cheap scalar operations, so stacking and splitting
+such constraints cost more evaluation time on C than they save, with no gain
+on JAX. Constraint terms only contribute their sum. For each
 :attr:`~pyhs3.distributions.Distribution.elementwise` type,
 :attr:`~pyhs3.Model.log_prob` stacks the existing scalar log densities and
 sums the stack. Before differentiation, a PyTensor rewrite moves matching
@@ -198,6 +225,6 @@ groups calls with the same operation and argument types, joins their results
 with the remaining entries and restores the original order. Individual
 distributions keep their original expressions.
 
-A distribution type of your own can still opt in (see
-:doc:`/defining_components`); measure the cold compile and the evaluation
-time on both backends for your workspaces before you do.
+A distribution type of your own opts in the same way, by inheriting
+:class:`~pyhs3.distributions.BatchableDistribution` (see
+:doc:`/defining_components`).

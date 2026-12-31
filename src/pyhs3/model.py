@@ -1626,6 +1626,14 @@ class Model:
                         else family_built
                     )
                     self.functions[node_name] = built
+                    # A function standing in for a density (e.g. a mixture
+                    # summand) is read in log space via context.log_density(),
+                    # whether it was built on its own or by a family.
+                    log_built = functions_by_name[node_name].log_density_expression(
+                        context
+                    )
+                    if log_built is not None:
+                        context.add_log_density(node_name, log_built)
                 else:  # node_type == "distribution"
                     # A family member's log-space expression is already
                     # recorded by _build_distribution_family.

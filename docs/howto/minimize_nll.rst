@@ -308,12 +308,12 @@ Fit toy datasets
 
 For toys, call ``model.sample_data`` with the number of toys, a seeded
 ``numpy.random.Generator`` and the parameter values to draw around. It returns
-one ``(n, B)`` array of Poisson counts per HistFactory channel, keyed like
+one ``(n, B)`` array of Poisson counts per binned channel, keyed like
 ``model.observed_data``. Row ``i`` of every channel together is one toy, which
-you pass as ``data`` to the likelihood compiled above. ``sample_data`` does not
-draw the counts of bin-count distributions: it raises ``ValueError`` for a
-model without HistFactory channels and leaves them out otherwise, so draw
-those counts yourself and add them to ``data`` under the distribution's name.
+you pass as ``data`` to the likelihood compiled above. The binned channels are
+the HistFactory channels and the bin-count distributions; ``sample_data`` draws
+every bin of both independently around ``model.expected_data``, as the
+Poisson likelihood of each bin implies.
 
 .. doctest:: minimize-nll-data
 

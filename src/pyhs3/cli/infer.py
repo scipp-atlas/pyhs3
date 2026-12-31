@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
+import numpy as np
 import typer
-from pytensor.compile.maker import function
 from pytensor.graph.traversal import explicit_graph_inputs
 from rich.console import Console
 from rich.markup import escape
@@ -105,68 +105,61 @@ def _compute_nll(
     overrides: dict[str, float],
     parameter_set: str | None = None,
 ) -> float:
-    """Compile the joint log-prob and evaluate ``NLL = -2 * log_prob``.
+    """Evaluate ``NLL = -2 * log_prob`` with :meth:`~pyhs3.Model.compile_nll`.
 
-    Parameter values are layered, later layers winning: the workspace's own
-    ``parameter_points`` (a convenience base for targets that select no
-    parameter set, such as a likelihood or distribution name; an analysis must
-    give every free parameter a value in its ``init`` or via ``--parameter-set``),
-    then the model's free (non-const) parameter values,
-    then the caller's *overrides*. Observable data is taken from the likelihood
-    the model was built from, and always wins over an override of the same
-    name: ``--param`` overrides a free parameter, never the observed data.
+    Parameter values come from the parameter set the model is built with
+    (*parameter_set*, else the analysis's ``init``, else for a likelihood
+    the workspace's first parameter point), then the caller's *overrides*.
+    No other parameter point of the workspace gives values. Observable data is taken
+    from the likelihood the model was built from, and always wins over an
+    override of the same name: ``--param`` overrides a free parameter, never
+    the observed data.
     """
     model = _build_model(ws, target, parameter_set)
-    log_prob = model.log_prob
     data = model.data
 
     # Free symbolic inputs: observable data arrays plus the non-const parameters.
-    inputs_map = {
-        var.name: var
-        for var in explicit_graph_inputs([log_prob])
+    inputs = {
+        var.name
+        for var in explicit_graph_inputs([model.log_prob])
         if var.name is not None
     }
 
-    # Base layer: every value declared in the workspace's parameter_points.
-    # A model built from a likelihood or distribution name may have no
-    # parameter set, so this base makes it evaluable from the workspace's
-    # nominal values (an analysis must set every free parameter). When
-    # multiple sets declare the same name, the last one seen wins; the model's
-    # own set (applied next) takes precedence for names it defines.
-    params: dict[str, float] = {}
-    for pset in ws.parameter_points or []:
-        for point in pset:
-            # A string is a category name of a categorical parameter, not a number.
-            if not isinstance(point.value, str):
-                params[point.name] = float(point.value)
-    params.update(model.free_params)
-
+    params = dict(model.free_params)
     for name, value in overrides.items():
         if name in data:
             _err_console.print(
                 f"[yellow]warning:[/yellow] --param {escape(repr(name))} names observable data, not a free parameter; ignoring"
             )
             continue
-        if name not in inputs_map:
+        if name not in inputs:
             _err_console.print(
                 f"[yellow]warning:[/yellow] --param {escape(repr(name))} is not a free parameter of this model; ignoring"
             )
             continue
         params[name] = value
 
-    call_kwargs: dict[str, Any] = {
-        **{name: value for name, value in params.items() if name in inputs_map},
-        **data,
-    }
-    missing = [name for name in inputs_map if name not in call_kwargs]
+    missing = sorted(inputs - data.keys() - params.keys())
     if missing:
-        msg = "no value available for model input(s): " + ", ".join(sorted(missing))
+        available = ", ".join(pset.name for pset in ws.parameter_points or []) or "none"
+        msg = (
+            f"no value for free parameter(s): {', '.join(missing)}. Give the "
+            f"model a parameter set with --parameter-set NAME (available: "
+            f"{available}), or set each with --param NAME=VALUE."
+        )
         raise typer.BadParameter(msg)
 
-    fn = function(list(inputs_map.values()), log_prob)
-    # log_prob is 0-d here: the CLI binds every parameter to a scalar.
-    log_prob_value = float(fn(**call_kwargs).item())
-    return -2.0 * log_prob_value
+    # compile_nll starts from the parameter set's values, so a free parameter
+    # only an override gives a value is held at that value instead.
+    fixed = {
+        name: value
+        for name, value in params.items()
+        if name in inputs and name not in model.free_params
+    }
+    compiled = model.compile_nll(gradient=False, fixed=fixed)
+    # One entry per remaining free parameter, ordered as parameter_names.
+    x = np.array([params[name] for name in compiled.parameter_names])
+    return 2.0 * compiled.value(x)
 
 
 def nll(
@@ -218,17 +211,18 @@ def nll(
     Compare against a RooFit/combine-side number with that factor of two in
     mind.
 
-    Parameter values are layered, later layers winning: the workspace's own
-    ``parameter_points`` (so an analysis without an ``init`` set is still
-    evaluable), then the model's free (non-const) parameter values, then
+    Parameter values are layered, later layers winning: the parameter set
+    the model is built with (``--parameter-set``, else the analysis ``init``,
+    else for a likelihood the workspace's first parameter point), then
     ``--params-file``, then repeated ``--param name=value`` (a name given
     both in the file and on the command line takes the command-line value).
+    No other parameter point of the workspace gives values.
     A ``--param`` naming an observable, or naming something that is neither
     an observable nor a free parameter of the model (a typo, for example),
     is rejected with a warning and ignored -- it can never override the
     workspace's actual observed data -- and the command still exits 0. A
-    free parameter with no value available anywhere in this layering raises
-    a fatal error naming it, exiting non-zero.
+    free parameter with no value in this layering raises a fatal error
+    naming it and the workspace's parameter sets, exiting non-zero.
 
     ``--analysis`` accepts either an analysis name or a likelihood name
     directly. With neither given, the workspace's sole analysis is used, or,

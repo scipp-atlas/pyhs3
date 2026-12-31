@@ -1249,8 +1249,6 @@ class Model:
         for group in stacks.values():
             terms.append(group[0] if len(group) == 1 else pt.stack(group).sum())
 
-        if not terms:
-            return pt.constant(np.float64(0.0))
         terms = [_drop_view_axis(term) for term in terms]
         joint = (
             terms[0] if len(terms) == 1 else cast(TensorVar, pt.add(*terms))  # pylint: disable=no-value-for-parameter

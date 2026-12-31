@@ -80,6 +80,73 @@ error.
     above, in a long-running process (a notebook, a service) where you don't
     want a single bad workspace to suppress every later traceback.
 
+Find the entry an error points to
+-----------------------------------
+
+Each problem names the objects it comes from, from the top of the document
+down: the collection, the object's ``name`` in quotes, and its ``type`` in
+parentheses, then the problem after a colon. Search the file for the quoted
+name to find the entry:
+
+.. doctest::
+
+    >>> from pydantic import ValidationError
+    >>> gauss = {
+    ...     "name": "gauss",
+    ...     "type": "gaussian_dist",
+    ...     "x": "x",
+    ...     "mean": "mu",
+    ...     "sigma": "sigma",
+    ...     "width": 1.0,
+    ... }
+    >>> try:
+    ...     pyhs3.Workspace(metadata={"hs3_version": "0.3"}, distributions=[gauss])
+    ... except ValidationError as exc:
+    ...     print(exc.errors()[0]["msg"])
+    ...
+    distributions['gauss'] (gaussian_dist): unknown key 'width'
+
+An object inside another, such as a modifier of a sample of a
+``histfactory_dist``, follows its parent after ``>``, as in
+``distributions['SR'] (histfactory_dist) > samples['bkg'] > modifiers['alpha']
+(normsys): unknown key 'foo'``. A field follows its object after a dot, as in
+``distributions['gauss'] (gaussian_dist).sigma``. An object without a name,
+such as an unnamed HistFactory sample, is given by its position: ``samples[0]``.
+An unnamed modifier also shows the parameters it names, as in
+``modifiers[0] (staterror on 'gamma_0', 'gamma_1')``.
+
+An unknown ``type`` lists the types pyhs3 accepts in its place. In code,
+``pyhs3.distributions.registered_distributions`` and
+``pyhs3.functions.registered_functions`` map every supported ``type`` to its
+class:
+
+.. doctest::
+
+    >>> "gaussian_dist" in pyhs3.distributions.registered_distributions
+    True
+
+Building a ``pyhs3.Workspace`` from a dictionary raises pydantic's
+``ValidationError`` for a schema problem. Each error keeps the type and
+``loc`` pydantic gives it, so code that reads ``exc.errors()`` sees the same
+locations; only the message names the objects. ``Workspace.load()`` lists
+the same messages. The checks that run after the schema, such as a reference
+to a name nothing defines, raise ``WorkspaceValidationError`` with each
+object named the same way:
+
+.. doctest::
+
+    >>> from pyhs3.exceptions import WorkspaceValidationError
+    >>> try:
+    ...     pyhs3.Workspace(
+    ...         metadata={"hs3_version": "0.3"},
+    ...         likelihoods=[{"name": "L", "distributions": ["nope"], "data": [1.0]}],
+    ...     )
+    ... except WorkspaceValidationError as exc:
+    ...     print(exc)
+    ...
+    Workspace has unresolved references:
+      - likelihoods['L']: references unknown distribution 'nope'
+
 Select a domain and parameter set when building the model
 -------------------------------------------------------------
 

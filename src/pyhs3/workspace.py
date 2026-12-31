@@ -45,8 +45,10 @@ from pyhs3.exceptions import (
     UnknownParameterOfInterestError,
     UnlistedParameterError,
     WorkspaceValidationError,
+    named_validation_error,
+    object_label,
 )
-from pyhs3.functions import Functions, IntegralFunction
+from pyhs3.functions import Function, Functions, IntegralFunction
 from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata, declared_hs3_version
@@ -138,6 +140,8 @@ class Workspace(BaseModel):
         the input before the metadata is validated, so only a supported
         version string is set; otherwise the metadata fails validation.
         Resetting the token restores the version of an enclosing workspace.
+        Each error names the objects it is about
+        (:func:`~pyhs3.exceptions.named_validation_error`).
         """
         metadata = (
             data.get("metadata")
@@ -147,6 +151,8 @@ class Workspace(BaseModel):
         token = DOCUMENT_HS3_VERSION.set(declared_hs3_version(metadata))
         try:
             return handler(data)
+        except ValidationError as exc:
+            raise named_validation_error(exc, data) from None
         finally:
             DOCUMENT_HS3_VERSION.reset(token)
 
@@ -213,28 +219,40 @@ class Workspace(BaseModel):
         Raises:
             WorkspaceValidationError: naming each clash and its definitions.
         """
-        # name -> ["<kind> '<name>'", ...], one entry per definition
+        # name -> [label of each definition, as object_label gives it]
         definitions: dict[str, list[str]] = {}
-        collections: list[tuple[str, Iterable[Any]]] = [
-            ("distribution", self.distributions or []),
-            ("function", self.functions or []),
+        # The likelihoods and parameter points have no type.
+        typed: list[tuple[str, Iterable[Any]]] = [
+            ("distributions", self.distributions or []),
+            ("functions", self.functions or []),
             ("data", self.data or []),
-            ("likelihood", self.likelihoods or []),
-            ("domain", self.domains or []),
-            ("parameter point", self.parameter_points or []),
+            ("domains", self.domains or []),
         ]
-        for kind, collection in collections:
-            for item in collection:
-                definitions.setdefault(item.name, []).append(f"{kind} '{item.name}'")
+        untyped: list[tuple[str, Iterable[Any]]] = [
+            ("likelihoods", self.likelihoods or []),
+            ("parameter_points", self.parameter_points or []),
+        ]
+        for collection, items in typed:
+            for item in items:
+                definitions.setdefault(item.name, []).append(
+                    object_label(collection, item.name, item.type)
+                )
+        for collection, items in untyped:
+            for item in items:
+                definitions.setdefault(item.name, []).append(
+                    object_label(collection, item.name)
+                )
         # parameter or variable -> the domains listing it
         listed: dict[str, list[str]] = {}
         for domain in self.domains or []:
             for axis in domain.axes:
                 if not isinstance(axis, CategoricalAxis):
-                    listed.setdefault(axis.name, []).append(f"'{domain.name}'")
+                    listed.setdefault(axis.name, []).append(
+                        object_label("domains", domain.name, domain.type)
+                    )
         for name, domains in listed.items():
             definitions.setdefault(name, []).append(
-                f"parameter or variable '{name}' (axis of domain {', '.join(domains)})"
+                f"parameter or variable '{name}' (axis of {', '.join(domains)})"
             )
 
         clashes = [
@@ -323,7 +341,7 @@ class Workspace(BaseModel):
                 resolved = self._resolve_fk_list(
                     [func.domain],
                     self.domains or Domains([]),
-                    f"Function '{func.name}'",
+                    object_label("functions", func.name, func.type),
                     "domain",
                     errors,
                 )
@@ -374,7 +392,7 @@ class Workspace(BaseModel):
             obj = collection.get(name)
             if obj is None:
                 errors.append(
-                    f"{parent_label} references unknown {entity_label} '{name}'"
+                    f"{parent_label}: references unknown {entity_label} '{name}'"
                 )
             else:
                 resolved.append(obj)
@@ -412,13 +430,25 @@ class Workspace(BaseModel):
             if not isinstance(prediction, HistFactoryPrediction):
                 continue
             named[prediction.name] = {}
-            for sample, label in zip(
-                prediction.samples, prediction.samples.labels(), strict=True
-            ):
-                for modifier in sample.modifiers:
-                    where = (
-                        f"{modifier.label} in sample {label!r} of channel "
-                        f"'{prediction.name}'"
+            channel = object_label(
+                "functions" if isinstance(prediction, Function) else "distributions",
+                prediction.name,
+                prediction.type,
+            )
+            for sample_index, sample in enumerate(prediction.samples):
+                for modifier_index, modifier in enumerate(sample.modifiers):
+                    where = " > ".join(
+                        [
+                            channel,
+                            object_label("samples", sample.name, index=sample_index),
+                            object_label(
+                                "modifiers",
+                                modifier.name,
+                                modifier.type,
+                                index=modifier_index,
+                                parameters=modifier.parameters,
+                            ),
+                        ]
                     )
                     constraints = modifier.constraints or [None] * len(
                         modifier.parameters
@@ -437,8 +467,8 @@ class Workspace(BaseModel):
                         if first != constraint:
                             msg = (
                                 f"Parameter '{parameter}' is constrained by "
-                                f"{first!r} in modifier {first_where} but by "
-                                f"{constraint!r} in modifier {where}; modifiers sharing a "
+                                f"{first!r} in {first_where} but by "
+                                f"{constraint!r} in {where}; modifiers sharing a "
                                 "parameter must name the same constraint"
                             )
                             raise ValueError(msg)
@@ -531,14 +561,14 @@ class Workspace(BaseModel):
                     continue
                 if count == 0:
                     msg = (
-                        f"Likelihood '{likelihood.name}' does not list the "
-                        f"constraint '{constraint}' that modifier {where} "
+                        f"{object_label('likelihoods', likelihood.name)}: does not "
+                        f"list the constraint '{constraint}' that {where} "
                         "names in its distributions or aux_distributions"
                     )
                 else:
                     msg = (
-                        f"Likelihood '{likelihood.name}' lists the constraint "
-                        f"'{constraint}' that modifier {where} names {count} "
+                        f"{object_label('likelihoods', likelihood.name)}: lists the "
+                        f"constraint '{constraint}' that {where} names {count} "
                         "times in its distributions and aux_distributions"
                     )
                 msg += "; HS3 requires each named constraint to contribute exactly once"
@@ -597,7 +627,8 @@ class Workspace(BaseModel):
             used = [name for name in referenced_names(roots) if name in axes]
             if used:
                 msg = (
-                    f"Likelihood '{likelihood.name}': aux distribution '{aux_name}' "
+                    f"{object_label('likelihoods', likelihood.name)}: aux "
+                    f"distribution '{aux_name}' "
                     f"refers to {', '.join(repr(name) for name in used)}, an axis "
                     "of the likelihood's data; the names of an aux distribution "
                     "take their values from the domains or the parameter point, "
@@ -615,7 +646,7 @@ class Workspace(BaseModel):
                     for target in self._resolve_fk_list(
                         [component.dist],
                         distributions,
-                        f"combined_dist '{item.name}'",
+                        object_label("distributions", item.name, item.type),
                         "distribution",
                         errors,
                     ):
@@ -625,7 +656,7 @@ class Workspace(BaseModel):
                     for target in self._resolve_fk_list(
                         [sub.dataset],
                         data,
-                        f"combined data '{item.name}'",
+                        object_label("data", item.name, item.type),
                         "data",
                         errors,
                     ):
@@ -662,7 +693,8 @@ class Workspace(BaseModel):
             target = models.get(dist.resolutionModel)
             if target is None:
                 errors.append(
-                    f"decay_dist '{dist.name}' names '{dist.resolutionModel}' as "
+                    f"{object_label('distributions', dist.name, dist.type)}: names "
+                    f"'{dist.resolutionModel}' as "
                     "its resolution model, which is no resolution model of the "
                     "workspace"
                 )
@@ -695,17 +727,18 @@ class Workspace(BaseModel):
                 )
                 if labels != axis.categories:
                     msg = (
-                        f"Domains '{first}' and '{domain.name}' declare the "
-                        f"categorical axis '{axis.name}' with different categories"
+                        f"{object_label('domains', domain.name, domain.type)}: "
+                        f"declares the categorical axis '{axis.name}' with "
+                        f"categories other than domains['{first}'] gives it"
                     )
                     raise ValueError(msg)
 
         selections = [
-            (f"combined_dist '{item.name}'", item)
+            (object_label("distributions", item.name, item.type), item)
             for item in self.distributions or []
             if isinstance(item, CombinedDist)
         ] + [
-            (f"combined data '{item.name}'", item)
+            (object_label("data", item.name, item.type), item)
             for item in self.data or []
             if isinstance(item, CombinedData)
         ]
@@ -713,7 +746,7 @@ class Workspace(BaseModel):
             for column in item.columns:
                 if column not in categories:
                     msg = (
-                        f"The column '{column}' of {owner} is declared by no "
+                        f"{owner}: the column '{column}' is declared by no "
                         "categorical axis in the domains"
                     )
                     raise ValueError(msg)
@@ -722,7 +755,7 @@ class Workspace(BaseModel):
                     allowed = categories[column][1]
                     if label not in allowed:
                         msg = (
-                            f"The key {component.key} of {owner}: '{label}' is "
+                            f"{owner}: in the key {component.key}, '{label}' is "
                             f"not one of the categories {allowed} of '{column}'"
                         )
                         raise ValueError(msg)
@@ -754,8 +787,9 @@ class Workspace(BaseModel):
         for dist in cast(list[Distribution], likelihood.aux_distributions or []):
             if isinstance(dist, CombinedDist):
                 msg = (
-                    f"Likelihood '{likelihood.name}': combined_dist '{dist.name}' "
-                    "is listed in aux_distributions, but a combined_dist is "
+                    f"{object_label('likelihoods', likelihood.name)}: "
+                    f"{object_label('distributions', dist.name, dist.type)} is listed "
+                    "in aux_distributions, but a combined_dist is "
                     "evaluated only paired with combined data"
                 )
                 raise TypeError(msg)
@@ -787,13 +821,11 @@ class Workspace(BaseModel):
         """Require ``constraint`` to name a distribution that is not a channel."""
         target = distributions.get(constraint)
         if target is None:
-            msg = (
-                f"Modifier {where} names unknown constraint distribution '{constraint}'"
-            )
+            msg = f"{where}: names unknown constraint distribution '{constraint}'"
             raise ValueError(msg)
         if isinstance(target, HistFactoryDistChannel):
             msg = (
-                f"Modifier {where}: constraint '{constraint}' is a "
+                f"{where}: constraint '{constraint}' is a "
                 "histfactory_dist, not a constraint term"
             )
             # A reference error, collected with the other ValueErrors of
@@ -810,7 +842,7 @@ class Workspace(BaseModel):
             likelihood.distributions = self._resolve_fk_list(
                 likelihood.distributions,
                 self.distributions,
-                f"Likelihood '{likelihood.name}'",
+                object_label("likelihoods", likelihood.name),
                 "distribution",
                 errors,
             )
@@ -819,13 +851,14 @@ class Workspace(BaseModel):
                 likelihood.aux_distributions = self._resolve_fk_list(
                     likelihood.aux_distributions,
                     self.distributions,
-                    f"Likelihood '{likelihood.name}'",
+                    object_label("likelihoods", likelihood.name),
                     "aux_distribution",
                     errors,
                 )
         else:
             errors.append(
-                f"Likelihood '{likelihood.name}' references unknown distributions"
+                f"{object_label('likelihoods', likelihood.name)}: references unknown "
+                "distributions"
             )
 
         # Resolve data; a pure model (data null) has none, and numbers given
@@ -838,13 +871,15 @@ class Workspace(BaseModel):
                 self._resolve_fk_list(
                     likelihood.data,
                     self.data,
-                    f"Likelihood '{likelihood.name}'",
+                    object_label("likelihoods", likelihood.name),
                     "data",
                     errors,
                 ),
             )
         else:
-            errors.append(f"Likelihood '{likelihood.name}' references unknown data")
+            errors.append(
+                f"{object_label('likelihoods', likelihood.name)}: references unknown data"
+            )
 
     def _resolve_analysis_fields(self, analysis: Analysis, errors: list[str]) -> None:
         """Resolve foreign key fields on an Analysis."""
@@ -866,7 +901,7 @@ class Workspace(BaseModel):
                 else "no likelihoods"
             )
             errors.append(
-                f"Analysis '{analysis.name}' references unknown likelihood "
+                f"{object_label('analyses', analysis.name)}: references unknown likelihood "
                 f"'{name}'; the workspace lists {listed}"
             )
         else:
@@ -877,7 +912,7 @@ class Workspace(BaseModel):
             resolved = self._resolve_fk_list(
                 analysis.domains,
                 self.domains,
-                f"Analysis '{analysis.name}'",
+                object_label("analyses", analysis.name),
                 "domain",
                 errors,
             )
@@ -888,7 +923,9 @@ class Workspace(BaseModel):
                 if init is not None:
                     errors.extend(analysis.categorical_value_errors(init))
         else:
-            errors.append(f"Analysis '{analysis.name}' references unknown domains")
+            errors.append(
+                f"{object_label('analyses', analysis.name)}: references unknown domains"
+            )
 
     @classmethod
     def load(
@@ -969,34 +1006,10 @@ class Workspace(BaseModel):
         errors_to_show = errors if verbose else errors[:20]
         parts.append(f"\nErrors for debugging ({'all' if verbose else 'first 20'}):\n")
         for i, error in enumerate(errors_to_show):
-            # Format location more readably using list comprehension
-            loc_parts = [
-                f"[{part}]" if isinstance(part, int) else str(part)
-                for part in error.get("loc", [])
-            ]
-
-            # Build readable location string
-            if not loc_parts:
-                readable_loc = ""
-            else:
-                readable_loc = loc_parts[0]
-                for part in loc_parts[1:]:
-                    if part.startswith("["):
-                        readable_loc += part  # Index directly follows
-                    else:
-                        readable_loc += f" -> {part}"
-
-            # Add name from input if available
-
-            # Add name from input if available
-            input_data: Any = error.get("input", {})
-            if isinstance(input_data, dict) and "name" in input_data:
-                name = input_data["name"]
-                if readable_loc and not readable_loc.endswith("]"):
-                    readable_loc += f"('{name}')"
-
+            # Each message names the objects it is about
+            # (pyhs3.exceptions.named_validation_error).
             msg = error.get("msg", "Unknown error")
-            parts.append(f"  {i + 1}. {readable_loc}: {msg}\n")
+            parts.append(f"  {i + 1}. {msg}\n")
 
         if not verbose and error_count > 20:
             parts.append(
@@ -1065,7 +1078,8 @@ class Workspace(BaseModel):
             for axis in datum.axes or []:
                 if isinstance(axis, CategoricalAxis):
                     msg = (
-                        f"Likelihood '{likelihood.name}': data set '{datum.name}' "
+                        f"{object_label('likelihoods', likelihood.name)}: data set "
+                        f"'{datum.name}' "
                         f"has the categorical axis '{axis.name}'; categorical data "
                         f"axes are parsed and validated, but not supported in a model."
                     )
@@ -1125,7 +1139,8 @@ class Workspace(BaseModel):
         if not missing:
             return
         msg = (
-            f"Analysis '{analysis.name}' has {len(missing)} free parameter(s) with no "
+            f"{object_label('analyses', analysis.name)}: {len(missing)} free "
+            "parameter(s) with no "
             f"starting value in the parameter point '{parameterset.name}': "
             f"{', '.join(missing)}. Every free parameter needs a value in the "
             f"analysis init, or in the parameter point passed as parameter_set=."
@@ -1153,7 +1168,8 @@ class Workspace(BaseModel):
         if not unknown:
             return
         msg = (
-            f"Analysis '{analysis.name}' names parameter(s) of interest that its "
+            f"{object_label('analyses', analysis.name)}: names parameter(s) of "
+            "interest that its "
             f"likelihood '{likelihood.name}' does not use: {', '.join(unknown)}."
         )
         raise UnknownParameterOfInterestError(msg, unknown)
@@ -1203,7 +1219,8 @@ class Workspace(BaseModel):
             else "a referenced parameter point (the analysis has no init)"
         )
         msg = (
-            f"Analysis '{analysis.name}' violates HS3 section 2.7: every parameter of "
+            f"{object_label('analyses', analysis.name)}: violates HS3 section 2.7: "
+            "every parameter of "
             f"the likelihood must be listed in one of the analysis domains or be const "
             f"in the referenced parameter point. {len(offending)} parameter(s) are "
             f"neither in the domains nor const in {referenced}: {shown}."
@@ -1383,11 +1400,11 @@ class Workspace(BaseModel):
 
         if target.init:
             if self.parameter_points is None:
-                msg = f"Analysis '{target.name}' requires parameter set '{target.init}' but workspace has no parameter_points"
+                msg = f"{object_label('analyses', target.name)}: requires parameter set '{target.init}' but workspace has no parameter_points"
                 raise ValueError(msg)
             param_set = self.parameter_points.get(target.init)
             if param_set is None:
-                msg = f"Analysis '{target.name}' references unknown parameter set '{target.init}'"
+                msg = f"{object_label('analyses', target.name)}: references unknown parameter set '{target.init}'"
                 raise ValueError(msg)
         else:
             param_set = None

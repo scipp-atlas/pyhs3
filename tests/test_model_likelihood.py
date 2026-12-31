@@ -322,7 +322,7 @@ def test_model_from_analysis_unlisted_parameter_without_init_raises():
     """A likelihood parameter outside the domains, with no referenced parameter point, is invalid."""
     ws = _ws_with_unlisted_width({}, [_FIXED_WIDTH])
     with pytest.raises(
-        WorkspaceValidationError, match=r"Analysis 'A' violates HS3 section 2\.7"
+        WorkspaceValidationError, match=r"analyses\['A'\]: violates HS3 section 2\.7"
     ) as excinfo:
         ws.model("A", progress=False)
     assert "width" in str(excinfo.value)

@@ -7,6 +7,8 @@ covering branches in core.py model_post_init.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -189,8 +191,8 @@ class TestWorkspaceFKResolutionWithNoneCollections:
         """Test error when analysis references likelihood but likelihoods=None."""
         with pytest.raises(
             WorkspaceValidationError,
-            match=(
-                "Analysis 'ana1' references unknown likelihood 'lk1'; "
+            match=re.escape(
+                "analyses['ana1']: references unknown likelihood 'lk1'; "
                 "the workspace lists no likelihoods"
             ),
         ):
@@ -466,7 +468,7 @@ class TestDataDomainRange:
     def test_different_range_rejected(self, data_axis, domain_axis, ranges):
         with pytest.raises(
             WorkspaceValidationError,
-            match=rf"Analysis 'A0': data set 'd' gives axis 'x_obs' the range {ranges}",
+            match=rf"analyses\['A0'\]: data set 'd' gives axis 'x_obs' the range {ranges}",
         ):
             Workspace(**self._spec(data_axis, domain_axis))
 
@@ -528,7 +530,7 @@ class TestDataDomainRange:
         ]
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range",
+            match=r"analyses\['A0'\]: data set 'd' gives axis 'x_obs' the range",
         ):
             Workspace(**spec)
 
@@ -542,10 +544,10 @@ class TestDataDomainRange:
         with pytest.raises(WorkspaceValidationError) as excinfo:
             Workspace(**spec)
         message = str(excinfo.value)
-        assert "Analysis 'A0'" not in message
-        assert "Analysis 'A1': data set 'd' gives axis 'x_obs'" in message
+        assert "analyses['A0']" not in message
+        assert "analyses['A1']: data set 'd' gives axis 'x_obs'" in message
         assert "but domain 'dom1' gives it (0.0, 5.0)" in message
-        assert "Analysis 'A2': data set 'd' gives axis 'x_obs'" in message
+        assert "analyses['A2']: data set 'd' gives axis 'x_obs'" in message
         assert "but domain 'dom2' gives it (-20.0, 10.0)" in message
 
     def test_fixed_domain_axis_rejected(self):
@@ -559,7 +561,7 @@ class TestDataDomainRange:
         )
         with pytest.raises(
             WorkspaceValidationError,
-            match=r"Analysis 'A0': data set 'd' has axis 'x_obs', but domain 'dom0' fixes it",
+            match=r"analyses\['A0'\]: data set 'd' has axis 'x_obs', but domain 'dom0' fixes it",
         ):
             Workspace(**spec)
 
@@ -596,7 +598,7 @@ class TestDataDomainRange:
         with pytest.raises(
             WorkspaceValidationError,
             match=(
-                r"Analysis 'A0': data set 'd' gives axis 'channel' the range "
+                r"analyses\['A0'\]: data set 'd' gives axis 'channel' the range "
                 r"\['CR', 'SR'\], but domain 'dom0' gives it \['CR', 'SR', 'VR'\]"
             ),
         ):
@@ -609,7 +611,7 @@ class TestDataDomainRange:
         with pytest.raises(
             WorkspaceValidationError,
             match=(
-                r"Analysis 'A0': data set 'd' gives axis 'channel' the range "
+                r"analyses\['A0'\]: data set 'd' gives axis 'channel' the range "
                 r"\['CR', 'SR'\], but domain 'dom0' gives it \(0\.0, 1\.0\)"
             ),
         ):
@@ -623,7 +625,7 @@ class TestDataDomainRange:
         with pytest.raises(
             WorkspaceValidationError,
             match=(
-                r"Analysis 'A0': data set 'd' gives axis 'x_obs' the range "
+                r"analyses\['A0'\]: data set 'd' gives axis 'x_obs' the range "
                 r"\(-10\.0, 10\.0\), but domain 'dom0' gives it \['CR', 'SR'\]"
             ),
         ):
@@ -648,7 +650,7 @@ class TestDataDomainRange:
             Workspace(**spec)
         assert str(excinfo.value) == (
             "Workspace has unresolved references:\n"
-            "  - Analysis 'A0' references unknown likelihood 'L_missing'; "
+            "  - analyses['A0']: references unknown likelihood 'L_missing'; "
             "the workspace lists the likelihoods 'L'"
         )
 
@@ -723,7 +725,7 @@ class TestDataDomainRange:
             Workspace(**spec)
         assert str(excinfo.value) == (
             "Workspace has unresolved references:\n"
-            "  - Analysis 'A0': data set 'd_CR' gives axis 'y' the range "
+            "  - analyses['A0']: data set 'd_CR' gives axis 'y' the range "
             "(0.0, 5.0), but domain 'dom0' gives it (-10.0, 10.0)"
         )
 
@@ -863,7 +865,7 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
         likelihood = Likelihood(name="L", distributions=["g"], data=["missing"])
         with pytest.raises(
             WorkspaceValidationError,
-            match="Likelihood 'L' references unknown data 'missing'",
+            match=re.escape("likelihoods['L']: references unknown data 'missing'"),
         ):
             Workspace(**{**self._doc(0.5), "likelihoods": [likelihood], "analyses": []})
         assert likelihood.distributions == ["g"]
@@ -877,7 +879,7 @@ class TestWorkspaceOwnsResolvedObjectsIssue512:
             Workspace(**{**self._doc(0.5), "likelihoods": [likelihood], "analyses": []})
         assert str(excinfo.value) == (
             "Workspace has unresolved references:\n"
-            "  - Likelihood 'L' references unknown distribution 'g_other'"
+            "  - likelihoods['L']: references unknown distribution 'g_other'"
         )
 
     def test_caller_analysis_unchanged(self):
@@ -917,7 +919,7 @@ class TestUnknownKeysIssue483:
         }
         with pytest.raises(
             ValueError,
-            match=r"distributions\.0\.width\n\s+Extra inputs are not permitted",
+            match=r"distributions\['gauss'\] \(gaussian_dist\): unknown key 'width'",
         ):
             Workspace(**self.workspace(distributions=[gauss]))
 
@@ -925,7 +927,7 @@ class TestUnknownKeysIssue483:
         total = {"name": "total", "type": "sum", "summands": ["a", "b"], "bogus": 1}
         with pytest.raises(
             ValueError,
-            match=r"functions\.0\.bogus\n\s+Extra inputs are not permitted",
+            match=r"functions\['total'\] \(sum\): unknown key 'bogus'",
         ):
             Workspace(**self.workspace(functions=[total]))
 
@@ -938,7 +940,7 @@ class TestUnknownKeysIssue483:
         }
         with pytest.raises(
             ValueError,
-            match=r"distributions\.0\.axes\n\s+Extra inputs are not permitted",
+            match=r"distributions\['pdf'\] \(generic_dist\): unknown key 'axes'",
         ):
             Workspace(**self.workspace(distributions=[generic]))
 
@@ -968,6 +970,6 @@ class TestUnknownKeysIssue483:
         }
         with pytest.raises(
             ValueError,
-            match=r"functions\.0\.kappa\n\s+Extra inputs are not permitted",
+            match=r"functions\['n_exp'\] \(CMS::process_normalization\): unknown key 'kappa'",
         ):
             Workspace(**self.workspace(functions=[norm]))

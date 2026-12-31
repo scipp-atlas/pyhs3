@@ -1072,7 +1072,7 @@ def test_plot_missing_data_name(binned_workspace):
 def test_plot_missing_matplotlib(binned_workspace, monkeypatch):
     """The module holds None for matplotlib.figure when the import failed,
     exercising the missing-optional-dependency path."""
-    monkeypatch.setattr("pyhs3.cli.plot.mpl_figure", None)
+    monkeypatch.setattr("pyhs3.cli._figures.mpl_figure", None)
     result = runner.invoke(
         app, ["plot", str(binned_workspace), "--data-name", "hist_data"]
     )

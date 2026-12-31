@@ -21,3 +21,15 @@ def test_import_does_not_load_matplotlib():
         ],
         check=True,
     )
+
+
+def test_cli_import_does_not_load_matplotlib():
+    """Every ``pyhs3`` command imports the CLI; only ``pyhs3 plot`` needs matplotlib."""
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import pyhs3.cli, sys; assert 'matplotlib' not in sys.modules",
+        ],
+        check=True,
+    )

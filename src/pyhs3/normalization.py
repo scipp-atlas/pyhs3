@@ -237,7 +237,7 @@ def gauss_legendre_bin_integrals(
 
 def gauss_legendre_integral(
     expression: TensorVar,
-    variable: TensorVar,  # note: variable must be the 1-D leaf tensor, not an ExpandDims view
+    variable: TensorVar,  # note: variable must be the leaf tensor, not an ExpandDims view
     lower: TensorVar,
     upper: TensorVar,
     n: int = _GL_ORDER,

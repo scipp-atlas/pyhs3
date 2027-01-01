@@ -30,7 +30,7 @@ from pyhs3.distributions.core import (
 )
 from pyhs3.exceptions import custom_error_msg
 
-# Export distribution classes for backwards compatibility
+# Export the distribution classes as the public API of pyhs3.distributions
 # Basic distributions
 GaussianDist = basic.GaussianDist
 NormalDist = basic.NormalDist

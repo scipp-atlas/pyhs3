@@ -169,7 +169,6 @@ class Model(DistributionEvaluator):
         self.context = context
         self.vectorize = frozenset(vectorize)
         self.normalization_ranges = dict(normalization_ranges or {})
-        self._function_objects = functions  # Store original function objects
         self.mode = mode
         super().__init__()
         self._likelihood = likelihood

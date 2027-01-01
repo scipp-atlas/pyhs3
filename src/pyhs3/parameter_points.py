@@ -90,7 +90,7 @@ class ParameterSet(NamedModel):
 
     @property
     def points(self) -> dict[str, ParameterPoint]:
-        """Compatibility property for core.py access."""
+        """The parameters of this set, keyed by name."""
         return self._points
 
     def __len__(self) -> int:
@@ -127,7 +127,7 @@ class ParameterPoints(NamedCollection[ParameterSet]):
     name and handles parameter set creation from configuration dictionaries.
 
     Attributes:
-        parameter_sets: Mapping from parameter set names to ParameterSet instances.
+        root: The parameter sets, in document order.
     """
 
     root: list[ParameterSet] = Field(default_factory=list)

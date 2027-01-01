@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 def _weighted_logsumexp(
     log_terms: Sequence[TensorVar], weights: Sequence[TensorVar]
 ) -> TensorVar:
-    """log(Σᵢ wᵢ·exp(log_termsᵢ)) via :func:`~pyhs3.base.stable_logsumexp`, term by term.
+    """log(Σᵢ wᵢ·exp(log_termsᵢ)) via ``stable_logsumexp``, term by term.
 
     ``log_terms[i]`` and ``weights[i]`` belong to the same summand.  The log
     terms share a shape (e.g. ``(N, M)`` per event, ``(N, 1)`` for an
@@ -336,7 +336,7 @@ class MixtureDist(Distribution):
         - N-1 coefficients: wᵢ = cᵢ for the first N-1 summands and
           w_N = 1 - Σᵢcᵢ for the last.
 
-        The weights enter linearly (see :func:`~pyhs3.base.stable_logsumexp`), so negative
+        The weights enter linearly (see ``stable_logsumexp``), so negative
         weights are allowed: the result is NaN exactly where the mixture
         density itself is negative.
 
@@ -395,7 +395,7 @@ class MixtureDist(Distribution):
         terms are stacked on a new leading axis (shape ``(n_summands, N, M)``
         for ``N`` events and parameter-batch size ``M``, matching the
         per-event shape documented on :class:`LogProbTerms`) and reduced with
-        :func:`~pyhs3.base.stable_logsumexp` over that axis, giving the ``(N, M)``
+        ``stable_logsumexp`` over that axis, giving the ``(N, M)``
         per-event term.  ``stable_logsumexp`` is used instead of
         ``pt.logsumexp`` because the latter's stability is an emergent
         property of a graph rewrite that only runs under ``FAST_RUN`` (see

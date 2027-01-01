@@ -16,7 +16,6 @@ from typing import ClassVar, Literal, cast
 import numpy as np
 import numpy.typing as npt
 import pytensor.tensor as pt
-import pytensor_distributions.exponential as Exponential
 import pytensor_distributions.lognormal as LogNormal
 import pytensor_distributions.normal as Normal
 import pytensor_distributions.poisson as Poisson
@@ -597,26 +596,47 @@ class ExponentialDist(BatchableDistribution):
     r"""
     Exponential probability distribution.
 
-    Implements the exponential probability density function. The raw density,
-    delegated to ``pytensor_distributions.exponential``, is rate-normalized
-    and supported on :math:`x \ge 0`:
+    Implements the HS3 exponential probability density function
+    :math:`\exp(-c \cdot x) / \mathcal{M}`, normalized in one of two ways,
+    depending on whether :math:`x` has a normalization range (a data axis or
+    an axis of the analysis domains):
 
-    .. math::
+    - **Bounded range** :math:`[a, b]`: the raw density is
 
-        f(x; c) = c \exp(-c \cdot x), \quad x \ge 0, \qquad f(x; c) = 0, \quad x < 0
+      .. math::
+
+          f(x; c) = \exp(-c \cdot x)
+
+      on the whole range, with no restriction on the sign of :math:`x` or
+      :math:`c`, and :math:`\mathcal{M} = \int_a^b \exp(-c \cdot x)\,dx`: a
+      decaying exponential for :math:`c > 0`, a growing one for :math:`c < 0`,
+      and the uniform density :math:`1/(b - a)` for :math:`c = 0`. A range
+      open on either side is not normalized (see
+      :func:`pyhs3.normalization.require_finite_bounds`).
+    - **No range**: HS3 then normalizes over the natural support of the
+      distribution, which for :math:`c > 0` is :math:`[0, \infty)`, so the
+      density is
+
+      .. math::
+
+          f(x; c) = c \exp(-c \cdot x), \quad x \ge 0,
+
+      with log-density :math:`\log c - c x`, and 0 (log-density
+      :math:`-\infty`) for :math:`x < 0`, outside the support. For
+      :math:`c \le 0` there is no normalizable support: a constant
+      :math:`c \le 0` raises ``ValueError`` when the model is built, and a
+      free :math:`c \le 0` gives a NaN density and log-density. HS3 does not
+      state the natural support of the exponential; see
+      https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/181.
 
     Parameters:
         x (str): Input variable name.
         c (str): Rate/decay parameter (coefficient).
 
     Note:
-        The HS3 specification defines the density as
-        :math:`(1/\mathcal{M}) \exp(-c \cdot x)`, where :math:`\mathcal{M}` is the
-        domain measure. This distribution is normalized over its observable
-        domain, so the constant rate factor :math:`c` in the delegated
-        :math:`c \exp(-c \cdot x)` divides out and the normalized density equals
-        the HS3 form. The sign convention matches ROOT's RooExponential with the
-        negateCoefficient flag set to True.
+        The sign convention matches ROOT's RooExponential with the
+        negateCoefficient flag set to True; RooExponential without it is
+        :math:`\exp(c \cdot x)`.
 
     ROOT Reference:
         :root:`RooExponential`
@@ -633,12 +653,43 @@ class ExponentialDist(BatchableDistribution):
     x: str | float | int
     c: str | float | int
 
-    def likelihood(self, context: Context) -> TensorVar:
+    def _natural_support_log_density(self, context: Context) -> TensorVar:
+        r"""
+        Log-density :math:`\log c - c x` on the natural support :math:`x \ge 0`, for no range.
+
+        Args:
+            context (dict): Mapping of names to pytensor variables.
+
+        Returns:
+            pytensor.tensor.variable.TensorVariable: :math:`-\infty` for
+            :math:`x < 0`, and NaN wherever :math:`c \le 0`.
+
+        Raises:
+            ValueError: If ``c`` is a constant :math:`\le 0`, for which there
+                is no normalizable natural support.
         """
+        x = context[self._parameters["x"]]
+        c = context[self._parameters["c"]]
+        if isinstance(c, TensorConstant) and np.any(c.data <= 0):
+            msg = (
+                f"Cannot normalize exponential_dist '{self.name}' over its natural "
+                f"support: x has no range and c = {c.data} <= 0, for which "
+                f"exp(-c x) is not integrable on [0, inf). Give "
+                f"'{self._parameters['x']}' a range, or use c > 0."
+            )
+            raise ValueError(msg)
+        # NaN rather than log(0) = -inf at c = 0, so that every c <= 0 is
+        # visibly not a density; NaN also wins over the -inf below 0.
+        log_c = pt.switch(c > 0, pt.log(c), np.nan)
+        return cast(TensorVar, log_c + pt.switch(x >= 0, -c * x, -np.inf))
+
+    def likelihood(self, context: Context) -> TensorVar:
+        r"""
         Builds a symbolic expression for the exponential PDF.
 
-        Delegates to pytensor-distributions' rate-normalized form
-        :math:`c\\,\\exp(-c x)`.
+        With a normalization range for ``x``, the raw density
+        :math:`\exp(-c x)`; with none, :math:`c \exp(-c x)` on the natural
+        support :math:`x \ge 0` (see the class docstring).
 
         Args:
             context (dict): Mapping of names to pytensor variables.
@@ -646,29 +697,29 @@ class ExponentialDist(BatchableDistribution):
         Returns:
             pytensor.tensor.variable.TensorVariable: Symbolic representation of exponential PDF.
         """
+        if not self._matching_observables(context):
+            return cast(TensorVar, pt.exp(self._natural_support_log_density(context)))
         return cast(
             TensorVar,
-            Exponential.pdf(
-                context[self._parameters["x"]],
-                context[self._parameters["c"]],
-            ),
+            pt.exp(-context[self._parameters["c"]] * context[self._parameters["x"]]),
         )
 
     def log_likelihood(self, context: Context) -> TensorVar:
         r"""
         Builds a symbolic expression for the exponential log-PDF.
 
-        Delegates to pytensor-distributions' analytic log form of
-        :meth:`likelihood`:
+        The analytic log form of :meth:`likelihood`: with a normalization
+        range for ``x``,
 
         .. math::
 
-            \log f(x; c) = \log c - c x
+            \log f(x; c) = -c x
 
-        Evaluating this directly (rather than ``pt.log(self.likelihood(...))``)
-        avoids computing :math:`\exp(-cx)` and re-logging it, which underflows
-        to 0.0 (and then to ``-inf``) once :math:`cx` exceeds roughly 745 in
-        float64.
+        finite for either sign of :math:`c`; with none,
+        :math:`\log c - c x` on :math:`x \ge 0`. Evaluating this directly
+        (rather than ``pt.log(self.likelihood(...))``) avoids computing
+        :math:`\exp(-cx)` and re-logging it, which underflows to 0.0 (and then
+        to ``-inf``) once :math:`cx` exceeds roughly 745 in float64.
 
         Args:
             context (dict): Mapping of names to pytensor variables.
@@ -676,43 +727,38 @@ class ExponentialDist(BatchableDistribution):
         Returns:
             pytensor.tensor.variable.TensorVariable: Symbolic representation of exponential log-PDF.
         """
+        if not self._matching_observables(context):
+            return self._natural_support_log_density(context)
         return cast(
             TensorVar,
-            Exponential.logpdf(
-                context[self._parameters["x"]],
-                context[self._parameters["c"]],
-            ),
+            -context[self._parameters["c"]] * context[self._parameters["x"]],
         )
 
     def _normalization_integral(
         self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
     ) -> TensorVar | None:
         r"""
-        Exact integral of the raw density :math:`c\,e^{-cx}` between ``lower`` and ``upper``.
+        Exact integral of the raw density :math:`e^{-cx}` between ``lower`` and ``upper``.
 
-        The raw density vanishes for :math:`x < 0`, so the bounds are first
-        clipped to :math:`a = \max(\text{lower}, 0)` and
-        :math:`b = \max(\text{upper}, 0)`. With :math:`w = b - a \ge 0`,
+        With :math:`a` = ``lower``, :math:`b` = ``upper``, :math:`w = b - a`,
+        and :math:`s` the end of the window where the density is larger
+        (:math:`s = a` for :math:`c > 0`, :math:`s = b` otherwise),
 
         .. math::
 
-            \int_a^b c\,e^{-cx}\,dx = e^{-ca} - e^{-cb}
-            = \begin{cases}
-                -e^{-ca}\,\operatorname{expm1}(-cw), & c > 0, \\
-                e^{-cb}\,\operatorname{expm1}(cw), & c \le 0,
-              \end{cases}
+            \int_a^b e^{-cx}\,dx = e^{-cs}\,w\,\frac{\operatorname{expm1}(u)}{u},
+            \qquad u = -|c|\,w \le 0,
 
-        factored at the end of the window where the density is larger in
-        magnitude, so that the ``expm1`` factor lies in :math:`(-1, 0]`, keeps
-        the digits that :math:`e^{-ca} - e^{-cb}` would lose in a narrow
-        window, and overflows in neither branch. For :math:`c < 0`, a growing
-        exponential, the raw density and its integral are both negative and
-        their ratio is the normalized density (the log-density is NaN there,
-        since :meth:`log_likelihood` takes :math:`\log c`). At :math:`c = 0`
-        the raw density and the integral are both 0, as with quadrature, and
-        the normalized density is NaN. For :math:`c > 0`, :math:`e^{-ca}`
-        underflows to 0 once :math:`ca` exceeds roughly 745 in float64, and
-        the normalized density is then infinite or NaN.
+        which is :math:`(e^{-ca} - e^{-cb})/c` for :math:`c \ne 0` and
+        :math:`w` for :math:`c = 0`. Factoring at :math:`s` keeps
+        :math:`\operatorname{expm1}(u)/u` in :math:`(0, 1]`, so the factor
+        neither overflows nor, in a narrow window, loses the digits that
+        :math:`e^{-ca} - e^{-cb}` would. At :math:`u = 0` the factor is
+        replaced by its series :math:`1 + u/2`, which has the right value and
+        derivative there, so the gradient at :math:`c = 0` is the limit from
+        either side. :math:`e^{-cs}` still overflows once :math:`-cs` exceeds
+        roughly 709 in float64, and underflows to 0 below roughly -745, where
+        the normalized density is infinite or NaN.
 
         The bounds are substituted into the observable's view, so the result
         has the view's shape with every axis of length 1, as for the
@@ -739,16 +785,22 @@ class ExponentialDist(BatchableDistribution):
 
         # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
         lower_t, upper_t = bound_tensors(leaf, lower, upper)
-        a = pt.maximum(substitute_variable(view, leaf, lower_t), 0.0)
-        b = pt.maximum(substitute_variable(view, leaf, upper_t), 0.0)
+        a = substitute_variable(view, leaf, lower_t)
+        b = substitute_variable(view, leaf, upper_t)
+        width = b - a
 
         decaying = c > 0
         start = pt.switch(decaying, a, b)
         # -|c| w, written with c itself on the c <= 0 side so that the
         # gradient at c = 0 is the limit from either side.
-        exponent = pt.switch(decaying, -c, c) * (b - a)
-        sign = pt.switch(decaying, -1.0, 1.0)
-        return cast(TensorVar, sign * pt.exp(-c * start) * pt.expm1(exponent))
+        u = pt.switch(decaying, -c, c) * width
+        nonzero = u < 0
+        # expm1(u)/u, with a placeholder divisor of 1 at u = 0 so that the
+        # unused branch has a finite gradient.
+        ratio = pt.switch(
+            nonzero, pt.expm1(u) / pt.switch(nonzero, u, 1.0), 1.0 + u / 2.0
+        )
+        return cast(TensorVar, pt.exp(-c * start) * width * ratio)
 
 
 class LogNormalDist(SampleableDistribution, BatchableDistribution):

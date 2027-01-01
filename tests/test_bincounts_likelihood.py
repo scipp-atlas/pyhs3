@@ -17,6 +17,7 @@ from scipy import integrate, stats
 from scipy.special import gammaln
 
 from pyhs3 import Workspace
+from pyhs3.exceptions import WorkspaceValidationError
 
 # Non-uniform bins on [110, 140].
 EDGES = [110.0, 118.0, 122.0, 125.0, 131.0, 140.0]
@@ -314,3 +315,57 @@ class TestBinCountsDensityLikelihood:
         del spec["distributions"][0]["axes"]
         with pytest.raises(ValueError, match="axes"):
             Workspace(**spec)
+
+
+class TestUnderlyingDistributionReferredToOnce:
+    """HS3: the underlying distribution of a ``bincounts_extended_dist`` belongs to it alone."""
+
+    def test_likelihood_listing_the_underlying_distribution_is_rejected(self):
+        """A likelihood that lists the underlying distribution too is invalid."""
+        spec = _extended_workspace()
+        spec["data"].append({**spec["data"][0], "name": "more_obs"})
+        spec["likelihoods"][0]["distributions"].append("signal")
+        spec["likelihoods"][0]["data"].append("more_obs")
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace(**spec)
+        message = str(excinfo.value)
+        assert "distributions['bc'] (bincounts_extended_dist)" in message
+        assert "likelihoods['L']" in message
+        assert "'signal'" in message
+
+    def test_other_distribution_referring_to_it_is_rejected(self):
+        """Another distribution built on the underlying distribution is invalid."""
+        spec = _extended_workspace()
+        spec["distributions"].append(
+            {"name": "other", "type": "product_dist", "factors": ["signal"]}
+        )
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace(**spec)
+        message = str(excinfo.value)
+        assert "distributions['bc'] (bincounts_extended_dist)" in message
+        assert "distributions['other'] (product_dist)" in message
+
+    def test_rate_extended_dist_sharing_it_is_rejected(self):
+        """A point process on the same underlying distribution is a second reference."""
+        spec = _extended_workspace()
+        spec["distributions"].append(
+            {"name": "ppp", "type": "rate_extended_dist", "rate": 3.0, "dist": "signal"}
+        )
+        with pytest.raises(WorkspaceValidationError) as excinfo:
+            Workspace(**spec)
+        message = str(excinfo.value)
+        assert "distributions['bc'] (bincounts_extended_dist)" in message
+        assert "distributions['ppp'] (rate_extended_dist)" in message
+
+    def test_function_referring_to_it_is_rejected(self):
+        """A function of the underlying distribution is a reference to it."""
+        spec = _extended_workspace()
+        spec["functions"] = [
+            {"name": "g", "type": "product", "factors": ["signal", 2.0]}
+        ]
+        with pytest.raises(WorkspaceValidationError, match=r"functions\['g'\]"):
+            Workspace(**spec)
+
+    def test_only_reference_is_valid(self):
+        """The bin-count distribution as the only component naming its distribution is valid."""
+        Workspace(**_extended_workspace())

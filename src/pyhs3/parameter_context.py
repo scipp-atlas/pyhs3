@@ -127,6 +127,13 @@ class ParameterContext:
             point.name for point in self.parameter_set if point.const
         ) | frozenset(self.fixed)
 
+    @cached_property
+    def defined(self) -> frozenset[str]:
+        """Names the parameter point sets or the domain has an axis for, of any kind."""
+        return frozenset(point.name for point in self.parameter_set) | frozenset(
+            axis.name for axis in self._domain_axes(Axis)
+        )
+
     def _domain_axes(self, cls: type[AxisT]) -> list[AxisT]:
         """Axes of type ``cls`` of the domain; none if it is not a product domain."""
         if not isinstance(self.domain, ProductDomain):

@@ -755,6 +755,10 @@ class TestArrayEvaluation:
         """Every distribution has a density of its own, built in a model without a likelihood."""
         spec = _base()
         spec["distributions"] += _array_spec()["distributions"]
+        # The means of the array factors are parameters a model must define.
+        spec["parameter_points"][0]["parameters"] += _array_spec()["parameter_points"][
+            0
+        ]["parameters"]
         spec["likelihoods"] = [spec["likelihoods"][0]]
         spec["analyses"] = []
         ws = Workspace(**spec)

@@ -1319,9 +1319,21 @@ class Workspace(BaseModel):
             parameters_of_interest=tuple(target.parameters_of_interest or ()),
         )
         observables = self._extract_observables(likelihood_obj)
-        # The three checks share one walk of the likelihood's dependencies.
+        # The checks share one walk of the likelihood's dependencies.
         parameters = graph.parameters_of(
             name for name in likelihood_obj.distribution_names() if name in graph
+        )
+        # First, so that a name nothing defines is reported with the fields
+        # referring to it rather than as a violation of section 2.7.  A name
+        # that another parameter point of the workspace sets is no misspelling:
+        # it is left to section 2.7, whose error suggests that parameter point
+        # (and which rejects it all the same).
+        graph.check_references_defined(
+            parameters,
+            context.defined.union(
+                observables,
+                (point.name for pset in self.parameter_points or [] for point in pset),
+            ),
         )
         check_analysis_parameters(
             target,
@@ -1418,6 +1430,10 @@ class Workspace(BaseModel):
             :class:`~pyhs3.parameter_context.ParameterContext`: The resolved context.
 
         Raises:
+            WorkspaceValidationError: If the likelihood of an analysis uses a
+                parameter that nothing defines: not the parameter point, the
+                analysis domains, a data axis or a variate of a distribution;
+                the message names each field that refers to it.
             UnlistedParameterError: If an analysis violates HS3 section 2.7.
             MissingInitialValueError: If a free parameter of an analysis has
                 no starting value in the parameter point.
@@ -1507,6 +1523,10 @@ class Workspace(BaseModel):
                 is not a parameter of the model.
             DuplicateEntityError: If an entry of the parameter point names a
                 function, distribution, modifier or constant.
+            WorkspaceValidationError: If the model uses a parameter that
+                nothing defines: not the parameter point, the domain, a data
+                axis or a variate of a distribution; the message names each
+                field that refers to it.
         """
         target = self._select_target(
             name, analysis=analysis, likelihood=likelihood, domain=domain

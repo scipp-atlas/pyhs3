@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar, cast
 
@@ -18,8 +18,12 @@ import rustworkx as rx
 from pyhs3.base import Evaluable, HasDependencies, HasInternalNodes
 from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import Distribution
-from pyhs3.exceptions import DuplicateEntityError
-from pyhs3.functions.core import BatchableFunction
+from pyhs3.exceptions import (
+    DuplicateEntityError,
+    WorkspaceValidationError,
+    object_label,
+)
+from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.typing.aliases import EntityType, TensorVar
 
 T = TypeVar("T")
@@ -427,6 +431,58 @@ class DependencyGraph:
             if node is not None and node["type"] != "parameter":
                 raise _duplicate_entity_error(point.name, "parameter", node["type"])
 
+    def check_references_defined(
+        self, parameters: Iterable[str], defined: Container[str]
+    ) -> None:
+        """Reject a parameter that nothing the model is built from defines.
+
+        A ``"parameter"`` node is a name that entities reference and no
+        function, distribution or modifier defines.  ``parameters`` are the
+        parameter nodes a model uses (those its roots depend on), and
+        ``defined`` the names its parameter point, domain and data axes
+        define.  A variate of a distribution of the graph is an observable,
+        and a name ending in ``_observed`` the observed data of a binned
+        distribution, so both are defined too.  Any other name would become
+        a free parameter of unknown range, which hides a misspelt reference.
+
+        Raises:
+            WorkspaceValidationError: Naming, for each such name, every field
+                of a function or distribution that refers to it.
+        """
+        undefined = {
+            name
+            for name in parameters
+            if name not in defined and not name.endswith("_observed")
+        }
+        if undefined:
+            undefined -= {
+                name
+                for entity in self.entities.values()
+                if isinstance(entity, Distribution)
+                for name in entity.variate_names()
+            }
+        if not undefined:
+            return
+        lines = []
+        # A modifier's references are listed by the prediction that holds it,
+        # with the sample and modifier in the location.
+        for entity in self.entities.values():
+            if not isinstance(entity, Evaluable):
+                continue
+            label = object_label(
+                "functions" if isinstance(entity, Function) else "distributions",
+                entity.name,
+                entity.type,
+            )
+            lines.extend(
+                f"  - {label}{where} references '{name}', which no parameter "
+                "point or domain defines"
+                for where, name in entity.references.items()
+                if name in undefined
+            )
+        msg = "Model has unresolved references:\n" + "\n".join(lines)
+        raise WorkspaceValidationError(msg)
+
 
 def build_dependency_graph(functions: Any, distributions: Any) -> DependencyGraph:
     """
@@ -434,9 +490,12 @@ def build_dependency_graph(functions: Any, distributions: Any) -> DependencyGrap
 
     Creates a directed graph representing dependencies between parameters,
     functions, and distributions, with the constants mapping for lookup
-    during graph evaluation.  Unknown parameter references are automatically
-    created as parameter nodes.  The graph does not depend on a parameter
-    point, so one graph serves every parameter point of an operation.
+    during graph evaluation.  A name that an entity references and no
+    function, distribution or modifier defines is a parameter node; whether
+    the parameter point, domain or data of a model defines it is checked when
+    the model is built (:meth:`DependencyGraph.check_references_defined`).
+    The graph does not depend on a parameter point, so one graph serves every
+    parameter point of an operation.
 
     Args:
         functions: Collection of function definitions

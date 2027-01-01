@@ -5130,6 +5130,15 @@ class TestStableLogSumExp:
         grad_val = f(np.array([-np.inf, -5.0, -5.5]))
         assert np.all(np.isfinite(grad_val)), f"gradient has NaN/Inf: {grad_val}"
 
+    def test_one_huge_term_does_not_overflow(self):
+        """exp(1000) overflows float64; the max shift keeps the result 1000."""
+        x = pt.dvector("x")
+        f = pytensor.function([x], _stable_logsumexp(x, axis=0))
+
+        np.testing.assert_allclose(
+            f(np.array([1000.0, 0.0, -1000.0])), 1000.0, rtol=1e-15
+        )
+
 
 class TestSignedLogSumExp:
     """``_stable_logsumexp`` with weights computes log(sum(w_i exp(x_i))).
@@ -5239,6 +5248,26 @@ class TestSignedLogSumExp:
         xv = np.array([-120.0, -20.0])
         wv = np.array([2.0, 0.0])
         np.testing.assert_allclose(grad(xv, wv), [0.5, 0.5 * np.exp(100.0)], rtol=1e-12)
+
+    def test_all_neg_inf_gives_neg_inf(self):
+        """Every weighted term -inf reduces to -inf, not NaN, as without weights."""
+        f = self._compile()
+        value = f(np.full(3, -np.inf), np.array([1.0, 2.0, 0.5]))
+        assert value == -np.inf
+
+    def test_all_zero_weights_give_neg_inf(self):
+        """Every weight zero is a total of exactly zero: -inf, not NaN."""
+        f = self._compile()
+        assert f(np.array([-1.0, 3.0]), np.zeros(2)) == -np.inf
+
+    def test_one_huge_weighted_term_does_not_overflow(self):
+        """exp(1000) overflows float64; the shift keeps log(2 exp(1000)) finite."""
+        f = self._compile()
+        np.testing.assert_allclose(
+            f(np.array([1000.0, 0.0]), np.array([2.0, 1.0])),
+            1000.0 + np.log(2.0),
+            rtol=1e-15,
+        )
 
 
 class TestMixtureDist:

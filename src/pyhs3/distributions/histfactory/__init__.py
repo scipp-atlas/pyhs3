@@ -25,9 +25,11 @@ from pyhs3.distributions.histfactory.kernel import HistFactoryKernel
 from pyhs3.distributions.histfactory.modifiers import (
     HistoSysModifier,
     InterpolatedModifier,
+    Modifier,
     ParametersModifier,
 )
 from pyhs3.distributions.histfactory.samples import Sample, Samples
+from pyhs3.exceptions import object_label
 from pyhs3.typing.aliases import TensorVar
 
 
@@ -150,6 +152,42 @@ class HistFactoryPrediction(Evaluable):  # pylint: disable=abstract-method
                     )
                     raise ValueError(msg)
         return self
+
+    def labelled_modifiers(self) -> list[tuple[str, Modifier]]:
+        """Each modifier, with its location in the prediction as error messages show it.
+
+        The location names the sample and the modifier (:func:`~pyhs3.exceptions.object_label`),
+        such as ``samples['s1'] > modifiers['mu'] (normfactor)``; it follows the
+        prediction's own label after ``" > "``.
+        """
+        return [
+            (
+                " > ".join(
+                    [
+                        object_label("samples", sample.name, index=sample_index),
+                        object_label(
+                            "modifiers",
+                            modifier.name,
+                            modifier.type,
+                            index=modifier_index,
+                            parameters=modifier.parameters,
+                        ),
+                    ]
+                ),
+                modifier,
+            )
+            for sample_index, sample in enumerate(self.samples)
+            for modifier_index, modifier in enumerate(sample.modifiers)
+        ]
+
+    @property
+    def references(self) -> dict[str, str]:
+        """The names the modifiers refer to, each keyed by its modifier and field."""
+        return {
+            f" > {where}{field}": name
+            for where, modifier in self.labelled_modifiers()
+            for field, name in modifier.references.items()
+        }
 
     @property
     def parameters(self) -> set[str]:

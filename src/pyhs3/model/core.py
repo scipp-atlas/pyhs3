@@ -168,7 +168,11 @@ class Model(DistributionEvaluator):
             DuplicateEntityError: If an entry of the parameter point of
                 ``context`` names a function, distribution or constant.
             WorkspaceValidationError: If ``likelihood`` names a distribution
-                that is not in ``distributions``.
+                that is not in ``distributions``, or if the model uses a
+                parameter that nothing defines: not the parameter point nor
+                the domain of ``context``, ``observables``,
+                ``normalization_ranges``, or a variate of a distribution; the
+                message names each field that refers to it.
         """
         if isinstance(vectorize, str):
             msg = f"vectorize takes an iterable of names, not the string {vectorize!r}"

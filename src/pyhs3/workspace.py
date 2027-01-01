@@ -440,43 +440,26 @@ class Workspace(BaseModel):
                 prediction.name,
                 prediction.type,
             )
-            for sample_index, sample in enumerate(prediction.samples):
-                for modifier_index, modifier in enumerate(sample.modifiers):
-                    where = " > ".join(
-                        [
-                            channel,
-                            object_label("samples", sample.name, index=sample_index),
-                            object_label(
-                                "modifiers",
-                                modifier.name,
-                                modifier.type,
-                                index=modifier_index,
-                                parameters=modifier.parameters,
-                            ),
-                        ]
+            for location, modifier in prediction.labelled_modifiers():
+                where = f"{channel} > {location}"
+                constraints = modifier.constraints or [None] * len(modifier.parameters)
+                for parameter, constraint in zip(
+                    modifier.parameters, constraints, strict=True
+                ):
+                    if constraint is not None:
+                        self._check_constraint_target(distributions, constraint, where)
+                        named[prediction.name].setdefault(constraint, where)
+                    first, first_where = first_use.setdefault(
+                        parameter, (constraint, where)
                     )
-                    constraints = modifier.constraints or [None] * len(
-                        modifier.parameters
-                    )
-                    for parameter, constraint in zip(
-                        modifier.parameters, constraints, strict=True
-                    ):
-                        if constraint is not None:
-                            self._check_constraint_target(
-                                distributions, constraint, where
-                            )
-                            named[prediction.name].setdefault(constraint, where)
-                        first, first_where = first_use.setdefault(
-                            parameter, (constraint, where)
+                    if first != constraint:
+                        msg = (
+                            f"Parameter '{parameter}' is constrained by "
+                            f"{first!r} in {first_where} but by "
+                            f"{constraint!r} in {where}; modifiers sharing a "
+                            "parameter must name the same constraint"
                         )
-                        if first != constraint:
-                            msg = (
-                                f"Parameter '{parameter}' is constrained by "
-                                f"{first!r} in {first_where} but by "
-                                f"{constraint!r} in {where}; modifiers sharing a "
-                                "parameter must name the same constraint"
-                            )
-                            raise ValueError(msg)
+                        raise ValueError(msg)
         for likelihood in likelihoods:
             self._check_constraints_listed_once(likelihood, named, referenced_names)
 
@@ -1336,9 +1319,21 @@ class Workspace(BaseModel):
             parameters_of_interest=tuple(target.parameters_of_interest or ()),
         )
         observables = self._extract_observables(likelihood_obj)
-        # The three checks share one walk of the likelihood's dependencies.
+        # The checks share one walk of the likelihood's dependencies.
         parameters = graph.parameters_of(
             name for name in likelihood_obj.distribution_names() if name in graph
+        )
+        # First, so that a name nothing defines is reported with the fields
+        # referring to it rather than as a violation of section 2.7.  A name
+        # that another parameter point of the workspace sets is no misspelling:
+        # it is left to section 2.7, whose error suggests that parameter point
+        # (and which rejects it all the same).
+        graph.check_references_defined(
+            parameters,
+            context.defined.union(
+                observables,
+                (point.name for pset in self.parameter_points or [] for point in pset),
+            ),
         )
         check_analysis_parameters(
             target,
@@ -1435,6 +1430,10 @@ class Workspace(BaseModel):
             :class:`~pyhs3.parameter_context.ParameterContext`: The resolved context.
 
         Raises:
+            WorkspaceValidationError: If the likelihood of an analysis uses a
+                parameter that nothing defines: not the parameter point, the
+                analysis domains, a data axis or a variate of a distribution;
+                the message names each field that refers to it.
             UnlistedParameterError: If an analysis violates HS3 section 2.7.
             MissingInitialValueError: If a free parameter of an analysis has
                 no starting value in the parameter point.
@@ -1524,6 +1523,10 @@ class Workspace(BaseModel):
                 is not a parameter of the model.
             DuplicateEntityError: If an entry of the parameter point names a
                 function, distribution or constant.
+            WorkspaceValidationError: If the model uses a parameter that
+                nothing defines: not the parameter point, the domain, a data
+                axis or a variate of a distribution; the message names each
+                field that refers to it.
         """
         target = self._select_target(
             name, analysis=analysis, likelihood=likelihood, domain=domain

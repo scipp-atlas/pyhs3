@@ -461,6 +461,11 @@ class GraphBuilder:
         for node_idx in sorted_nodes:
             if graph[node_idx]["type"] != "family":
                 self._entity_types[graph[node_idx]["name"]] = graph[node_idx]["type"]
+        # The parameters of the pruned graph are those the model uses.
+        self._dependency_graph.check_references_defined(
+            (name for name, kind in self._entity_types.items() if kind == "parameter"),
+            self.context.defined.union(self._observables, self._normalization_ranges),
+        )
         self._check_vectorize()
 
         with Progress(

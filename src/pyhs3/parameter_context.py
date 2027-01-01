@@ -10,6 +10,7 @@ Build one with :meth:`pyhs3.Workspace.parameter_context`.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TypeVar
@@ -157,3 +158,26 @@ class ParameterContext:
             for axis in self.domain.axes
             if not isinstance(axis, (FixedAxis, CategoricalAxis))
         }
+
+    def warn_outside_domain(
+        self, name: str, value: float, held: str, *, stacklevel: int = 1
+    ) -> None:
+        """Warn if a parameter baked in at ``value`` lies outside its domain.
+
+        Args:
+            name: The parameter's name.
+            value: The value it is baked in at.
+            held: How it is baked in, e.g. ``"has const=True with value"``.
+            stacklevel: As for :func:`warnings.warn`, counted from the caller
+                of this method: ``1`` attributes the warning to the caller.
+        """
+        lower, upper = self.domain.get(name, (None, None))
+        if (lower is not None and value < lower) or (
+            upper is not None and value > upper
+        ):
+            warnings.warn(
+                f"Parameter '{name}' {held}"
+                f" {value} outside domain [{lower}, {upper}];"
+                f" using the specified value as-is.",
+                stacklevel=stacklevel + 1,
+            )

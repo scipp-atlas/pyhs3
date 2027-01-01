@@ -6,7 +6,7 @@ import pytest
 from test_model_function_families import _workspace as _family_workspace
 
 import pyhs3
-from pyhs3 import model as model_module
+from pyhs3.model import graph as graph_module
 
 
 @pytest.fixture
@@ -62,14 +62,14 @@ class TestEntityType:
 
     def test_family_names_are_not_reported(self, monkeypatch):
         family_names = []
-        plan_families = model_module.plan_families
+        plan_families = graph_module.plan_families
 
         def recording_plan_families(*args, **kwargs):
             families = list(plan_families(*args, **kwargs))
             family_names.extend(family.name for family in families)
             return families
 
-        monkeypatch.setattr(model_module, "plan_families", recording_plan_families)
+        monkeypatch.setattr(graph_module, "plan_families", recording_plan_families)
         ws = _family_workspace()
         model = ws.model("A", progress=False)
 

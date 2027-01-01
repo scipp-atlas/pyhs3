@@ -9,7 +9,7 @@ optional, and re-lays-out the graph afterward so node boxes shrink to fit the
 shorter labels instead of keeping pydotprint's original (now oversized)
 layout.
 
-Used by :meth:`pyhs3.Model.visualize_graph`.
+Used by :meth:`pyhs3.Model.visualize_graph`, through :func:`visualize_graph`.
 """
 
 from __future__ import annotations
@@ -332,3 +332,57 @@ def render_graph(
     finally:
         tmp_dot.unlink(missing_ok=True)
     return outfile
+
+
+def visualize_graph(
+    distributions: Mapping[str, TensorVar],
+    name: str,
+    fmt: str = "svg",
+    outfile: str | None = None,
+    path: str | None = None,
+    *,
+    op_params: OpParamMode | Mapping[str, OpParamMode] = DEFAULT_OP_PARAMS,
+    show_id: bool = False,
+    show_dtype: bool = False,
+    show_shape: bool = False,
+    const_arrays: ConstArrayMode = "elide",
+    const_array_threshold: int = 8,
+) -> str:
+    """Render the graph of the distribution ``name`` of ``distributions`` to a file.
+
+    The body of :meth:`pyhs3.Model.visualize_graph`, which documents the
+    arguments; the keyword-only ones are passed on to :func:`render_graph`.
+
+    Returns:
+        The path the image was written to.
+
+    Raises:
+        ValueError: If ``distributions`` has no entry for ``name``.
+        ImportError: If pydot is not installed.
+    """
+    if name not in distributions:
+        msg = f"Distribution '{name}' not found in model"
+        raise ValueError(msg)
+
+    dist = distributions[name]
+
+    if outfile is not None:
+        filename = outfile
+    else:
+        base_filename = f"{name}_graph.{fmt}"
+        if path is not None:
+            filename = str(Path(path) / base_filename)
+        else:
+            filename = base_filename
+
+    return render_graph(
+        dist,
+        filename,
+        fmt,
+        op_params=op_params,
+        show_id=show_id,
+        show_dtype=show_dtype,
+        show_shape=show_shape,
+        const_arrays=const_arrays,
+        const_array_threshold=const_array_threshold,
+    )

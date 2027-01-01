@@ -13,8 +13,8 @@ from pytensor.graph.traversal import explicit_graph_inputs, io_toposort
 from pytensor.tensor.basic import Split
 
 import pyhs3
-from pyhs3 import model as model_module
 from pyhs3.distributions import GaussianDist
+from pyhs3.model import graph as graph_module
 
 
 def _workspace(duplicates: tuple[tuple[str, str], ...] = ()) -> pyhs3.Workspace:
@@ -109,7 +109,7 @@ def _workspace(duplicates: tuple[tuple[str, str], ...] = ()) -> pyhs3.Workspace:
 @pytest.fixture
 def unbatched(monkeypatch):
     """Build models without families, as the per-member reference."""
-    monkeypatch.setattr(model_module, "plan_families", lambda *_a, **_k: [])
+    monkeypatch.setattr(graph_module, "plan_families", lambda *_a, **_k: [])
 
 
 def _model(duplicates: tuple[tuple[str, str], ...] = ()):

@@ -7,6 +7,10 @@ backend's), or :class:`JaxBuilder`, by transpiling to JAX.  Each writes its
 compiled function to the on-disk cache and loads it back on a later call
 (:func:`load_or_build`), except a function of the LLVM backend, which cannot
 be pickled and is never cached.
+
+:meth:`pyhs3.Model.compile_nll` sorts the inputs of its likelihood for
+:func:`~pyhs3.compiled.compile_nll` with :func:`nll_inputs` and
+:func:`swappable_data`.
 """
 
 from __future__ import annotations
@@ -14,9 +18,10 @@ from __future__ import annotations
 import logging
 import pickle
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -27,10 +32,16 @@ from pytensor.configdefaults import config
 from pytensor.gradient import jacobian
 from pytensor.graph.basic import Variable
 from pytensor.graph.replace import clone_replace
+from pytensor.graph.traversal import explicit_graph_inputs
 
 from pyhs3.base import stack_columns
 from pyhs3.transpile import jaxify
 from pyhs3.typing.aliases import TensorVar
+
+if TYPE_CHECKING:
+    from pytensor.tensor.variable import TensorConstant
+
+    from pyhs3.parameter_context import ParameterContext
 
 try:  # JAX is an optional dependency, needed only for backend="jax".
     import jax
@@ -325,3 +336,134 @@ class JaxBuilder:
         """Compile the exported module serialized in ``data``."""
         assert jax_export is not None
         return self._compile(jax_export.deserialize(bytearray(data)))
+
+
+@dataclass(frozen=True)
+class NLLInputs:
+    """The graph inputs of a model's likelihood, sorted for :func:`~pyhs3.compiled.compile_nll`.
+
+    ``free`` holds the free parameters in the order of the parameter vector,
+    with their starting values ``start`` and domain ``bounds``; ``baked``
+    maps every other named input (the data, and the parameters held fixed)
+    to the value baked into the compiled function.
+    """
+
+    free: list[TensorVar]
+    baked: dict[TensorVar, npt.NDArray[np.float64]]
+    start: list[float]
+    bounds: list[tuple[float, float]]
+
+
+def nll_inputs(
+    log_prob: TensorVar,
+    data: dict[str, npt.NDArray[np.float64]],
+    context: ParameterContext,
+    fixed: dict[str, float],
+) -> NLLInputs:
+    """Sort the named inputs of ``log_prob`` for :meth:`pyhs3.Model.compile_nll`.
+
+    An input named in ``data`` is baked in at its data, a parameter named in
+    ``fixed`` at its value there; every other input is a free parameter,
+    starting at its value in ``context``.
+
+    Raises:
+        ValueError: If ``fixed`` names a ``const`` parameter or a name that
+            is not a free parameter of ``log_prob``, if a free parameter is
+            batched, or if one has no starting value in ``context``.
+    """
+    start = context.values
+    if already_const := sorted(set(fixed) & context.const):
+        msg = (
+            f"Cannot fix parameter(s) {', '.join(already_const)}: they are "
+            "const, so already baked in at their parameter-set values."
+        )
+        raise ValueError(msg)
+    free: list[TensorVar] = []
+    baked: dict[TensorVar, npt.NDArray[np.float64]] = {}
+    names: list[str] = []
+    inputs = [
+        cast(TensorVar, var)
+        for var in explicit_graph_inputs([log_prob])
+        if var.name is not None
+    ]
+    for var in inputs:
+        if var.name in data:
+            baked[var] = data[var.name]
+        elif var.ndim != 0:
+            msg = (
+                f"Free parameter '{var.name}' is batched (ndim={var.ndim}); "
+                "compile_nll needs scalar free parameters, one entry each "
+                "in the parameter vector."
+            )
+            raise ValueError(msg)
+        elif var.name in fixed:
+            value = np.float64(fixed[var.name])
+            # Attributed to the caller of Model.compile_nll.
+            context.warn_outside_domain(var.name, value, "is fixed at", stacklevel=3)
+            baked[var] = np.asarray(value)
+        else:
+            free.append(var)
+            names.append(cast(str, var.name))
+    parameters = {var.name for var in inputs if var.name not in data}
+    if unknown := sorted(set(fixed) - parameters):
+        msg = (
+            f"Cannot fix {', '.join(unknown)}: not free parameters of this likelihood."
+        )
+        raise ValueError(msg)
+    if missing := sorted(set(names) - start.keys()):
+        msg = (
+            f"No starting value for free parameter(s): {', '.join(missing)}. "
+            "Set them in the parameter point, or pass a complete "
+            "parameter_set= to Workspace.model."
+        )
+        raise ValueError(msg)
+    domain_bounds = context.bounds
+    bounds = [domain_bounds.get(name, (-np.inf, np.inf)) for name in names]
+    return NLLInputs(free, baked, [start[name] for name in names], bounds)
+
+
+def swappable_data(
+    observed_constants: Mapping[str, TensorConstant[Any]],
+    observed_data: Mapping[str, npt.NDArray[np.float64]],
+    auxdata_observables: Mapping[str, TensorConstant[Any]],
+    auxdata: Mapping[str, npt.NDArray[np.float64]],
+    *,
+    data_inputs: bool,
+    auxdata_inputs: bool,
+) -> dict[str, tuple[TensorVar, npt.NDArray[np.float64]]]:
+    """The constants :meth:`pyhs3.Model.compile_nll` makes inputs, with their defaults.
+
+    With ``data_inputs``, the constant of each channel's observed counts
+    (``observed_constants``) and its counts (``observed_data``); with
+    ``auxdata_inputs``, the global observable of each constraint term
+    (``auxdata_observables``) and its value (``auxdata``).  Keyed by
+    channel or constraint name.
+
+    Raises:
+        ValueError: For ``data_inputs`` without a binned channel, or for
+            ``auxdata_inputs`` without auxiliary data.
+    """
+    swappable: dict[str, tuple[TensorVar, npt.NDArray[np.float64]]] = {}
+    if data_inputs:
+        if not observed_constants:
+            msg = (
+                "data_inputs=True swaps the observed counts of binned "
+                "channels; this likelihood has none."
+            )
+            raise ValueError(msg)
+        swappable = {
+            name: (observed_constants[name], counts)
+            for name, counts in observed_data.items()
+        }
+    if auxdata_inputs:
+        if not auxdata_observables:
+            msg = (
+                "auxdata_inputs=True swaps the auxiliary data of the "
+                "constraint terms; this likelihood has none."
+            )
+            raise ValueError(msg)
+        swappable.update(
+            (name, (auxdata_observables[name], values))
+            for name, values in auxdata.items()
+        )
+    return swappable

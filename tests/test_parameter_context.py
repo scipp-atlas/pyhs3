@@ -150,6 +150,28 @@ class TestParameterContext:
         assert context.values == {}
         assert context.const == frozenset()
 
+    @pytest.mark.parametrize(
+        ("name", "value"), [("mu", -1.0), ("mu", 6.0), ("lumi", 0.5)]
+    )
+    def test_warn_outside_domain(self, context, name, value):
+        """A value below or above its axis warns, naming how it is held."""
+        with pytest.warns(UserWarning, match=f"Parameter '{name}' is held at"):
+            context.warn_outside_domain(name, value, "is held at")
+
+    @pytest.mark.parametrize(
+        ("name", "value"), [("mu", 2.0), ("lumi", 7.0), ("unbounded", 1e9)]
+    )
+    def test_no_warning_inside_domain(self, context, name, value, recwarn):
+        """A value inside its axis, or of a parameter with no axis, is silent."""
+        context.warn_outside_domain(name, value, "is held at")
+        assert not recwarn.list
+
+    def test_warning_points_at_the_given_frame(self, context):
+        """stacklevel counts from the method's caller, as for warnings.warn."""
+        with pytest.warns(UserWarning, match="outside domain") as record:
+            context.warn_outside_domain("mu", -1.0, "is held at", stacklevel=1)
+        assert record[0].filename == __file__
+
     def test_bounds_of_untyped_domain_are_empty(self):
         context = ParameterContext(
             parameter_set=ParameterSet(name="p"),

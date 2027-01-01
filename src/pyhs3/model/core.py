@@ -1,0 +1,927 @@
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Iterable, Mapping
+from functools import cached_property
+from typing import TYPE_CHECKING, Literal
+
+import numpy as np
+import numpy.typing as npt
+from pytensor.compile.mode import Mode
+from pytensor.configdefaults import config
+
+from pyhs3._nll_build import nll_inputs, swappable_data
+from pyhs3.compiled import CompiledNLL, compile_nll
+from pyhs3.distributions import (
+    Distributions,
+)
+from pyhs3.functions import Functions
+from pyhs3.graph_viz import (
+    DEFAULT_OP_PARAMS,
+    ConstArrayMode,
+    OpParamMode,
+    visualize_graph,
+)
+from pyhs3.model.evaluate import DistributionEvaluator
+from pyhs3.model.generate import (
+    ExpectedDataFunction,
+    ParameterFunction,
+    compile_auxdata_parameters,
+    compile_expected_data,
+    expected_data,
+    poisson_toys,
+    sample_auxdata,
+)
+from pyhs3.model.graph import GraphBuilder
+from pyhs3.model.log_prob import AuxdataTerm, build_log_prob
+from pyhs3.model.summary import entity_type, graph_summary, model_repr
+from pyhs3.parameter_context import ParameterContext
+from pyhs3.typing.aliases import EntityType, TensorVar
+
+if TYPE_CHECKING:
+    from pyhs3.likelihoods import Likelihood
+
+log = logging.getLogger(__name__)
+
+# PyTensor mode a :class:`Model` uses unless built with another one.
+_DEFAULT_MODE = "CVM"
+
+
+class Model(DistributionEvaluator):
+    """
+    Probabilistic model with compiled tensor operations.
+
+    A model represents a specific instantiation of a workspace with concrete
+    parameter values and domain constraints. It builds symbolic computation
+    graphs for distributions and functions, with optional compilation for
+    performance optimization.
+
+    The model handles dependency resolution between parameters, functions,
+    and distributions, ensuring proper evaluation order through topological
+    sorting of the computation graph.
+
+    **Single log-space pipeline.** Every distribution node is built exactly
+    once, in log space, as ``self.log_distributions[name]``; the
+    probability-space counterpart ``self.distributions[name]`` is always
+    derived as ``pt.exp(self.log_distributions[name])`` rather than built
+    independently, so the two can never disagree on normalization or on their
+    free inputs -- :meth:`pars` is therefore valid for both :meth:`pdf` and
+    :meth:`logpdf` by construction.
+
+    **HistFactory channels.** For ``HistFactoryDistChannel`` distributions,
+    ``self.log_distributions[name]`` stores the summed per-bin Poisson
+    log-pmf, and ``self._hfdc_log_poisson[name]`` the same term, which
+    ``log_prob`` pairs with the channel's binned data.  ``log_prob`` builds
+    the channels whose modifier parameters are all scalars as one term
+    instead, from one kernel for their yields (see
+    :func:`~pyhs3.distributions.histfactory.joint_log_likelihood`), which
+    equals the sum of their terms.  A channel adds no
+    constraint term: HS3 v0.3 has the likelihood list the constraint
+    distributions its modifiers name, e.g. in ``aux_distributions``.
+
+    HS3 Reference:
+        Models are computational representations of :external+hs3:ref:`HS3 workspaces <hs3.file-format>`.
+    """
+
+    def __init__(
+        self,
+        *,
+        context: ParameterContext,
+        distributions: Distributions,
+        functions: Functions,
+        progress: bool = True,
+        mode: str = _DEFAULT_MODE,
+        observables: dict[str, tuple[float, float]] | None = None,
+        likelihood: Likelihood | None = None,
+        normalization_ranges: dict[str, tuple[float, float]] | None = None,
+        batch_distributions: bool = True,
+        vectorize: Iterable[str] = (),
+    ):
+        """
+        Represents a probabilistic model composed of parameters, domains, distributions, and functions.
+
+        Args:
+            context (ParameterContext): The parameter context: starting
+                values, ``const`` parameters (baked into the graph as
+                constants), domain bounds and parameters of interest.  Use
+                :meth:`pyhs3.Workspace.parameter_context` to derive it from an
+                analysis.  The bounds are not applied in the graph; they are
+                passed to the minimizer through
+                :attr:`pyhs3.compiled.CompiledNLL.bounds`.
+            distributions (Distributions): Set of distributions to include.
+            functions (Functions): Set of functions that compute parameter values.
+            progress (bool): Whether to show progress bar during dependency graph construction.
+            mode (str): PyTensor compilation mode. Defaults to "CVM".
+                       Options: "CVM" (apply all rewrites, use C implementations),
+                       "FAST_RUN" (all rewrites; with PyTensor's config.linker
+                       "auto" (the default) or "numba" it compiles with Numba, which
+                       does not finish compiling large workspaces, and with "cvm"
+                       it is "CVM"),
+                       "FAST_COMPILE" (few rewrites, Python implementations),
+                       "NUMBA" (compile using Numba), "JAX" (compile using JAX),
+                       "PYTORCH" (compile using PyTorch), "DebugMode" (debugging),
+                       "NanGuardMode" (NaN detection).
+            observables (dict[str, tuple[float, float]] | None): Dictionary mapping observable names to (lower, upper) bounds.
+            normalization_ranges (dict[str, tuple[float, float]] | None): Dictionary
+                mapping variate names without a data axis to the (lower, upper)
+                range a distribution with that variate is normalized over (HS3
+                v0.3 section 2.1, "Normalization range"; see
+                :attr:`pyhs3.distributions.Distribution.variates`).  Unlike
+                ``observables``, these names stay scalar parameters.
+                :meth:`pyhs3.Workspace.model` gives an analysis the continuous
+                axes of its domains that have a bound here.
+            batch_distributions (bool): Whether to build the distributions of
+                each :class:`~pyhs3.distributions.BatchableDistribution` type
+                that feed one likelihood channel as one family (see
+                :doc:`/explanation/batched_families`).  ``False`` builds
+                every distribution on its own, which compiles faster cold on
+                the C backend; batchable functions form families either way.
+            vectorize (Iterable[str]): Names of free parameters to build as
+                1-D vectors on the parameter-batch axis, to evaluate many
+                parameter points in one call (see
+                :doc:`/explanation/broadcasting`).  Every other free
+                parameter that is not an observable is a scalar.
+
+        Attributes:
+            context (ParameterContext): The parameter context the model was built from.
+            vectorize (frozenset[str]): The free parameters built as vectors
+                on the parameter-batch axis.
+            normalization_ranges (dict[str, tuple[float, float]]): The
+                ``normalization_ranges`` the model was built with.
+            distributions (dict[str, pytensor.tensor.variable.TensorVariable]): Symbolic distribution expressions.
+            parameters (dict[str, pytensor.tensor.variable.TensorVariable]): Symbolic parameter variables.
+            functions (dict[str, pytensor.tensor.variable.TensorVariable]): Computed function values.
+            log_distributions (dict[str, pytensor.tensor.variable.TensorVariable]): Log-space expression for
+                each distribution, keyed by name; what :meth:`logpdf`/:meth:`logpdf_unsafe` evaluate.
+            mode (str): PyTensor compilation mode.
+            _compiled_functions (dict[str, Callable[..., npt.NDArray[np.float64]]]): Cache of compiled PyTensor functions.
+
+        Raises:
+            TypeError: If ``vectorize`` is a string rather than an iterable of names.
+            ValueError: If ``vectorize`` names a ``const`` parameter (including
+                one on a fixed axis of the domain), an observable, or a name
+                that is not a parameter of the model.
+        """
+        if isinstance(vectorize, str):
+            msg = f"vectorize takes an iterable of names, not the string {vectorize!r}"
+            raise TypeError(msg)
+        self.context = context
+        self.vectorize = frozenset(vectorize)
+        self.normalization_ranges = dict(normalization_ranges or {})
+        self._function_objects = functions  # Store original function objects
+        self.mode = mode
+        super().__init__()
+        self._likelihood = likelihood
+        # Constraint terms of the likelihood whose global observable is a
+        # constant, keyed by constraint name in the order they enter log_prob;
+        # log_prob keeps each observable distinct from equal constants, so
+        # that compile_nll(auxdata_inputs=True) can replace exactly these.
+        # The auxiliary distributions of the likelihood are collected when
+        # log_prob is built.
+        self._auxdata_terms: dict[str, AuxdataTerm] = {}
+        # Constraint terms with no global observable a toy can draw, mapped to
+        # the distribution type, for sample_data's NotImplementedError.
+        self._unsampleable_auxdata_terms: dict[str, str] = {}
+        # The function sample_data() compiles for the parameters of the
+        # auxiliary distributions on its first call with include_auxdata=True,
+        # with the names of its inputs in positional order.
+        self._auxdata_parameters_function: ParameterFunction | None = None
+        # The function expected_data() compiles on its first call, with the
+        # names of its inputs in positional order and of its outputs'
+        # channels in output order.
+        self._expected_data_function: ExpectedDataFunction | None = None
+        # Build dependency graph with proper entity identification.
+        # PyTensor's rewrites concatenate the creation tracebacks of a node's
+        # inputs onto the variable that replaces it, without deduplication; on a
+        # graph with many shared subexpressions (thousands of HistFactory
+        # modifiers) the lists grow until compilation runs out of memory.
+        # The graph is therefore built without tracebacks.
+        with config.change_flags(traceback__limit=0):
+            graph = GraphBuilder(
+                context=context,
+                distributions=distributions,
+                functions=functions,
+                observables=observables or {},
+                normalization_ranges=self.normalization_ranges,
+                likelihood=likelihood,
+                vectorize=self.vectorize,
+                batch_distributions=batch_distributions,
+            ).build(progress=progress)
+        # Every distribution of the graph, the internal nodes of the
+        # workspace's distributions included, by name.
+        self._distribution_objects = graph.distribution_objects
+        self._observables = graph.observables
+        self.parameters = graph.parameters
+        self.functions = graph.functions
+        self.distributions = graph.distributions
+        self.log_distributions = graph.log_distributions
+        self._entity_types = graph.entity_types
+        self._hfdc_log_poisson = graph.hfdc_log_poisson
+        self._hfdc_joint_channels = graph.hfdc_joint_channels
+        self._hfdc_expected_rates = graph.hfdc_expected_rates
+        self._observed_constants = graph.observed_constants
+        # The context the graph was built in; constraint distributions of the
+        # workspace evaluate their sampling parameters in it.
+        self._build_context = graph.context
+
+    @property
+    def data(self) -> dict[str, npt.NDArray[np.float64]]:
+        """Observed data arrays from the workspace, keyed by observable name.
+
+        Only available when the model was built from an analysis or a
+        likelihood (``ws.model("A")`` or ``ws.model(likelihood="L")``).
+        Raises ``RuntimeError`` otherwise.
+
+        Returns a dict suitable for passing directly to a compiled or JAX
+        function alongside :attr:`free_params`::
+
+            jg = pyhs3.jaxify(model.log_prob)
+            jg(**model.data, **model.free_params)
+        """
+        if self._likelihood is None:
+            msg = "data requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
+            raise RuntimeError(msg)
+        return self._likelihood.data_arrays()
+
+    @property
+    def observed_data(self) -> dict[str, npt.NDArray[np.float64]]:
+        """Observed bin counts of each binned channel, keyed by channel name.
+
+        Unlike :attr:`data`, which holds unbinned events keyed by observable,
+        this holds the binned data each HistFactory channel or bin-count
+        distribution (:class:`~pyhs3.distributions.BinCountsDistribution`)
+        of the likelihood is paired with: for each channel, keyed by distribution name in the
+        order of the workspace's distributions, a float64 array of shape
+        ``(B,)``, ``B`` the channel's total number of bins.  These are the
+        counts :attr:`log_prob` bakes in as constants, and the default
+        ``data`` of a likelihood compiled with
+        ``compile_nll(data_inputs=True)``, whose ``data`` argument takes a
+        mapping of the same keys and shapes.  The arrays are copies.  The
+        mapping is empty if the likelihood has no binned channel.
+
+        Raises:
+            RuntimeError: If the model was built without a likelihood.
+        """
+        if self._likelihood is None:
+            msg = "observed_data requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
+            raise RuntimeError(msg)
+        return {
+            dist.name: np.array(self._observed_constants[dist.name].data)
+            for dist in self._distribution_objects
+            if dist.name in self._observed_constants
+        }
+
+    @property
+    def auxdata(self) -> dict[str, npt.NDArray[np.float64]]:
+        """Observed global observables of the constraint terms, keyed by constraint name.
+
+        HS3 v0.3 has no separate concept of a global observable: the observed
+        value of an auxiliary measurement is a constant of a distribution the
+        likelihood lists in ``aux_distributions``
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.4_likelihoods.md).
+        Each such distribution, keyed by its name, has an entry of shape
+        ``()``: its ``x``, if that is a constant of :attr:`log_prob` (a
+        number, a ``const`` parameter or a fixed axis of the domains), else,
+        for a Gaussian, its ``mean`` (ROOT writes Gauss(alpha | nom_alpha,
+        1)).  Terms with neither, or of another distribution type than
+        Gaussian, Poisson or log-normal, have no entry, and neither do
+        constraint terms listed in ``distributions``, whose observed values
+        are data.
+
+        These are the values :attr:`log_prob` bakes in, the default
+        auxiliary data of a likelihood compiled with
+        ``compile_nll(auxdata_inputs=True)``, and what
+        ``sample_data(include_auxdata=True)`` draws.  The arrays are float64
+        copies, in the order the terms enter :attr:`log_prob`.
+
+        Raises:
+            RuntimeError: If the model was built without a likelihood, or
+                from a pure model (``data: null``).
+        """
+        if self._likelihood is None:
+            msg = "auxdata requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
+            raise RuntimeError(msg)
+        _ = self.log_prob
+        return {
+            name: np.array(term.observable.data, dtype=np.float64)
+            for name, term in self._auxdata_terms.items()
+        }
+
+    @property
+    def nominal_params(self) -> dict[str, float]:
+        """Default parameter values from the parameter context.
+
+        Returns all parameters, including those marked ``const=True`` (which
+        are baked as ``pytensor.tensor.constant`` in the symbolic graph
+        and are therefore not free inputs to a jaxified expression).
+
+        Use :attr:`free_params` when passing parameters to a jaxified callable
+        to avoid supplying spurious keyword arguments.
+        """
+        return self.context.values
+
+    @property
+    def free_params(self) -> dict[str, float]:
+        """Non-constant parameter values from the parameter context.
+
+        Like :attr:`nominal_params` but excludes parameters whose
+        ``ParameterPoint.const`` flag is ``True`` and observables (whose values
+        come from :attr:`data`).  These are the parameters
+        that remain as free symbolic inputs after model construction, making
+        this dict the correct one to pass to a jaxified callable::
+
+            jg = pyhs3.jaxify(model.log_prob)
+            jg(**model.data, **model.free_params)
+        """
+        const = self.context.const
+        return {
+            name: value
+            for name, value in self.context.values.items()
+            if name not in const and name not in self._observables
+        }
+
+    def compile_nll(
+        self,
+        *,
+        gradient: bool = True,
+        backend: Literal["c", "jax", "llvm"] = "c",
+        fuse: bool = False,
+        mode: Mode | str | None = None,
+        cache: bool | str | os.PathLike[str] | None = None,
+        batched: bool = False,
+        data_inputs: bool = False,
+        auxdata_inputs: bool = False,
+        fixed: Mapping[str, float] | None = None,
+    ) -> CompiledNLL:
+        """Compile the negative log-likelihood for a minimizer.
+
+        Returns a :class:`~pyhs3.compiled.CompiledNLL`: ``-sum(log_prob)``
+        and, by default, its gradient, compiled once as a function of a single
+        1-D vector of the free parameters (ordered as
+        :attr:`~pyhs3.compiled.CompiledNLL.parameter_names`).  Every
+        ``const`` parameter, the observed data unless ``data_inputs=True``,
+        and the auxiliary data unless ``auxdata_inputs=True``, are baked
+        into the compiled function, so each call passes only the free
+        parameters.  The result
+        also carries the starting point (:attr:`free_params`), the domain
+        bounds of each parameter, ready for SciPy or iminuit, and the
+        positions of the analysis parameters of interest
+        (:attr:`~pyhs3.compiled.CompiledNLL.poi_indices`).  Its Hessian
+        (:meth:`~pyhs3.compiled.CompiledNLL.hessian`) is compiled at the
+        first call, with the same backend, mode and cache.  The C backend
+        compiles them with ``-O1`` unless PyTensor's ``gcc__cxxflags``
+        already sets an optimization level; see
+        :func:`~pyhs3.compiled.nll_cxxflags`.
+
+        This is the recommended way to evaluate a likelihood repeatedly; see
+        :doc:`/howto/fit_model`.
+
+        Args:
+            gradient: Also compile the gradient with respect to the free
+                parameters.  The value and gradient then come from one
+                compiled function.
+            backend: ``"c"`` (default) compiles with PyTensor's C linker.
+                ``"jax"`` transpiles the graph to JAX and compiles it with
+                XLA, which needs the optional JAX dependency
+                (``pip install pyhs3[jax]``) and enables JAX's float64 mode
+                (a process-wide JAX setting).  On large workspaces it
+                compiles faster than the C backend and evaluates the value
+                and gradient several times faster.  ``"llvm"`` (opt-in)
+                compiles with PyTensor's experimental LLVM backend, using
+                :func:`~pyhs3.compiled.llvm_nll_mode`; no PyTensor release
+                includes it yet, so it needs PyTensor installed from its main
+                branch together with the ``pytensor-llvm`` package.
+            fuse: Keep PyTensor's elemwise-fusion rewrites (C backend only).  Fused kernels
+                evaluate faster but make the first compile of a large
+                workspace several times slower; see
+                :func:`~pyhs3.compiled.default_nll_mode`.  Use ``fuse=True``
+                for long fitting campaigns, ideally with ``cache=True``.
+            mode: PyTensor compile mode, replacing the default
+                ``default_nll_mode(fuse=fuse)``; e.g. ``"CVM"`` (C
+                backend only).  Cannot be combined with ``fuse=True``.
+                With ``mode=None``, the C backend uses the ``mode`` the
+                model was built with if that is not the default ``"CVM"``
+                and ``fuse`` is ``False``; otherwise it uses
+                ``default_nll_mode(fuse=fuse)``.  The JAX and LLVM backends ignore
+                the model's ``mode``.
+            cache: Cache the compiled function on disk and reuse it when the
+                same likelihood is compiled again with the same options,
+                pyhs3 and PyTensor versions.  ``True`` uses
+                ``$XDG_CACHE_HOME/pyhs3`` (``~/.cache/pyhs3``); a path uses
+                that directory; ``None`` or ``False`` disables caching.  The
+                cached file refers to PyTensor's compiled C modules, so it is
+                only valid on the machine (and PyTensor compile directory)
+                that wrote it.  With ``backend="jax"`` the cache holds a
+                serialized ``jax.export`` module, whose loading skips the
+                PyTensor-to-JAX transpilation, and JAX's persistent
+                compilation cache in its ``xla`` subdirectory holds the XLA
+                executable.  JAX's cache directory is a process-wide setting:
+                pyhs3 sets ``jax_compilation_cache_dir`` only if it is unset,
+                so a directory you configured yourself is kept.  Functions
+                compiled with the LLVM backend cannot be pickled, so with
+                ``backend="llvm"`` (or an LLVM ``mode``) nothing is cached.
+            batched: Evaluate many parameter vectors per call
+                (``backend="jax"`` only).  Returns a
+                :class:`~pyhs3.compiled.BatchedCompiledNLL`, whose methods take
+                a ``(K, P)`` array with one parameter vector per row and
+                return values ``(K,)`` and gradients ``(K, P)``; XLA compiles
+                once per batch size ``K``, at the first call with that size.
+            data_inputs: Make the binned observed counts of the HistFactory
+                channels and bin-count distributions inputs of the compiled function instead of
+                constants, so that one compiled likelihood evaluates on other
+                datasets (toys, Asimov data) without recompiling: its
+                ``value``, ``grad`` and ``value_and_grad`` then take a
+                ``data`` mapping keyed and shaped like :attr:`observed_data`,
+                which is the default.  The data of the other channels
+                (unbinned data) stay baked in, and so
+                do the constraint centres (auxiliary data) unless
+                ``auxdata_inputs=True``.  Off by default, since
+                data-dependent terms such as ``log(n!)`` are then computed on
+                each call instead of folded once at compile time.
+            auxdata_inputs: Make the global observables of the constraint
+                terms (:attr:`auxdata`) inputs of the compiled
+                function instead of constants, so that one compiled
+                likelihood evaluates on toys that randomize them: the
+                ``data`` mapping then also takes them, keyed and shaped like
+                :attr:`auxdata`, which is the default.  With
+                ``data_inputs=True`` as well, one mapping holds the observed
+                counts and the auxiliary data, as
+                ``sample_data(include_auxdata=True)`` returns them.  Constraint
+                terms with no entry in :attr:`auxdata` stay baked in.
+                A separate flag from ``data_inputs``, so that a likelihood
+                compiled for swapped counts alone keeps folding its constraint
+                terms at compile time, and its ``data`` keeps one key per
+                channel.
+            fixed: Free parameters to hold at the given values, keyed by
+                name, e.g. ``{"mu": 0.0}`` for a fixed-POI or profile fit.
+                Each is baked into the compiled function like a ``const``
+                parameter, without rebuilding the model, and left out of
+                :attr:`~pyhs3.compiled.CompiledNLL.parameter_names`, the
+                starting point and the bounds.  A fixed parameter of interest
+                is left out of
+                :attr:`~pyhs3.compiled.CompiledNLL.parameters_of_interest`
+                and :attr:`~pyhs3.compiled.CompiledNLL.poi_indices`, as a
+                ``const`` one is.  A value outside the parameter's domain
+                warns, as for ``const``.  Each distinct set of values
+                compiles anew.
+
+        Returns:
+            CompiledNLL: The compiled likelihood.
+
+        Raises:
+            RuntimeError: If the model was built without a likelihood, or
+                from a pure model (``data: null``).
+            ValueError: If a free parameter has no starting value in the
+                parameter set (the message lists every such name).  Also if a
+                free parameter is batched (named in ``vectorize``);
+                the parameter vector has one entry per scalar parameter.  Also
+                for an unknown backend, for ``fuse=True`` combined with
+                ``mode=``, for ``fuse``/``mode`` with ``backend="jax"`` or
+                ``backend="llvm"``, and
+                for ``batched=True`` without ``backend="jax"``, for
+                ``data_inputs=True`` when the likelihood has no binned
+                channel, and for ``auxdata_inputs=True`` when it
+                has no auxiliary data.  Also if ``fixed`` names a ``const``
+                parameter, or a name that is not a free parameter of the
+                likelihood.
+            ImportError: If ``backend="jax"`` and JAX is not installed, or
+                ``backend="llvm"`` and PyTensor's LLVM backend is not.
+        """
+        if mode is None and backend == "c" and not fuse and self.mode != _DEFAULT_MODE:
+            mode = self.mode
+        log_prob = self.log_prob
+        inputs = nll_inputs(log_prob, self.data, self.context, dict(fixed or {}))
+        return compile_nll(
+            log_prob,
+            inputs.free,
+            inputs.baked,
+            inputs.start,
+            inputs.bounds,
+            gradient=gradient,
+            backend=backend,
+            fuse=fuse,
+            mode=mode,
+            cache=cache,
+            batched=batched,
+            parameters_of_interest=self.context.parameters_of_interest,
+            data=swappable_data(
+                self._observed_constants,
+                self.observed_data,
+                {name: term.observable for name, term in self._auxdata_terms.items()},
+                self.auxdata,
+                data_inputs=data_inputs,
+                auxdata_inputs=auxdata_inputs,
+            ),
+        )
+
+    def expected_data(
+        self, **parametervalues: float | npt.NDArray[np.float64]
+    ) -> dict[str, npt.NDArray[np.float64]]:
+        """Expected Poisson mean of every bin of each binned channel.
+
+        The binned channels are the HistFactory channels and the bin-count
+        distributions (:class:`~pyhs3.distributions.BinCountsDistribution`)
+        built in the model.  These are the rates the main Poisson terms of
+        :attr:`log_prob` compare the observed bin counts with, evaluated at
+        the given parameter values: the Asimov data of the main measurement.
+        Every ``const`` parameter is baked in at its parameter-set value.
+
+        HS3 v0.3 makes both forms of bin-count distribution a product of
+        independent Poisson distributions, one per bin
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1.2_composite_distributions.md).
+        A bin's expected count is its rate: for ``bincounts_extended_dist``
+        the global rate times the underlying distribution's integral over
+        the bin, for ``bincounts_density_dist`` the rate density's integral
+        over the bin.  Neither depends on the observed counts.
+
+        The result covers only the main measurement.  It holds no auxiliary
+        data (the Asimov values of the constraint terms' global observables,
+        see :attr:`auxdata`).  Other distributions have no expected bin
+        counts and are left out.
+
+        The first call compiles one function for all channels, which later
+        calls reuse.
+
+        Args:
+            **parametervalues: Scalar value of each free parameter, keyed by
+                name.  Names the channels do not depend on are ignored, so a
+                full parameter point, such as :attr:`free_params` or
+                ``dict(zip(nll.parameter_names, x))`` for a
+                :class:`~pyhs3.compiled.CompiledNLL` ``nll``, can be passed
+                as is.
+
+        Returns:
+            dict[str, numpy.ndarray]: For each binned channel built in the
+            model, keyed by distribution name in the order of the
+            workspace's distributions, a float64 array of shape ``(B,)``,
+            ``B`` the channel's total number of bins.
+
+        Raises:
+            ValueError: If the model has no HistFactory channel or bin-count
+                distribution, or if a free parameter a channel depends on
+                has no value (the message lists every such name).
+
+        Examples:
+            >>> import pyhs3
+            >>> ws = pyhs3.from_hifa(
+            ...     {
+            ...         "channels": [
+            ...             {
+            ...                 "name": "SR",
+            ...                 "samples": [
+            ...                     {
+            ...                         "name": "signal",
+            ...                         "data": [5.0, 10.0],
+            ...                         "modifiers": [
+            ...                             {"name": "mu", "type": "normfactor", "data": None}
+            ...                         ],
+            ...                     },
+            ...                     {"name": "background", "data": [50.0, 60.0], "modifiers": []},
+            ...                 ],
+            ...             }
+            ...         ],
+            ...         "observations": [{"name": "SR", "data": [52.0, 75.0]}],
+            ...         "measurements": [{"name": "meas", "config": {"poi": "mu", "parameters": []}}],
+            ...         "version": "1.0.0",
+            ...     }
+            ... )
+            >>> model = ws.model("meas", progress=False)
+            >>> model.expected_data(mu=2.0)["model_SR"]  # shape (2,): one mean per bin
+            array([60., 80.])
+        """
+        if self._expected_data_function is None:
+            self._expected_data_function = compile_expected_data(
+                self._distribution_objects,
+                self._hfdc_expected_rates,
+                self.log_distributions,
+                self._build_context,
+                self.mode,
+            )
+        return expected_data(self._expected_data_function, parametervalues)
+
+    def sample_data(
+        self,
+        n: int,
+        *,
+        rng: np.random.Generator,
+        include_auxdata: bool = False,
+        **parametervalues: float | npt.NDArray[np.float64],
+    ) -> dict[str, npt.NDArray[np.float64]]:
+        """Toy datasets: Poisson draws around :meth:`expected_data`, and optionally auxiliary data.
+
+        Each bin of each binned channel (each HistFactory channel and
+        bin-count distribution) is drawn independently from a Poisson
+        distribution whose mean is the bin's :meth:`expected_data` at the
+        given parameter values; HS3 v0.3 defines both forms of bin-count
+        distribution as such a product of Poisson distributions, so the
+        density form is not a multinomial draw at a fixed total.  Row ``i`` of every array together is
+        one toy dataset, keyed like :attr:`observed_data`, so it can be passed
+        as the ``data`` of a likelihood compiled with
+        ``compile_nll(data_inputs=True)``::
+
+            nll.value(x, data={name: counts[i] for name, counts in toys.items()})
+
+        By default only the main measurement is randomized, and the
+        auxiliary data (the global observables of the constraint terms) stay
+        at their observed values: toys conditional on the observed auxiliary
+        data, whose test statistic distribution leaves out the fluctuations
+        of the auxiliary measurements.  With ``include_auxdata=True``, each
+        global observable of :attr:`auxdata` is also drawn from its
+        constraint distribution at the given parameter values, as pyhf's
+        ``make_pdf(pars).sample`` does: Gauss(alpha, 1) for a ``Gauss``
+        single-parameter constraint, Poisson(gamma * tau) for a ``Poisson``
+        per-bin one, and so on.  These fully frequentist toys feed a
+        likelihood compiled with ``compile_nll(data_inputs=True,
+        auxdata_inputs=True)``.  The counts are drawn first, so a full toy
+        has the counts of a main-measurement toy drawn with the same seed.
+
+        Args:
+            n: Number of toy datasets.
+            rng: Source of the random draws; the draws advance its state.
+                Seed it, e.g. ``numpy.random.default_rng(0)``, for
+                reproducible toys.
+            include_auxdata: Also draw the auxiliary data.
+            **parametervalues: Scalar value of each free parameter, as for
+                :meth:`expected_data`.
+
+        Returns:
+            dict[str, numpy.ndarray]: For each binned channel, keyed as
+            :meth:`expected_data`, a float64 array of whole-number counts of
+            shape ``(n, B)``, ``B`` the channel's total number of bins.  With
+            ``include_auxdata=True``, also a float64 array per entry of
+            :attr:`auxdata`, keyed alike, of shape ``(n,)`` for a
+            scalar global observable and ``(n, B')`` for a per-bin one.
+
+        Raises:
+            ValueError: As for :meth:`expected_data`, or if an expected bin
+                count is negative or NaN, which no Poisson distribution has
+                as its mean.  With ``include_auxdata=True``, also if a
+                constraint distribution's parameters are not finite or
+                outside its domain (a negative Poisson rate, say).
+            NotImplementedError: With ``include_auxdata=True``, if a
+                constraint term of the likelihood has no global observable
+                pyhs3 can draw: a distribution other than a Gaussian,
+                Poisson or log-normal one, or one whose global observable is
+                not a constant (a number or ``const`` parameter), or is held
+                by another term.  The message names every such term.
+
+        Examples:
+            For the model of :meth:`expected_data`, three toys at ``mu = 2``:
+
+            >>> import numpy as np
+            >>> import pyhs3
+            >>> ws = pyhs3.from_hifa(
+            ...     {
+            ...         "channels": [
+            ...             {
+            ...                 "name": "SR",
+            ...                 "samples": [
+            ...                     {
+            ...                         "name": "signal",
+            ...                         "data": [5.0, 10.0],
+            ...                         "modifiers": [
+            ...                             {"name": "mu", "type": "normfactor", "data": None}
+            ...                         ],
+            ...                     },
+            ...                     {"name": "background", "data": [50.0, 60.0], "modifiers": []},
+            ...                 ],
+            ...             }
+            ...         ],
+            ...         "observations": [{"name": "SR", "data": [52.0, 75.0]}],
+            ...         "measurements": [{"name": "meas", "config": {"poi": "mu", "parameters": []}}],
+            ...         "version": "1.0.0",
+            ...     }
+            ... )
+            >>> model = ws.model("meas", progress=False)
+            >>> toys = model.sample_data(3, rng=np.random.default_rng(0), mu=2.0)
+            >>> toys["model_SR"].shape  # (n, B): 3 toys of 2 bins
+            (3, 2)
+        """
+        toys = poisson_toys(self.expected_data(**parametervalues), n, rng)
+        if include_auxdata:
+            _ = self.log_prob
+            # Kept before sampling, so a retry after a rejected point
+            # reuses it.
+            if self._auxdata_parameters_function is None:
+                self._auxdata_parameters_function = compile_auxdata_parameters(
+                    self._auxdata_terms, self._unsampleable_auxdata_terms, self.mode
+                )
+            toys.update(
+                sample_auxdata(
+                    self._auxdata_terms,
+                    self._auxdata_parameters_function,
+                    n,
+                    rng,
+                    parametervalues,
+                )
+            )
+        return toys
+
+    @cached_property
+    def log_prob(self) -> TensorVar:
+        """Symbolic joint log-probability expression for the full likelihood.
+
+        A 0-d PyTensor ``TensorVar`` when every parameter is a scalar, and
+        a 1-D one of shape ``(M,)`` when parameters are batched over ``M``
+        points (e.g. a profile scan with a parameter named in ``vectorize``; see
+        :doc:`/explanation/broadcasting`).  Observable data and parameters listed in
+        :attr:`free_params` are symbolic free inputs; parameters with
+        ``const=True`` are baked as compile-time constants and do not appear
+        as free inputs.  The expression is suitable for JAX transpilation,
+        gradient computation, or direct PyTensor compilation.
+
+        Normalization denominators are fixed constants (axis bounds baked at
+        ``Model`` construction time).  For unweighted data, the same compiled/JAX
+        function can be evaluated against different event arrays.  **Weighted**
+        ``UnbinnedData`` entries bake the weights as constants at construction time;
+        to use different weights, a new ``Model`` must be built.
+
+        The workspace defaults for evaluation are available via :attr:`data`
+        and :attr:`free_params`.
+
+        Only available when the model was built from an analysis or a
+        likelihood (``ws.model("A")`` or ``ws.model(likelihood="L")``).
+        Raises ``RuntimeError`` otherwise, and for a pure model
+        (``data: null``), which has no terms until data is
+        paired with its distributions.  Raises ``ValueError`` for a
+        distribution pyhs3 cannot evaluate on its data, such as one paired
+        with an in-line number or point data without ``axes`` (pyhs3 cannot
+        determine a distribution's single variate) or with unbinned data none
+        of whose axes it depends on.
+
+        Example::
+
+            model = ws.model("CombinedPdf_combData")
+            nll = -2 * model.log_prob
+            jg = pyhs3.jaxify(nll)
+            val = jg(**model.data, **model.free_params)
+        """
+        with config.change_flags(traceback__limit=0):  # see __init__
+            built = build_log_prob(
+                self._likelihood,
+                self._build_context,
+                self._distribution_objects,
+                self.log_distributions,
+                self._hfdc_log_poisson,
+                self._hfdc_joint_channels,
+                self._observed_constants,
+            )
+        self._auxdata_terms = built.auxdata_terms
+        self._unsampleable_auxdata_terms = built.unsampleable_auxdata_terms
+        return built.tensor
+
+    def _distribution_expression(self, name: str) -> TensorVar:
+        """The probability-space expression of the distribution ``name``."""
+        return self.distributions[name]
+
+    def _log_distribution_expression(self, name: str) -> TensorVar:
+        """The log-space expression of the distribution ``name``."""
+        return self.log_distributions[name]
+
+    def _compilation_mode(self) -> str:
+        """The PyTensor mode the model compiles with."""
+        return self.mode
+
+    def visualize_graph(
+        self,
+        name: str,
+        fmt: str = "svg",
+        outfile: str | None = None,
+        path: str | None = None,
+        *,
+        op_params: OpParamMode | Mapping[str, OpParamMode] = DEFAULT_OP_PARAMS,
+        show_id: bool = False,
+        show_dtype: bool = False,
+        show_shape: bool = False,
+        const_arrays: ConstArrayMode = "elide",
+        const_array_threshold: int = 8,
+    ) -> str:
+        """
+        Visualize the computation graph for a distribution.
+
+        The defaults favor a figure that's readable at a glance over one that
+        exposes every implementation detail: dtype/shape annotations and
+        toposort-index ids are hidden, single-input broadcasting plumbing ops
+        (``ExpandDims``, ``DimShuffle``) are spliced out of the drawing, and
+        constant arrays larger than ``const_array_threshold`` collapse to a
+        ``const[shape]`` placeholder. Pass the corresponding kwarg to bring any
+        of that detail back.
+
+        Args:
+            name (str): Distribution name.
+            fmt (str): Output format ('svg', 'png', 'pdf'). Defaults to 'svg'.
+            outfile (str | None): Output filename. If None, uses '{name}_graph.{fmt}'.
+            path (str | None): Directory path for output. If None, uses current working directory.
+            op_params: Per-op-name display mode, or one mode applied to every
+                op. ``"orig"`` keeps the op's full label (e.g. ``Sum{axis=0}``);
+                ``"none"`` drops the parameter block (``Sum``); ``"elide"``
+                removes the node from the drawing entirely, rewiring its
+                consumers to its own (sole) input - only sound for
+                single-input ops. Op names absent from a mapping default to
+                ``"orig"``. Defaults to eliding ``ExpandDims``/``DimShuffle``
+                only.
+            show_id: Append each op's toposort index to its label
+                (e.g. ``Add id=9``). Defaults to ``False``.
+            show_dtype: Keep the dtype portion of PyTensor's type annotations
+                (e.g. ``Matrix(float32)``). Defaults to ``False``.
+            show_shape: Keep the shape portion of PyTensor's type annotations
+                (e.g. ``Matrix(shape=(1, 1))``). Defaults to ``False``.
+            const_arrays: How to render constant arrays larger than
+                ``const_array_threshold`` elements. ``"orig"`` leaves
+                pydotprint's own (possibly mid-token-truncated) value dump
+                untouched; ``"truncate"`` shows a deliberate
+                ``[v0, v1, v2, ...] (shape)`` preview; ``"elide"`` collapses
+                it to ``const[shape]``. Defaults to ``"elide"``.
+            const_array_threshold: Element count above which ``const_arrays``
+                applies. Defaults to 8.
+
+        Returns:
+            str: Path to the generated visualization file.
+
+        Raises:
+            ImportError: If pydot is not installed.
+        """
+        return visualize_graph(
+            self.distributions,
+            name,
+            fmt,
+            outfile,
+            path,
+            op_params=op_params,
+            show_id=show_id,
+            show_dtype=show_dtype,
+            show_shape=show_shape,
+            const_arrays=const_arrays,
+            const_array_threshold=const_array_threshold,
+        )
+
+    def __repr__(self) -> str:
+        """Provide a concise overview of the model structure."""
+        return model_repr(
+            self.mode, self.parameters, self.distributions, self.functions
+        )
+
+    def entity_type(self, name: str) -> EntityType:
+        """
+        Get the kind of entity a name refers to.
+
+        Args:
+            name (str): Name of a distribution, function, parameter, constant,
+                or HistFactory modifier in the model.
+
+        Returns:
+            EntityType: One of ``"distribution"``, ``"function"``,
+            ``"parameter"``, ``"constant"``, or ``"modifier"``.
+
+        Raises:
+            ValueError: If the model has no entity with this name.
+
+        Examples:
+            >>> import pyhs3
+            >>> ws = pyhs3.Workspace(
+            ...     metadata={"hs3_version": "0.3"},
+            ...     distributions=[
+            ...         {
+            ...             "name": "gauss",
+            ...             "type": "gaussian_dist",
+            ...             "x": "x",
+            ...             "mean": "mu",
+            ...             "sigma": 1.0,
+            ...         }
+            ...     ],
+            ...     parameter_points=[
+            ...         {
+            ...             "name": "default_values",
+            ...             "parameters": [
+            ...                 {"name": "x", "value": 0.0},
+            ...                 {"name": "mu", "value": 0.0},
+            ...             ],
+            ...         }
+            ...     ],
+            ...     domains=[{"name": "dom", "type": "product_domain", "axes": []}],
+            ... )
+            >>> model = ws.model(domain="dom", progress=False)
+            >>> model.entity_type("gauss")
+            'distribution'
+            >>> model.entity_type("mu")
+            'parameter'
+        """
+        return entity_type(self._entity_types, name)
+
+    def graph_summary(self, name: str) -> str:
+        """
+        Get a summary of the computation graph structure.
+
+        Args:
+            name (str): Distribution name.
+
+        Returns:
+            str: Summary of the graph structure.
+        """
+        return graph_summary(
+            self.distributions,
+            name,
+            self.mode,
+            compiled=name in self._compiled_functions,
+        )

@@ -116,7 +116,7 @@ class TestProductDomain:
         ]
         with pytest.raises(
             ValueError,
-            match=r"Domain 'test_domain' contains duplicate axis names: \{'param1'\}",
+            match=r"contains duplicate axis names: \{'param1'\}",
         ):
             ProductDomain(name="test_domain", axes=axes)
 
@@ -131,7 +131,7 @@ class TestProductDomain:
         ]
         with pytest.raises(
             ValueError,
-            match=r"Domain 'test_domain' contains duplicate axis names:",
+            match=r"contains duplicate axis names:",
         ):
             ProductDomain(name="test_domain", axes=axes)
 

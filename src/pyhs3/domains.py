@@ -96,9 +96,8 @@ class ProductDomain(Domain):
         axis_names = [axis.name for axis in self.axes]
         if len(axis_names) != len(set(axis_names)):
             duplicates = [name for name in axis_names if axis_names.count(name) > 1]
-            msg = (
-                f"Domain '{self.name}' contains duplicate axis names: {set(duplicates)}"
-            )
+            # A workspace names the domain in front of the message.
+            msg = f"contains duplicate axis names: {set(duplicates)}"
             raise ValueError(msg)
         return self
 

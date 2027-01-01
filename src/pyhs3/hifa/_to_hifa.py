@@ -20,7 +20,7 @@ from typing import Any, get_args
 import numpy as np
 
 from pyhs3.analyses import Analysis
-from pyhs3.axes import CategoricalAxis, FixedAxis
+from pyhs3.axes import FixedAxis
 from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions
@@ -778,11 +778,7 @@ def _analysis_bounds(analysis: Analysis) -> dict[str, tuple[float, float]]:
     # The workspace resolves domain references, and product_domain is HS3
     # v0.3's only domain type.
     assert isinstance(domain, ProductDomain)
-    return {
-        axis.name: (axis.min, axis.max)
-        for axis in domain.axes
-        if not isinstance(axis, FixedAxis | CategoricalAxis)
-    }
+    return domain.bounds
 
 
 def _config_entry(

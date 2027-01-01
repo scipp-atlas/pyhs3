@@ -153,11 +153,7 @@ class ParameterContext:
         """
         if not isinstance(self.domain, ProductDomain):
             return {}
-        return {
-            axis.name: (axis.min, axis.max)
-            for axis in self.domain.axes
-            if not isinstance(axis, (FixedAxis, CategoricalAxis))
-        }
+        return self.domain.bounds
 
     def warn_outside_domain(
         self, name: str, value: float, held: str, *, stacklevel: int = 1

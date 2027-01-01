@@ -126,6 +126,18 @@ class ProductDomain(Domain):
         """List of axis names in this domain."""
         return [axis.name for axis in self.axes]
 
+    @property
+    def bounds(self) -> dict[str, tuple[float, float]]:
+        """``(min, max)`` of every continuous axis, keyed by name; ``-inf``/``inf`` for an open side.
+
+        Fixed and categorical axes have no bounds and are left out.
+        """
+        return {
+            axis.name: (axis.min, axis.max)
+            for axis in self.axes
+            if not isinstance(axis, (FixedAxis, CategoricalAxis))
+        }
+
     def __len__(self) -> int:
         """Number of axes in this domain."""
         return len(self.axes)
@@ -149,12 +161,7 @@ class ProductDomain(Domain):
             exists, otherwise default. Fixed and categorical axes have no
             bounds.
         """
-        axis = self._axes_map.get(axis_name)
-        return (
-            (axis.min, axis.max)
-            if axis is not None and not isinstance(axis, (FixedAxis, CategoricalAxis))
-            else default
-        )
+        return self.bounds.get(axis_name, default)
 
     def __getitem__(self, axis_name: str) -> tuple[float | None, float | None]:
         """Get axis bounds for a parameter name (dict-like access)."""

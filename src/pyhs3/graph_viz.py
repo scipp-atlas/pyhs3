@@ -138,9 +138,16 @@ def _elide_nodes(
     # splices as rescanning the graph after each one.
     incoming: dict[object, list[Edge]] = defaultdict(list)
     outgoing: dict[object, list[Edge]] = defaultdict(list)
+    # pydot files each edge under the (source, destination) it was added
+    # with, and rewiring an edge does not move it, so deleting a spliced
+    # edge needs that original key rather than its current end points.
+    # Destinations never change, so a spliced node's one incoming edge is
+    # the only edge ever filed under its key.
+    added_as: dict[int, tuple[object, object]] = {}
     for edge in graph.get_edges():
         incoming[edge.get_destination()].append(edge)
         outgoing[edge.get_source()].append(edge)
+        added_as[id(edge.obj_dict)] = (edge.get_source(), edge.get_destination())
     for node in graph.get_nodes():
         label = node.get_label()  # ty: ignore[missing-attribute]
         if label is None or node.get_shape() != "ellipse":  # ty: ignore[missing-attribute]
@@ -156,8 +163,8 @@ def _elide_nodes(
         for edge in outgoing.pop(name, []):
             edge.obj_dict["points"] = (new_source, edge.get_destination())
             outgoing[new_source].append(edge)
-        if graph.del_edge(new_source, spliced.get_destination()):
-            outgoing[new_source] = [e for e in outgoing[new_source] if e is not spliced]
+        del graph.obj_dict["edges"][added_as[id(spliced.obj_dict)]]
+        outgoing[new_source] = [e for e in outgoing[new_source] if e is not spliced]
         graph.del_node(name)
 
 

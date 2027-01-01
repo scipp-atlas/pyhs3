@@ -295,6 +295,26 @@ class TestElideNodes:
             "}",
         ]
 
+    def test_elides_a_chain(self):
+        """Two elided nodes in a row leave one edge from the chain's input, and no stray node."""
+        graph = pydot.Dot(graph_type="digraph")
+        for name, label in [
+            ("a", "Log"),
+            ("e1", "ExpandDims{axes=(0,)}"),
+            ("e2", "ExpandDims{axes=(1,)}"),
+            ("c", "Exp"),
+        ]:
+            graph.add_node(pydot.Node(name, label=f'"{label}"', shape="ellipse"))
+        for source, destination in [("a", "e1"), ("e1", "e2"), ("e2", "c")]:
+            graph.add_edge(pydot.Edge(source, destination))
+
+        _elide_nodes(graph, {"ExpandDims": "elide"})
+
+        assert [(e.get_source(), e.get_destination()) for e in graph.get_edges()] == [
+            ("a", "c")
+        ]
+        assert [n.get_name() for n in graph.get_nodes()] == ["a", "c"]
+
 
 class TestResetLayout:
     def test_drops_layout_attributes(self):

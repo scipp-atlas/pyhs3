@@ -1523,7 +1523,7 @@ class Workspace(BaseModel):
                 names a ``const`` parameter, an observable, or a name that
                 is not a parameter of the model.
             DuplicateEntityError: If an entry of the parameter point names a
-                function, distribution, modifier or constant.
+                function, distribution or constant.
         """
         target = self._select_target(
             name, analysis=analysis, likelihood=likelihood, domain=domain

@@ -22,7 +22,6 @@ from scipy.stats import norm
 
 from pyhs3 import Workspace
 from pyhs3.distributions import ArrayDist, HistFactoryDistChannel
-from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.modifiers import (
     HistoSysModifier,
     NormFactorModifier,
@@ -885,10 +884,9 @@ class TestNameIndexOncePerValidation:
 
             return wrapper
 
-        for cls in (HistFactoryPrediction, ArrayDist):
-            monkeypatch.setattr(
-                cls, "get_internal_nodes", counted(cls.get_internal_nodes)
-            )
+        monkeypatch.setattr(
+            ArrayDist, "get_internal_nodes", counted(ArrayDist.get_internal_nodes)
+        )
 
         _workspace(
             [_channel([NAMED_ARRAY_NORMSYS], name) for name in ("SR", "CR", "VR")],
@@ -896,7 +894,7 @@ class TestNameIndexOncePerValidation:
             ["alpha_constraints"],
             {"alpha": 0.0, "nom_alpha": 0.0},
         )
-        assert calls == {"SR": 1, "CR": 1, "VR": 1, "alpha_constraints": 1}
+        assert calls == {"alpha_constraints": 1}
 
     def test_revalidation_sees_an_edited_workspace(self):
         """An index built in one validation pass is not reused after an edit."""

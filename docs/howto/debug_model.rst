@@ -68,9 +68,9 @@ distribution or function in the workspace — pyhs3 only discovers parameters
 that something actually depends on.
 
 To check what kind of entity a name refers to, call ``entity_type()``. It
-returns ``"distribution"``, ``"function"``, ``"parameter"``, ``"constant"``,
-or ``"modifier"``, and raises ``ValueError`` for a name the model does not
-contain:
+returns ``"distribution"``, ``"function"``, ``"parameter"`` or
+``"constant"``, and raises ``ValueError`` for a name the model does not
+contain, such as the name of a HistFactory modifier:
 
 .. doctest::
 

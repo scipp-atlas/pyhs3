@@ -11,9 +11,7 @@ from pytensor.tensor.type import TensorType
 from pytensor.tensor.variable import TensorVariable
 
 type TensorVar = TensorVariable[TensorType, Apply[Any]]
-type EntityType = Literal[
-    "distribution", "function", "parameter", "modifier", "constant", "family"
-]
+type EntityType = Literal["distribution", "function", "parameter", "constant", "family"]
 
 __all__ = (
     "EntityType",

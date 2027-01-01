@@ -207,7 +207,7 @@ A continuous data axis may omit ``min`` or ``max``, which makes its domain
 unbounded on that side. The HS3 standard then normalizes over the natural
 support of the distribution on that side (`Normalization range
 <https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1_distributions.md>`_),
-the real line for a Gaussian and the non-negative reals for an exponential.
+the real line for a Gaussian and the positive reals for a log-normal.
 pyhs3 does not model the natural support of a distribution, so normalizing
 over an unbounded observable raises ``NotImplementedError``: give the axis
 both bounds. See :func:`~pyhs3.normalization.require_finite_bounds`. The

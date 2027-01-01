@@ -5,6 +5,10 @@ range instead of by Gauss-Legendre quadrature, so a constraint term of
 either type with a range from the analysis domains sums with the others of
 its type from one stack (https://github.com/scipp-atlas/pyhs3/issues/495,
 https://github.com/scipp-atlas/pyhs3/pull/586).
+
+``exponential_dist`` is HS3's :math:`e^{-cx}` over the whole range, for
+either sign of ``x`` and ``c``
+(https://github.com/scipp-atlas/pyhs3/issues/608).
 """
 
 from __future__ import annotations
@@ -14,7 +18,6 @@ from typing import Any
 import numpy as np
 import pytensor
 import pytensor.tensor as pt
-import pytensor_distributions.exponential as Exponential
 import pytensor_distributions.lognormal as LogNormal
 import pytest
 from pytensor.compile.maker import function
@@ -172,8 +175,25 @@ class TestLogNormalAnalyticNormalization:
         assert dist._normalization_integral(context, "mu", lower, upper) is None
 
 
+def _exponential_integral(lower: float, upper: float, c: float) -> float:
+    r"""Closed form of :math:`\int_a^b e^{-cx}\,dx`: :math:`(e^{-ca} - e^{-cb})/c`, or :math:`b - a` at :math:`c = 0`."""
+    if c == 0.0:
+        return upper - lower
+    return float((np.exp(-c * lower) - np.exp(-c * upper)) / c)
+
+
+def _exponential_mean(lower: float, upper: float, c: float) -> float:
+    r"""Mean of :math:`x` under :math:`e^{-cx}` truncated to :math:`[a, b]`, :math:`c \ne 0`.
+
+    :math:`1/c + (a e^{-ca} - b e^{-cb}) / (e^{-ca} - e^{-cb})`, the
+    derivative of :math:`-\log \int_a^b e^{-cx}\,dx` with respect to :math:`c`.
+    """
+    ea, eb = np.exp(-c * lower), np.exp(-c * upper)
+    return float(1.0 / c + (lower * ea - upper * eb) / (ea - eb))
+
+
 class TestExponentialAnalyticNormalization:
-    r"""ExponentialDist normalizes with the exact integral of :math:`c e^{-cx}`, :math:`x \ge 0`."""
+    r"""ExponentialDist normalizes with the exact integral of :math:`e^{-cx}` over the whole range."""
 
     @staticmethod
     def _functions():
@@ -185,99 +205,86 @@ class TestExponentialAnalyticNormalization:
         [
             pytest.param(0.0, 5.0, 1.0, id="from-zero"),
             pytest.param(0.5, 3.0, 0.3, id="interior"),
-            pytest.param(-3.0, 2.0, 1.5, id="negative-lower"),
+            pytest.param(-3.0, 2.0, 1.5, id="straddling-zero"),
+            pytest.param(-4.0, -1.0, 0.8, id="below-zero"),
             pytest.param(600.0, 601.0, 1.0, id="far-tail"),
             pytest.param(50.0, 80.0, 2.0, id="far-tail-scaled"),
+            pytest.param(0.0, 2.0, -0.5, id="growing-from-zero"),
+            pytest.param(1.0, 3.0, -1.0, id="growing-interior"),
+            pytest.param(-1.0, 4.0, -2.0, id="growing-straddling-zero"),
+            pytest.param(-4.0, -1.0, -0.8, id="growing-below-zero"),
+            pytest.param(-601.0, -600.0, -1.0, id="growing-far-tail"),
         ],
     )
-    def test_decaying_integral_matches_scipy_cdf(self, lower, upper, c):
-        """For c > 0 the integral is SciPy's exponential CDF difference."""
+    def test_integral_matches_closed_form(self, lower, upper, c):
+        r"""The integral is :math:`(e^{-ca} - e^{-cb})/c`, positive for either sign of c."""
         value, _ = self._functions()
-        dist = stats.expon(scale=1.0 / c)
-        lo, hi = max(lower, 0.0), max(upper, 0.0)
-        # sf difference in the tail, where the cdf values are both close to 1
-        expected = dist.sf(lo) - dist.sf(hi)
-        np.testing.assert_allclose(value(lower, upper, c), expected, rtol=1e-10)
+        got = value(lower, upper, c)
+        assert got > 0
+        np.testing.assert_allclose(
+            got, _exponential_integral(lower, upper, c), rtol=1e-10
+        )
 
     @pytest.mark.parametrize(
-        ("lower", "c"), [(0.0, 1.0), (50.0, 1.0), (3.0, 0.2)], ids=str
+        ("lower", "c"),
+        [(0.0, 1.0), (50.0, 1.0), (3.0, 0.2), (-3.0, 0.2), (-50.0, -1.0), (5.0, -1.0)],
+        ids=str,
     )
     def test_narrow_window_keeps_its_precision(self, lower, c):
-        """A window of width 1e-9 keeps its digits: exp(-c a) - exp(-c b) would cancel.
+        r"""A window of width 1e-9 keeps its digits: :math:`e^{-ca} - e^{-cb}` would cancel.
 
-        By memorylessness the integral over [a, a + w] is sf(a) * cdf(w).
+        The integral over :math:`[a, a + w]` is :math:`e^{-ca} \int_0^w e^{-ct}\,dt`,
+        and the Taylor series :math:`w - cw^2/2 + c^2w^3/6` is exact to
+        float64 precision for :math:`|c| w \approx 10^{-9}`.
         """
         value, _ = self._functions()
         upper = lower + 1e-9
         # the width as the float bounds hold it, not the decimal 1e-9
         width = upper - lower
-        dist = stats.expon(scale=1.0 / c)
-        expected = dist.sf(lower) * dist.cdf(width)
+        expected = np.exp(-c * lower) * (width - c * width**2 / 2 + c**2 * width**3 / 6)
         np.testing.assert_allclose(value(lower, upper, c), expected, rtol=1e-10)
+
+    @pytest.mark.parametrize(("lower", "upper"), [(0.5, 3.0), (-2.0, 1.0)])
+    def test_c_zero_gives_the_window_width(self, lower, upper):
+        r"""At c = 0 the raw density is 1, so the integral is :math:`b - a`.
+
+        Its derivative there is :math:`-\int_a^b x\,dx = -(b^2 - a^2)/2`,
+        the limit from c != 0.
+        """
+        value, grads = self._functions()
+        np.testing.assert_allclose(value(lower, upper, 0.0), upper - lower, rtol=1e-15)
+        np.testing.assert_allclose(
+            grads(lower, upper, 0.0), [-(upper**2 - lower**2) / 2], rtol=1e-12
+        )
 
     @pytest.mark.parametrize(
         ("lower", "upper", "c"),
         [
-            (0.0, 2.0, -0.5),
-            (1.0, 3.0, -1.0),
-            (-1.0, 4.0, -2.0),
-            (5.0, 5.0 + 1e-9, -1.0),
+            (0.0, 5.0, 1.0),
+            (0.5, 3.0, 0.3),
+            (1.0, 3.0, -0.7),
+            (-3.0, 2.0, 0.9),
+            (-3.0, -0.5, -0.4),
         ],
-    )
-    def test_growing_integral(self, lower, upper, c):
-        """For c < 0 the raw density c e^{-cx} is negative, and so is its integral."""
-        value, _ = self._functions()
-        lo, hi = max(lower, 0.0), max(upper, 0.0)
-        # e^{-c lo} - e^{-c hi}, written as e^{-c hi} expm1(c (hi - lo))
-        expected = np.exp(-c * hi) * np.expm1(c * (hi - lo))
-        got = value(lower, upper, c)
-        assert got < 0
-        np.testing.assert_allclose(got, expected, rtol=1e-10)
-
-    def test_growing_density_is_normalized(self):
-        """With c < 0 the normalized density is e^{|c| x} over its integral."""
-        x = pt.dvector("x")
-        c = pt.dscalar("c")
-        context = Context(
-            parameters={"x": x, "c": c},
-            observables={"x": (pt.constant(0.0), pt.constant(2.0))},
-            views={"x": x[:, None]},
-        )
-        dist = ExponentialDist(name="e", x="x", c="c")
-        events = np.array([0.0, 0.7, 2.0])
-        got = function([x, c], dist._expression(context))(events, -0.5)
-        expected = np.exp(0.5 * events) / (2.0 * np.expm1(1.0))
-        np.testing.assert_allclose(got[:, 0], expected, rtol=1e-12)
-
-    def test_c_zero_gives_a_zero_integral(self):
-        """At c = 0 the raw density c e^{-cx} vanishes, so its integral is 0.
-
-        The normalized density is then 0/0, as with quadrature; the closed
-        form's derivative there is the window width, the limit from c != 0.
-        """
-        value, grads = self._functions()
-        assert value(0.0, 3.0, 0.0) == 0.0
-        assert _quadrature(Exponential.pdf, ["c"], 0.0, 3.0, [0.0]) == 0.0
-        np.testing.assert_allclose(grads(0.5, 3.0, 0.0), [2.5], rtol=1e-12)
-
-    def test_window_below_support_gives_zero(self):
-        value, _ = self._functions()
-        assert value(-3.0, -1.0, 1.0) == 0.0
-
-    @pytest.mark.parametrize(
-        ("lower", "upper", "c"), [(0.0, 5.0, 1.0), (0.5, 3.0, 0.3), (1.0, 3.0, -0.7)]
     )
     def test_integral_matches_quadrature(self, lower, upper, c):
         value, _ = self._functions()
         np.testing.assert_allclose(
             value(lower, upper, c),
-            _quadrature(Exponential.pdf, ["c"], lower, upper, [c]),
+            _quadrature(lambda x, c: pt.exp(-c * x), ["c"], lower, upper, [c]),
             rtol=1e-10,
         )
 
     @pytest.mark.parametrize(
         ("lower", "upper", "c"),
-        [(0.0, 5.0, 1.0), (-1.0, 2.0, 0.4), (30.0, 40.0, 2.0), (1.0, 3.0, -0.7)],
+        [
+            (0.0, 5.0, 1.0),
+            (-1.0, 2.0, 0.4),
+            (30.0, 40.0, 2.0),
+            (1.0, 3.0, -0.7),
+            (-4.0, -1.0, 0.8),
+            (-4.0, -1.0, -0.8),
+        ],
     )
     def test_gradient_matches_finite_differences(self, lower, upper, c):
         value, grads = self._functions()
@@ -308,9 +315,103 @@ class TestExponentialAnalyticNormalization:
         assert dist._normalization_integral(context, "c", lower, upper) is None
 
 
+def _exponential_on(lower: float, upper: float):
+    """ExponentialDist on an (N,) observable ``x`` with the range [lower, upper].
+
+    Returns the distribution, its context, and the ``x`` and ``c`` inputs;
+    ``x`` enters as an (N, 1) view, so densities have shape (N, 1).
+    """
+    x = pt.dvector("x")
+    c = pt.dscalar("c")
+    context = Context(
+        parameters={"x": x, "c": c},
+        observables={"x": (pt.constant(lower), pt.constant(upper))},
+        views={"x": x[:, None]},
+    )
+    return ExponentialDist(name="e", x="x", c="c"), context, x, c
+
+
+class TestExponentialHS3Density:
+    r"""ExponentialDist is HS3's :math:`e^{-cx}/\mathcal{M}` on the whole range, for either sign of c.
+
+    https://hep-statistics-serialization-standard.github.io/chapters/2.1.1_fundamental_distributions/#exponential-distribution
+    """
+
+    @pytest.mark.parametrize("c", [1.3, 0.0, -0.7])
+    def test_raw_density_has_no_cut_off_below_zero(self, c):
+        """The raw density is exp(-c x) and its log is -c x, also for x < 0 and c < 0."""
+        x = pt.dvector("x")
+        dist = ExponentialDist(name="e", x="x", c="c")
+        context = Context(parameters={"x": x, "c": pt.constant(c)})
+        events = np.array([-3.0, -0.5, 0.0, 2.0])
+        raw, log_raw = function(
+            [x], [dist.likelihood(context), dist.log_likelihood(context)]
+        )(events)
+        np.testing.assert_allclose(raw, np.exp(-c * events), rtol=1e-15)
+        np.testing.assert_allclose(log_raw, -c * events, rtol=1e-15, atol=0.0)
+
+    @pytest.mark.parametrize(
+        ("lower", "upper", "c"),
+        [
+            pytest.param(-2.0, 3.0, 0.9, id="straddling-zero-decaying"),
+            pytest.param(-2.0, 3.0, -0.9, id="straddling-zero-growing"),
+            pytest.param(-5.0, -1.0, 0.6, id="below-zero-decaying"),
+            pytest.param(-5.0, -1.0, -0.6, id="below-zero-growing"),
+            pytest.param(0.5, 4.0, 1.2, id="above-zero-decaying"),
+            pytest.param(0.5, 4.0, -1.2, id="above-zero-growing"),
+        ],
+    )
+    def test_log_prob_and_gradient_match_closed_form(self, lower, upper, c):
+        r"""log p(x) = -c x - log M, with d/dc = -x + E[x] and d/dx = -c.
+
+        The pdf agrees with exp(log p), so probability and log space match.
+        """
+        dist, context, x, c_var = _exponential_on(lower, upper)
+        log_pdf = dist.log_expression(context)
+        total = log_pdf.sum()
+        fn = function(
+            [x, c_var],
+            [log_pdf, dist.expression(context), *pt.grad(total, [c_var, x])],
+        )
+        events = np.linspace(lower, upper, 5)
+        got_log, got_pdf, got_dc, got_dx = fn(events, c)
+
+        expected = -c * events - np.log(_exponential_integral(lower, upper, c))
+        assert got_log.shape == (5, 1)
+        np.testing.assert_allclose(got_log[:, 0], expected, rtol=1e-12)
+        np.testing.assert_allclose(got_pdf[:, 0], np.exp(expected), rtol=1e-12)
+        np.testing.assert_allclose(
+            got_dc,
+            np.sum(-events + _exponential_mean(lower, upper, c)),
+            rtol=1e-9,
+        )
+        np.testing.assert_allclose(got_dx, np.full(5, -c), rtol=1e-12)
+
+    @pytest.mark.parametrize(("lower", "upper"), [(0.5, 3.0), (-4.0, 1.5)])
+    def test_c_zero_gives_the_uniform_density(self, lower, upper):
+        """With c = 0 on a bounded range the density is 1/(b - a)."""
+        dist, context, x, c_var = _exponential_on(lower, upper)
+        events = np.linspace(lower, upper, 4)
+        got_log, got_pdf = function(
+            [x, c_var], [dist.log_expression(context), dist.expression(context)]
+        )(events, 0.0)
+        np.testing.assert_allclose(got_pdf[:, 0], 1.0 / (upper - lower), rtol=1e-15)
+        np.testing.assert_allclose(got_log[:, 0], -np.log(upper - lower), rtol=1e-15)
+
+    @pytest.mark.parametrize(
+        ("lower", "upper"), [(-np.inf, 2.0), (0.0, np.inf)], ids=["below", "above"]
+    )
+    def test_unbounded_range_is_refused(self, lower, upper):
+        r"""An open range, over which :math:`e^{-cx}` may grow without bound, is an error."""
+        dist, context, _, _ = _exponential_on(lower, upper)
+        with pytest.raises(NotImplementedError, match="unbounded"):
+            dist.log_expression(context)
+
+
 #: Constraints as ``(kind, x, parameters, range)``, with a range from the
 #: analysis domains on some variates, including a log-normal range starting
-#: at 0, an exponential range reaching below 0, far tails, and no range.
+#: at 0, an exponential range reaching below 0, a growing exponential, far
+#: tails, and no range.
 RANGED = [
     (LogNormalDist, 1.2, {"mu": 0.1, "sigma": 0.5}, (0.0, 5.0)),
     (LogNormalDist, 0.8, {"mu": -0.2, "sigma": 0.3}, None),
@@ -320,6 +421,7 @@ RANGED = [
     (ExponentialDist, 0.5, {"c": 0.7}, None),
     (ExponentialDist, 45.0, {"c": 2.0}, (40.0, 50.0)),
     (ExponentialDist, 1.0, {"c": 0.4}, (-1.0, 3.0)),
+    (ExponentialDist, -0.5, {"c": -0.6}, (-2.0, 1.0)),
 ]
 
 
@@ -356,19 +458,25 @@ def _ranged(kind: type[Distribution]) -> tuple[list[Distribution], Context, list
 
 
 def _expected(kind: type[Distribution]) -> float:
-    """SciPy sum of the truncated log-densities of the members of ``kind``."""
+    r"""Closed-form sum of the truncated log-densities of the members of ``kind``.
+
+    Log-normal members are SciPy's; an exponential member is
+    :math:`-cx`, less :math:`\log \int e^{-cx}\,dx` over its range if it has one.
+    """
     total = 0.0
     for row_kind, x, params, bounds in RANGED:
         if row_kind is not kind:
             continue
         if kind is LogNormalDist:
             dist = stats.lognorm(s=params["sigma"], scale=np.exp(params["mu"]))
+            total += dist.logpdf(x)
+            if bounds is not None:
+                lo, hi = max(bounds[0], 0.0), bounds[1]
+                total -= np.log(dist.sf(lo) - dist.sf(hi))
         else:
-            dist = stats.expon(scale=1.0 / params["c"])
-        total += dist.logpdf(x)
-        if bounds is not None:
-            lo, hi = max(bounds[0], 0.0), bounds[1]
-            total -= np.log(dist.sf(lo) - dist.sf(hi))
+            total -= params["c"] * x
+            if bounds is not None:
+                total -= np.log(_exponential_integral(*bounds, params["c"]))
     return total
 
 

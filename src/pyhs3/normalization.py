@@ -48,7 +48,7 @@ def require_finite_bounds(
     "Normalization range",
     https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1_distributions.md).
     The natural support depends on the distribution (the real line for a
-    Gaussian, the non-negative reals for an exponential), and pyhs3 does not
+    Gaussian, the positive reals for a log-normal), and pyhs3 does not
     model it, so an infinite bound is an error instead of an integral to
     ``-inf`` or ``inf``.  Only constant bounds can be checked; symbolic
     bounds pass through.

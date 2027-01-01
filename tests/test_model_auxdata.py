@@ -880,6 +880,39 @@ class TestSampleErrors:
                 beta=np.inf,
             )
 
+    def test_failed_draw_keeps_the_compiled_function(self, monkeypatch):
+        """A retry after a rejected point reuses the function the first call compiled."""
+        aux = {"name": "c", **ALPHA_CONSTRAINTS["Gauss"], "mean": "beta"}
+        model = hs3_model(
+            [normsys()], aux=[aux], parameters={"alpha": 0.0, "beta": 0.0}
+        )
+        calls = []
+        compile_function = generate.function
+
+        def counting_function(*args, **kwargs):
+            calls.append(kwargs.get("name"))
+            return compile_function(*args, **kwargs)
+
+        monkeypatch.setattr(generate, "function", counting_function)
+        with pytest.raises(ValueError, match="'c'"):
+            model.sample_data(
+                2,
+                rng=np.random.default_rng(0),
+                include_auxdata=True,
+                mu=1.0,
+                alpha=0.0,
+                beta=np.inf,
+            )
+        model.sample_data(
+            2,
+            rng=np.random.default_rng(0),
+            include_auxdata=True,
+            mu=1.0,
+            alpha=0.0,
+            beta=0.0,
+        )
+        assert calls.count("auxdata_parameters") == 1
+
     def test_negative_poisson_rate(self):
         aux = {"name": "c", **ALPHA_CONSTRAINTS["Poisson"]}
         model = hs3_model([normsys()], aux=[aux], parameters={"alpha": 0.5})

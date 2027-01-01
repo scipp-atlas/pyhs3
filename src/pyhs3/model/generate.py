@@ -164,26 +164,29 @@ def poisson_toys(
     return toys
 
 
-def sample_auxdata(
+def sampling_layout(
+    auxdata_terms: Mapping[str, AuxdataTerm],
+) -> dict[str, dict[str, TensorVar]]:
+    """One dict of symbolic sampling parameters per term of ``auxdata_terms``.
+
+    Its tensors, flattened in order, are the outputs of the function
+    :func:`compile_auxdata_parameters` compiles.
+    """
+    return {
+        name: term.distribution.sampling_parameters(term.context, term.field_name)
+        for name, term in auxdata_terms.items()
+    }
+
+
+def compile_auxdata_parameters(
     auxdata_terms: Mapping[str, AuxdataTerm],
     unsampleable_auxdata_terms: Mapping[str, str],
-    parameters_function: ParameterFunction | None,
     mode: str,
-    n: int,
-    rng: np.random.Generator,
-    parametervalues: Mapping[str, float | npt.NDArray[np.float64]],
-) -> tuple[dict[str, npt.NDArray[np.float64]], ParameterFunction]:
-    """Draw ``n`` values of the global observable of each term of ``auxdata_terms``.
-
-    Each is drawn from its constraint distribution, whose parameters
-    are evaluated at ``parametervalues`` by ``parameters_function``, or by
-    one function compiled here if it is ``None``.  Returns the draws, of
-    shape ``(n,)`` or ``(n, B')``, and the function, for later calls.
+) -> ParameterFunction:
+    """Compile one function of the sampling parameters of ``auxdata_terms``.
 
     Raises:
         NotImplementedError: If ``unsampleable_auxdata_terms`` is not empty.
-        ValueError: If a constraint distribution's parameters are not
-            finite or outside its domain.
     """
     if unsampleable_auxdata_terms:
         terms = ", ".join(
@@ -197,19 +200,33 @@ def sample_auxdata(
             "auxiliary data."
         )
         raise NotImplementedError(msg)
-    # One dict of symbolic sampling parameters per term, flattened into
-    # the outputs of one compiled function in the same order.
-    layout = {
-        name: term.distribution.sampling_parameters(term.context, term.field_name)
-        for name, term in auxdata_terms.items()
-    }
-    if parameters_function is None:
-        outputs = [
-            tensor for parameters in layout.values() for tensor in parameters.values()
-        ]
-        parameters_function = compile_parameter_function(
-            outputs, "auxdata_parameters", mode
-        )
+    outputs = [
+        tensor
+        for parameters in sampling_layout(auxdata_terms).values()
+        for tensor in parameters.values()
+    ]
+    return compile_parameter_function(outputs, "auxdata_parameters", mode)
+
+
+def sample_auxdata(
+    auxdata_terms: Mapping[str, AuxdataTerm],
+    parameters_function: ParameterFunction,
+    n: int,
+    rng: np.random.Generator,
+    parametervalues: Mapping[str, float | npt.NDArray[np.float64]],
+) -> dict[str, npt.NDArray[np.float64]]:
+    """Draw ``n`` values of the global observable of each term of ``auxdata_terms``.
+
+    Each is drawn from its constraint distribution, whose parameters
+    are evaluated at ``parametervalues`` by ``parameters_function``, from
+    :func:`compile_auxdata_parameters`.  Returns draws of shape ``(n,)``
+    or ``(n, B')``.
+
+    Raises:
+        ValueError: If a constraint distribution's parameters are not
+            finite or outside its domain.
+    """
+    layout = sampling_layout(auxdata_terms)
     values = iter(call_parameter_function(*parameters_function, parametervalues))
     toys = {}
     for name, parameters in layout.items():
@@ -226,4 +243,4 @@ def sample_auxdata(
         except ValueError as err:
             msg = f"Cannot draw the auxiliary data of '{name}': {err}"
             raise ValueError(msg) from err
-    return toys, parameters_function
+    return toys

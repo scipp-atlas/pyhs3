@@ -27,6 +27,7 @@ from pyhs3.model.evaluate import DistributionEvaluator
 from pyhs3.model.generate import (
     ExpectedDataFunction,
     ParameterFunction,
+    compile_auxdata_parameters,
     compile_expected_data,
     expected_data,
     poisson_toys,
@@ -700,16 +701,21 @@ class Model(DistributionEvaluator):
         toys = poisson_toys(self.expected_data(**parametervalues), n, rng)
         if include_auxdata:
             _ = self.log_prob
-            auxdata, self._auxdata_parameters_function = sample_auxdata(
-                self._auxdata_terms,
-                self._unsampleable_auxdata_terms,
-                self._auxdata_parameters_function,
-                self.mode,
-                n,
-                rng,
-                parametervalues,
+            # Kept before sampling, so a retry after a rejected point
+            # reuses it.
+            if self._auxdata_parameters_function is None:
+                self._auxdata_parameters_function = compile_auxdata_parameters(
+                    self._auxdata_terms, self._unsampleable_auxdata_terms, self.mode
+                )
+            toys.update(
+                sample_auxdata(
+                    self._auxdata_terms,
+                    self._auxdata_parameters_function,
+                    n,
+                    rng,
+                    parametervalues,
+                )
             )
-            toys.update(auxdata)
         return toys
 
     @cached_property

@@ -201,8 +201,8 @@ class GaussianDist(SampleableDistribution, BatchableDistribution):
         Returns:
             Symbolic antiderivative expression, or None for numerical fallback.
         """
-        if observable_name != self._parameters["x"] or self._depends_on_observable(
-            context, observable_name, ("mean", "sigma")
+        if not self._closed_form_applies(
+            context, observable_name, "x", ("mean", "sigma")
         ):
             return None
 
@@ -248,9 +248,7 @@ class GaussianDist(SampleableDistribution, BatchableDistribution):
         Returns:
             Symbolic integral expression, or None for numerical fallback.
         """
-        if obs_name != self._parameters["x"] or self._depends_on_observable(
-            context, obs_name, ("mean", "sigma")
-        ):
+        if not self._closed_form_applies(context, obs_name, "x", ("mean", "sigma")):
             return None
 
         leaf = context.parameters[obs_name]
@@ -1293,8 +1291,8 @@ class GenNormalDist(BatchableDistribution):
         Returns:
             Symbolic antiderivative expression, or None for numerical fallback.
         """
-        if observable_name != self._parameters["x"] or self._depends_on_observable(
-            context, observable_name, ("mean", "alpha", "beta")
+        if not self._closed_form_applies(
+            context, observable_name, "x", ("mean", "alpha", "beta")
         ):
             return None
 

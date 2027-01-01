@@ -873,8 +873,8 @@ class BukinDist(Distribution):
         Returns:
             ``[x1, x2]`` in increasing order, or ``[]``.
         """
-        if observable_name != self._parameters["x"] or self._depends_on_observable(
-            context, observable_name, ["Xp", "sigp", "xi"]
+        if not self._closed_form_applies(
+            context, observable_name, "x", ["Xp", "sigp", "xi"]
         ):
             return []
         x1, x2 = self._transition_points(context)

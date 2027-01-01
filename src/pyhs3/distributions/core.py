@@ -280,9 +280,7 @@ class Distribution(Evaluable, ABC):
             ValueError: If ``x`` has no observable/domain bounds.
         """
         name = self._parameters["x"]
-        bounds = context.observables.get(name)
-        if bounds is None:
-            bounds = context.normalization_ranges.get(name)
+        bounds = context.range_of(name)
         if bounds is None:
             msg = (
                 f"{self.type} {self.name!r} requires domain/observable bounds "

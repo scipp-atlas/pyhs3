@@ -170,6 +170,25 @@ class Context:
         """Variate names that are not observables mapped to (lower, upper) normalization bounds."""
         return MappingProxyType(self._normalization_ranges)
 
+    def range_of(self, name: str) -> tuple[TensorVar, TensorVar] | None:
+        """``(lower, upper)`` range of ``name``: its data axis, else its analysis domain axis.
+
+        A data axis (:attr:`observables`) takes precedence over the range the
+        analysis domains give (:attr:`normalization_ranges`), as in HS3 v0.3
+        section 2.1, "Normalization range"
+        (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/blob/v0.3/docs/chapters/2.1_distributions.md).
+
+        Args:
+            name: Name of the variable.
+
+        Returns:
+            The bounds, or ``None`` if ``name`` has neither.
+        """
+        bounds = self._observables.get(name)
+        if bounds is None:
+            bounds = self._normalization_ranges.get(name)
+        return bounds
+
     def keys(self) -> KeysView[str]:
         """Get all parameter names."""
         return self._parameters.keys()

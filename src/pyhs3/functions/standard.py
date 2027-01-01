@@ -1074,9 +1074,7 @@ class IntegralFunction(Function):
         self, context: Context, variable: str
     ) -> tuple[TensorVar, TensorVar]:
         """The full range of ``variable``: its data axis, else its analysis domain axis."""
-        bounds = context.observables.get(variable)
-        if bounds is None:
-            bounds = context.normalization_ranges.get(variable)
+        bounds = context.range_of(variable)
         if bounds is None:
             msg = (
                 f"Integral '{self.name}': '{variable}' has no data axis and no "

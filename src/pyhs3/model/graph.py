@@ -1,5 +1,5 @@
 """
-Construction of the PyTensor graph of a :class:`~pyhs3.model.Model`.
+Construction of the PyTensor graph of a :class:`~pyhs3.Model`.
 
 :class:`GraphBuilder` turns a model's parameters, functions and
 distributions into PyTensor expressions, in the topological order of their
@@ -108,9 +108,7 @@ class BuiltGraph:
 class GraphBuilder:
     """Build the PyTensor graph of a model's parameters, functions and distributions.
 
-    The arguments are those of :class:`pyhs3.Model` of the same names;
-    ``observables`` and ``normalization_ranges`` hold plain (lower, upper)
-    bounds.  :meth:`build` builds the graph; a builder builds it once.
+    :meth:`build` builds the graph; a builder builds it once.
 
     Raises:
         ValueError: From :meth:`build`, if ``vectorize`` names a ``const``
@@ -130,6 +128,12 @@ class GraphBuilder:
         vectorize: frozenset[str],
         batch_distributions: bool,
     ):
+        """Hold the inputs of the graph and the state its build shares.
+
+        The arguments are those of :class:`pyhs3.Model` of the same names;
+        ``observables`` and ``normalization_ranges`` hold plain (lower,
+        upper) bounds.
+        """
         self.context = context
         self.vectorize = vectorize
         self._batch_distributions = batch_distributions

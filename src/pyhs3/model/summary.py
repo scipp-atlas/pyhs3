@@ -1,5 +1,5 @@
 """
-Summaries of a built :class:`~pyhs3.model.Model`.
+Summaries of a built :class:`~pyhs3.Model`.
 
 The bodies of :meth:`pyhs3.Model.__repr__`, :meth:`pyhs3.Model.entity_type`
 and :meth:`pyhs3.Model.graph_summary`, which document what each returns.

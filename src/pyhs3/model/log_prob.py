@@ -1,5 +1,5 @@
 """
-The joint log-probability of the likelihood of a :class:`~pyhs3.model.Model`.
+The joint log-probability of the likelihood of a :class:`~pyhs3.Model`.
 
 :func:`build_log_prob` builds :attr:`pyhs3.Model.log_prob` from the
 expressions the model's graph holds, and records the constraint terms whose

@@ -1,5 +1,5 @@
 """
-Expected and toy data of a :class:`~pyhs3.model.Model`.
+Expected and toy data of a :class:`~pyhs3.Model`.
 
 The work of :meth:`pyhs3.Model.expected_data` and
 :meth:`pyhs3.Model.sample_data`, which document the results.  Each compiles

@@ -1564,7 +1564,7 @@ class Workspace(BaseModel):
         vectorize: Iterable[str] = (),
     ) -> Model:
         """
-        Constructs a :class:`~pyhs3.model.Model` of a target.
+        Constructs a :class:`~pyhs3.Model` of a target.
 
         The kind of target is always explicit, so no name is ambiguous (HS3
         keeps analyses outside the global namespace, so an analysis may share
@@ -1610,7 +1610,7 @@ class Workspace(BaseModel):
                 It applies to this model only; the workspace is unchanged.
 
         Returns:
-            :class:`~pyhs3.model.Model`: The constructed model.
+            :class:`~pyhs3.Model`: The constructed model.
 
         Raises:
             TypeError: If ``vectorize`` is a string rather than an iterable of names.

@@ -2243,7 +2243,11 @@ class TestVectorize:
             match=r"Cannot vectorize parameters\['n_observed'\]: it is an observable",
         ):
             hs3.Model(
-                context=ParameterContext(parameter_set=ParameterSet(name="p")),
+                context=ParameterContext(
+                    parameter_set=ParameterSet(
+                        name="p", parameters=[ParameterPoint(name="mu", value=0.0)]
+                    )
+                ),
                 distributions=Distributions([gauss]),
                 functions=Functions([]),
                 vectorize=["n_observed"],

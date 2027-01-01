@@ -54,9 +54,14 @@ Parameter discovery and bounds
 ---------------------------------
 
 Any name that appears in a distribution or function but is never itself the
-output of a function is a leaf of the graph — a parameter. pyhs3 does not
-require you to declare these in ``parameter_points``; it creates one for
-every leaf it finds. A **free** parameter becomes a plain graph input, and
+output of a function is a leaf of the graph — a parameter. pyhs3 creates one
+for every leaf the model uses, and you do not have to list each in
+``parameter_points``, but something the model is built from must define it:
+the parameter point the model uses, an axis of its domain, a data axis, or
+the variate of a distribution. The model rejects a name that nothing defines
+and names every field that refers to it, since such a name is most often a
+misspelt reference, and as a free parameter it would have no starting value
+and no range. A **free** parameter becomes a plain graph input, and
 the graph evaluates it at whatever value you pass, inside or outside its
 domain. The ``min``/``max`` of a ``domains`` entry are bounds for the
 minimizer, not part of the graph: :meth:`~pyhs3.Model.compile_nll` returns
@@ -74,9 +79,9 @@ gradient you get outside a bound is the likelihood's own gradient. If you
 hand ``model.log_prob`` to a minimizer yourself, that minimizer is
 responsible for keeping each parameter inside its domain.
 
-This is also why a minimal workspace with only a ``distributions`` list
-still builds a working model: the parameters it references did not need to
-be declared anywhere else, only used.
+This is also why a workspace whose domain lists a parameter needs no
+``parameter_points`` entry for it: a parameter only has to be defined once,
+by any of the sources above.
 
 Resolving a reference by name only works because a name means one thing.
 HS3 puts the names of distributions, functions, data, likelihoods, domains,

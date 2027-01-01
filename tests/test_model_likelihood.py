@@ -37,7 +37,7 @@ from pyhs3.functions import Functions
 from pyhs3.likelihoods import Likelihood
 from pyhs3.model import Model
 from pyhs3.parameter_context import ParameterContext
-from pyhs3.parameter_points import ParameterSet
+from pyhs3.parameter_points import ParameterPoint, ParameterSet
 
 # ---------------------------------------------------------------------------
 # Minimal two-Gaussian-channel workspace
@@ -1255,7 +1255,9 @@ def test_log_prob_string_datum_raises():
     likelihood = Likelihood(name="L", distributions=["gauss1"], data=["data1"])
     model = Model(
         context=ParameterContext(
-            parameter_set=ParameterSet(name="default", parameters=[]),
+            parameter_set=ParameterSet(
+                name="default", parameters=[ParameterPoint(name="mean", value=0.0)]
+            ),
             domain=ProductDomain(name="default", axes=[]),
         ),
         distributions=Distributions(

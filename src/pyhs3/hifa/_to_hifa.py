@@ -25,7 +25,7 @@ from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions
 from pyhs3.distributions.basic import GaussianDist, PoissonContinuousDist, PoissonDist
-from pyhs3.distributions.composite import ArrayDist
+from pyhs3.distributions.combined import ArrayDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (

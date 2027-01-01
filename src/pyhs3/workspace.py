@@ -38,7 +38,7 @@ from pyhs3.distributions import (
     MixtureModel,
     RateExtendedDist,
 )
-from pyhs3.distributions.composite import ReferencedNames, pairs_of
+from pyhs3.distributions.combined import ReferencedNames, pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (

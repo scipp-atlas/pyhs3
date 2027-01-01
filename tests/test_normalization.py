@@ -31,10 +31,10 @@ from pyhs3.distributions.basic import (
     UniformDist,
     distributions,
 )
-from pyhs3.distributions.composite import MixtureDist
 from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.mathematical import GenericDist
+from pyhs3.distributions.mixture import MixtureDist
 from pyhs3.distributions.physics import AsymmetricCrystalBallDist
 from pyhs3.normalization import (
     gauss_legendre_integral,

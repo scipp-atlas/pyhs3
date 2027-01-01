@@ -28,8 +28,9 @@ from pyhs3 import Workspace, from_hifa, jaxify
 from pyhs3.data import PointData
 from pyhs3.distributions import Distributions
 from pyhs3.distributions.basic import GaussianDist
-from pyhs3.distributions.composite import MixtureDist, ProductDist
+from pyhs3.distributions.composite import ProductDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
+from pyhs3.distributions.mixture import MixtureDist
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import MissingInitialValueError, WorkspaceValidationError
 from pyhs3.functions import Functions

@@ -57,7 +57,7 @@ from pyhs3.distributions import (
     UniformDist,
     registered_distributions,
 )
-from pyhs3.distributions.composite import _stable_logsumexp
+from pyhs3.distributions.mixture import _stable_logsumexp
 from pyhs3.distributions.physics import _SHAPE_CLIP_MIN
 from pyhs3.normalization import gauss_legendre_integral
 

@@ -44,13 +44,13 @@ from pyhs3.distributions.cms import (
     GGZZBackgroundDist,
     QQZZBackgroundDist,
 )
-from pyhs3.distributions.composite import _weighted_logsumexp
 from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.mathematical import (
     BernsteinPolyDist,
     GenericDist,
     PolynomialDist,
 )
+from pyhs3.distributions.mixture import _weighted_logsumexp
 from pyhs3.distributions.physics import (
     ArgusDist,
     AsymmetricCrystalBallDist,

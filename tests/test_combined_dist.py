@@ -25,7 +25,7 @@ from pyhs3.distributions import (
     PoissonContinuousDist,
     PoissonDist,
     PolynomialDist,
-    composite,
+    combined,
 )
 
 
@@ -293,7 +293,7 @@ class TestArrayDist:
 
     def test_every_listed_type_is_implemented(self):
         listed = get_args(ArrayDist.model_fields["component_type"].annotation)
-        assert set(listed) <= set(composite._FUNDAMENTAL_DISTRIBUTIONS)
+        assert set(listed) <= set(combined._FUNDAMENTAL_DISTRIBUTIONS)
 
     def test_rejects_a_repeated_observable(self):
         """'No two entries of components may name the same observable'."""

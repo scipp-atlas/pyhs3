@@ -139,9 +139,9 @@ Distributions
    RateExtendedDist
    RateDensityDist
    CombinedDist
-   composite.CombinedDistComponent
+   combined.CombinedDistComponent
    ArrayDist
-   composite.ArrayDistComponent
+   combined.ArrayDistComponent
    BinCountsDistribution
    BinCountsExtendedDist
    BinCountsDensityDist

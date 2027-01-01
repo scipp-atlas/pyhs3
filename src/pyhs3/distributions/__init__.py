@@ -16,11 +16,15 @@ from pydantic import Field, SerializeAsAny
 from pyhs3.collections import NamedCollection, dispatch_on_type
 from pyhs3.distributions import (
     basic,
+    bincounts,
     cms,
+    combined,
     composite,
     histfactory,
     mathematical,
+    mixture,
     physics,
+    point_process,
 )
 from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import (
@@ -44,19 +48,19 @@ LandauDist = basic.LandauDist
 MultivariateNormalDist = basic.MultivariateNormalDist
 
 # Composite distributions
-MixtureDist = composite.MixtureDist
-MixtureModel = composite.MixtureModel
+MixtureDist = mixture.MixtureDist
+MixtureModel = mixture.MixtureModel
 ProductDist = composite.ProductDist
 EfficiencyProductDist = composite.EfficiencyProductDist
 DensityFunctionDist = composite.DensityFunctionDist
 LogDensityFunctionDist = composite.LogDensityFunctionDist
-RateExtendedDist = composite.RateExtendedDist
-RateDensityDist = composite.RateDensityDist
-CombinedDist = composite.CombinedDist
-ArrayDist = composite.ArrayDist
-BinCountsDistribution = composite.BinCountsDistribution
-BinCountsExtendedDist = composite.BinCountsExtendedDist
-BinCountsDensityDist = composite.BinCountsDensityDist
+RateExtendedDist = point_process.RateExtendedDist
+RateDensityDist = point_process.RateDensityDist
+CombinedDist = combined.CombinedDist
+ArrayDist = combined.ArrayDist
+BinCountsDistribution = bincounts.BinCountsDistribution
+BinCountsExtendedDist = bincounts.BinCountsExtendedDist
+BinCountsDensityDist = bincounts.BinCountsDensityDist
 
 # HistFactory distributions
 HistFactoryDistChannel = histfactory.HistFactoryDistChannel
@@ -132,7 +136,11 @@ __all__ = [
 # Combine all distribution registries
 registered_distributions: dict[str, type[Distribution]] = {
     **basic.distributions,
+    **mixture.distributions,
     **composite.distributions,
+    **point_process.distributions,
+    **combined.distributions,
+    **bincounts.distributions,
     **histfactory.distributions,
     **mathematical.distributions,
     **physics.distributions,

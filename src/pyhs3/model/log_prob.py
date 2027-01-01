@@ -126,7 +126,7 @@ def build_log_prob(
 
     if likelihood.data is None:
         msg = (
-            f"Likelihood '{likelihood.name}' is a pure model: its "
+            f"{object_label('likelihoods', likelihood.name)}: is a pure model: its "
             "data is null, so its distributions are paired with no data "
             "and it has no terms to evaluate until data is supplied."
         )
@@ -228,13 +228,19 @@ def _data_terms(
             )
             raise WorkspaceValidationError(msg)
         dist_name = ref_name(dist_obj)
+        dist_type = dist_obj.type if isinstance(dist_obj, Distribution) else None
+        # The distribution as messages name it, and the likelihood pairing it.
+        paired = (
+            f"{object_label('distributions', dist_name, dist_type)} in "
+            f"{object_label('likelihoods', likelihood.name)}"
+        )
         if isinstance(datum, int | float):
             # A number given in-line supplies the single variate of the
             # distribution.  HS3 v0.3 section 2.4 leaves determining that
             # variate to the implementation, which must reject the
             # document where it cannot; pyhs3 never determines it.
             msg = (
-                f"Distribution '{dist_name}' is paired with the in-line "
+                f"{paired}: is paired with the in-line "
                 f"value {datum}, but pyhs3 cannot determine the "
                 f"distribution's single variate. Pair it with point data "
                 f"whose 'axes' name the variate."
@@ -247,12 +253,13 @@ def _data_terms(
             isinstance(datum, PointData) and datum.entries is not None
         ):
             terms.extend(
-                _event_terms(dist_name, datum, distributions, log_distributions)
+                _event_terms(dist_name, paired, datum, distributions, log_distributions)
             )
             continue
 
         term = _binned_data_term(
             dist_name,
+            paired,
             datum,
             distributions,
             log_distributions,
@@ -274,6 +281,7 @@ def _data_terms(
 
 def _binned_data_term(
     dist_name: str,
+    paired: str,
     datum: Datum,
     distributions: Distributions,
     log_distributions: Mapping[str, TensorVar],
@@ -281,6 +289,8 @@ def _binned_data_term(
     hfdc_joint_channels: Mapping[str, HistFactoryDistChannel],
 ) -> TensorVar | HistFactoryDistChannel:
     """The term of the distribution ``dist_name`` paired with ``datum``, which has no entries.
+
+    ``paired`` names the distribution and its likelihood in error messages.
 
     Returns the HistFactory channel itself where its Poisson term enters
     the likelihood through the joint kernel of ``hfdc_joint_channels``.
@@ -316,7 +326,7 @@ def _binned_data_term(
         return log_distributions[dist_name]
     if isinstance(datum, BinnedData):
         msg = (
-            f"Distribution '{dist_name}' is paired with binned data "
+            f"{paired}: is paired with binned data "
             f"'{datum.name}', but HS3 does not define the likelihood "
             f"of a distribution on binned data other than a "
             f"HistFactory or bin-count distribution "
@@ -330,7 +340,7 @@ def _binned_data_term(
     # Only PointData remains: UnbinnedData always has entries, and
     # PointData only has entries when axes name the variate.
     msg = (
-        f"Distribution '{dist_name}' is paired with point data "
+        f"{paired}: is paired with point data "
         f"'{datum.name}', but pyhs3 cannot determine the "
         f"distribution's single variate. Give the point data "
         f"'axes' naming the variate."
@@ -340,11 +350,14 @@ def _binned_data_term(
 
 def _event_terms(
     dist_name: str,
+    paired: str,
     datum: UnbinnedData | PointData,
     distributions: Distributions,
     log_distributions: Mapping[str, TensorVar],
 ) -> list[TensorVar]:
     """The terms of the distribution ``dist_name`` paired with ``datum``'s entries.
+
+    ``paired`` names the distribution and its likelihood in error messages.
 
     Its per-event log-density enters summed over the entries, weighted by
     the entries' weights if ``datum`` has them; its once-per-channel terms
@@ -402,7 +415,7 @@ def _event_terms(
         # batched parameter's (1, M) view only adds a length-1 one.
         if log_pdf.ndim == 0 or log_pdf.type.broadcastable[0]:
             msg = (
-                f"Distribution '{dist_name}' depends on no axis of its "
+                f"{paired}: depends on no axis of its "
                 f"data '{datum.name}', so it has no density per entry; "
                 f"HS3 matches the variates of a distribution to the "
                 f"axes of its data by name."

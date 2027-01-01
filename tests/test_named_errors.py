@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import re
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
 from pyhs3 import Workspace
 from pyhs3.distributions import Distributions, GaussianDist
 from pyhs3.exceptions import WorkspaceValidationError, object_label, object_path
+from pyhs3.model.generate import poisson_toys
 
 METADATA = {"hs3_version": "0.3"}
 GAUSSIAN = {"name": "g", "type": "gaussian_dist", "x": "x", "mean": "m", "sigma": "s"}
@@ -412,3 +414,82 @@ class TestReferenceChecksNameTheObject:
             ),
         ):
             ws.model("A")
+
+
+class TestModelBuildingErrorsNameTheObject:
+    """Errors found while a model is built name the objects they are about."""
+
+    @staticmethod
+    def log_prob_error(spec: dict, error: type[Exception]) -> str:
+        """The message of the ``error`` that building the log-probability of analysis ``A`` raises."""
+        model = Workspace(**spec).model("A", progress=False)
+        with pytest.raises(error) as excinfo:
+            _ = model.log_prob
+        return str(excinfo.value)
+
+    def test_pure_model(self):
+        spec = reference_spec(
+            likelihoods=[{"name": "L", "distributions": ["g"], "data": None}]
+        )
+        assert self.log_prob_error(spec, RuntimeError).startswith(
+            "likelihoods['L']: is a pure model"
+        )
+
+    def test_point_data_without_axes(self):
+        assert self.log_prob_error(reference_spec(), ValueError).startswith(
+            "distributions['g'] (gaussian_dist) in likelihoods['L']: is paired "
+            "with point data 'obs'"
+        )
+
+    def test_in_line_value(self):
+        spec = reference_spec(
+            likelihoods=[{"name": "L", "distributions": ["g"], "data": [1.0]}]
+        )
+        assert self.log_prob_error(spec, ValueError).startswith(
+            "distributions['g'] (gaussian_dist) in likelihoods['L']: is paired "
+            "with the in-line value 1.0"
+        )
+
+    def test_binned_data(self):
+        binned = {
+            "name": "obs",
+            "type": "binned",
+            "axes": [{"name": "x", "min": -5.0, "max": 5.0, "nbins": 1}],
+            "contents": [1.0],
+        }
+        assert self.log_prob_error(
+            reference_spec(data=[binned]), ValueError
+        ).startswith(
+            "distributions['g'] (gaussian_dist) in likelihoods['L']: is paired "
+            "with binned data 'obs'"
+        )
+
+    def test_density_on_no_axis_of_its_data(self):
+        unbinned = {
+            "name": "obs",
+            "type": "unbinned",
+            "axes": [{"name": "y", "min": -5.0, "max": 5.0}],
+            "entries": [[0.5]],
+        }
+        assert self.log_prob_error(
+            reference_spec(data=[unbinned]), ValueError
+        ).startswith(
+            "distributions['g'] (gaussian_dist) in likelihoods['L']: depends on "
+            "no axis of its data 'obs'"
+        )
+
+    def test_negative_expected_bin_count(self):
+        with pytest.raises(
+            ValueError,
+            match=re.escape("distributions['h']: has expected bin counts [-1.]"),
+        ):
+            poisson_toys({"h": np.array([-1.0])}, 1, np.random.default_rng(0))
+
+    def test_domain_with_duplicate_axes(self):
+        spec = reference_spec()
+        spec["domains"][0]["axes"].append({"name": "x", "min": 0.0, "max": 1.0})
+        with pytest.raises(ValidationError) as excinfo:
+            Workspace(**spec)
+        assert messages(excinfo.value) == [
+            "domains['d'] (product_domain): contains duplicate axis names: {'x'}"
+        ]

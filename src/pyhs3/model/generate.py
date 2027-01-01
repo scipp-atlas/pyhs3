@@ -20,6 +20,7 @@ from pytensor.graph.traversal import explicit_graph_inputs
 
 from pyhs3.context import Context
 from pyhs3.distributions import BinCountsDistribution, Distributions
+from pyhs3.exceptions import object_label
 from pyhs3.typing.aliases import TensorVar
 
 if TYPE_CHECKING:
@@ -155,7 +156,8 @@ def poisson_toys(
         # NaN >= 0 is False, so this rejects NaN as well as negative means.
         if not np.all(rates >= 0):
             msg = (
-                f"Channel '{name}' has expected bin counts {rates}; a "
+                f"{object_label('distributions', name)}: has expected bin counts "
+                f"{rates}; a "
                 "Poisson mean must be non-negative and not NaN."
             )
             raise ValueError(msg)

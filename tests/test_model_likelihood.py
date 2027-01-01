@@ -1135,7 +1135,9 @@ class TestPureModel:
     def test_log_prob_raises(self, ws):
         """It has no terms until data is paired with its distributions."""
         model = ws.model("A", progress=False)
-        with pytest.raises(RuntimeError, match=r"'L' is a pure model.*data"):
+        with pytest.raises(
+            RuntimeError, match=r"likelihoods\['L'\]: is a pure model.*data"
+        ):
             _ = model.log_prob
 
 

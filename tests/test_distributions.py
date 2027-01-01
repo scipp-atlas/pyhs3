@@ -24,6 +24,7 @@ from scipy.special import erf, logsumexp
 from scipy.stats import gennorm, landau, laplace, norm
 
 from pyhs3 import Workspace
+from pyhs3.base import stable_logsumexp
 from pyhs3.context import Context
 from pyhs3.distributions import (
     ArgusDist,
@@ -57,7 +58,6 @@ from pyhs3.distributions import (
     UniformDist,
     registered_distributions,
 )
-from pyhs3.distributions.mixture import _stable_logsumexp
 from pyhs3.distributions.physics import _SHAPE_CLIP_MIN
 from pyhs3.normalization import gauss_legendre_integral
 
@@ -5026,7 +5026,7 @@ class TestFastVerticalInterpNotImplemented:
 
 
 class TestStableLogSumExp:
-    """Test the ``_stable_logsumexp`` helper used by MixtureDist.log_prob_terms.
+    """Test the ``stable_logsumexp`` helper used by MixtureDist.log_prob_terms.
 
     See https://github.com/scipp-atlas/pyhs3/issues/277: pt.logsumexp's
     stability is a rewrite-dependent property (only applied under FAST_RUN),
@@ -5041,7 +5041,7 @@ class TestStableLogSumExp:
         to -inf, the correct limit, not NaN from -inf - -inf inside the
         max-shift."""
         x = pt.dvector("x")
-        result = _stable_logsumexp(x, axis=0)
+        result = stable_logsumexp(x, axis=0)
         mode = pytensor.compile.mode.Mode(linker="py", optimizer=None)
         f = pytensor.function([x], result, mode=mode)
 
@@ -5054,7 +5054,7 @@ class TestStableLogSumExp:
         result: it contributes exp(-inf) = 0 to the sum, same as scipy's
         reference implementation."""
         x = pt.dvector("x")
-        result = _stable_logsumexp(x, axis=0)
+        result = stable_logsumexp(x, axis=0)
         f = pytensor.function([x], result)
 
         inputs = np.array([-np.inf, -5.0, -5.5])
@@ -5094,7 +5094,7 @@ class TestStableLogSumExp:
         assert np.all(np.isfinite(grad_val)), f"gradient has NaN/Inf: {grad_val}"
 
     def test_full_gradient_has_expected_singularity_at_all_neg_inf(self):
-        """The full _stable_logsumexp gradient at the all-(-inf) point is
+        """The full stable_logsumexp gradient at the all-(-inf) point is
         NaN, and that is expected rather than a regression to fix here.
 
         d/ds log(s) = 1/s diverges at s = sum(exp(x - safe_m)) = 0, which
@@ -5107,7 +5107,7 @@ class TestStableLogSumExp:
         construction, so it is documented here rather than papered over.
         """
         x = pt.dvector("x")
-        result = _stable_logsumexp(x, axis=0)
+        result = stable_logsumexp(x, axis=0)
         grad = pt.grad(pt.sum(result), x)
 
         mode = pytensor.compile.mode.Mode(linker="py", optimizer=None)
@@ -5121,7 +5121,7 @@ class TestStableLogSumExp:
         the more common mixture case (one component in its tail, another
         not)."""
         x = pt.dvector("x")
-        result = _stable_logsumexp(x, axis=0)
+        result = stable_logsumexp(x, axis=0)
         grad = pt.grad(pt.sum(result), x)
 
         mode = pytensor.compile.mode.Mode(linker="py", optimizer=None)
@@ -5133,7 +5133,7 @@ class TestStableLogSumExp:
     def test_one_huge_term_does_not_overflow(self):
         """exp(1000) overflows float64; the max shift keeps the result 1000."""
         x = pt.dvector("x")
-        f = pytensor.function([x], _stable_logsumexp(x, axis=0))
+        f = pytensor.function([x], stable_logsumexp(x, axis=0))
 
         np.testing.assert_allclose(
             f(np.array([1000.0, 0.0, -1000.0])), 1000.0, rtol=1e-15
@@ -5141,7 +5141,7 @@ class TestStableLogSumExp:
 
 
 class TestSignedLogSumExp:
-    """``_stable_logsumexp`` with weights computes log(sum(w_i exp(x_i))).
+    """``stable_logsumexp`` with weights computes log(sum(w_i exp(x_i))).
 
     Mixture coefficients may be negative or zero (HS3 does not restrict their
     sign and defines c_n = 1 - sum(c_i), which can be negative), so
@@ -5153,9 +5153,7 @@ class TestSignedLogSumExp:
     def _compile():
         x = pt.dvector("x")
         signs = pt.dvector("signs")
-        return pytensor.function(
-            [x, signs], _stable_logsumexp(x, axis=0, weights=signs)
-        )
+        return pytensor.function([x, signs], stable_logsumexp(x, axis=0, weights=signs))
 
     def test_matches_direct_weighted_sum(self):
         """Arbitrary weights match log(sum(w_i exp(x_i)))."""
@@ -5170,7 +5168,7 @@ class TestSignedLogSumExp:
         """d/dw_k log(sum w_i exp(x_i)) = exp(x_k) / sum, also at w_k = 0."""
         x = pt.dvector("x")
         w = pt.dvector("w")
-        result = _stable_logsumexp(x, axis=0, weights=w)
+        result = stable_logsumexp(x, axis=0, weights=w)
         grad = pytensor.function([x, w], pytensor.grad(result, w))
         xv = np.array([-1.0, -2.5])
         wv = np.array([3.0, 0.0])
@@ -5231,7 +5229,7 @@ class TestSignedLogSumExp:
         """
         x = pt.dvector("x")
         w = pt.dvector("w")
-        result = _stable_logsumexp(x, axis=0, weights=w)
+        result = stable_logsumexp(x, axis=0, weights=w)
         grad = pytensor.function([x, w], pytensor.grad(result, [x, w]))
         grad_x, grad_w = grad(np.array([-18056.166, -4517.974]), np.array([1.0, 0.0]))
         np.testing.assert_allclose(grad_x, [1.0, 0.0], rtol=1e-15)
@@ -5243,7 +5241,7 @@ class TestSignedLogSumExp:
         """Above the weighted term, within float64, d/dw_k = exp(x_k) / sum still holds."""
         x = pt.dvector("x")
         w = pt.dvector("w")
-        result = _stable_logsumexp(x, axis=0, weights=w)
+        result = stable_logsumexp(x, axis=0, weights=w)
         grad = pytensor.function([x, w], pytensor.grad(result, w))
         xv = np.array([-120.0, -20.0])
         wv = np.array([2.0, 0.0])

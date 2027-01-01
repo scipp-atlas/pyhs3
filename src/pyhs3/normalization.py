@@ -333,7 +333,7 @@ def gauss_legendre_log_integral(
     very negative everywhere, as :math:`e^{g}` would.  The Gauss-Legendre
     weights are positive, so no cancellation occurs.  The shift is built into
     the graph, not left to PyTensor's ``log(sum(exp))`` rewrite, for the
-    reason given in ``pyhs3.distributions.mixture._stable_logsumexp``.  Its
+    reason given in :func:`pyhs3.base.stable_logsumexp`.  Its
     derivative cancels, so gradients are those of the unshifted form.  If
     :math:`g` is :math:`-\infty` at every node (the integrand is zero to the
     precision of the rule) or :math:`+\infty` at any node, the shifted

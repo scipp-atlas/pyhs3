@@ -26,7 +26,13 @@ from pytensor.scalar import upcast
 from pytensor.tensor.shape import specify_shape
 from pytensor.tensor.variable import TensorConstant
 
-from pyhs3.base import DecayType, ResolutionModel, balanced_product, balanced_sum
+from pyhs3.base import (
+    DecayType,
+    ResolutionModel,
+    balanced_product,
+    balanced_sum,
+    stable_logsumexp,
+)
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.distributions.histfactory.interpolations import Interpolation
@@ -1303,10 +1309,9 @@ class GaussModelFunction(Function, ResolutionModel):
         minus = self._log_single_sided(-u, sigma, tau)
         # log(e^plus + e^minus), shifted by the larger term; both are finite.
         # The shift cancels in the gradient, so it is exact where plus == minus.
-        shift = pt.maximum(plus, minus)
-        return cast(
-            TensorVar, shift + pt.log(pt.exp(plus - shift) + pt.exp(minus - shift))
-        )
+        # plus and minus share a shape; stacking them adds a leading axis of
+        # length 2 that the sum reduces away.
+        return stable_logsumexp(pt.stack([plus, minus]), axis=0)
 
     def decay_convolution_antiderivative(
         self,

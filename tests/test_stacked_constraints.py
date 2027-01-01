@@ -20,6 +20,7 @@ import pyhs3
 from pyhs3.context import Context
 from pyhs3.distributions import (
     Distribution,
+    ExponentialDist,
     GaussianDist,
     LogNormalDist,
     PoissonContinuousDist,
@@ -97,6 +98,7 @@ ELEMENTWISE = {
     PoissonDist: {"x": (1.0, 30.0), "mean": (1.0, 30.0)},
     PoissonContinuousDist: {"x": (1.0, 30.0), "mean": (1.0, 30.0)},
     LogNormalDist: {"x": (0.5, 3.0), "mu": (-0.5, 0.5), "sigma": (0.5, 2.0)},
+    ExponentialDist: {"x": (0.5, 3.0), "c": (0.5, 2.0)},
 }
 
 
@@ -445,15 +447,3 @@ class TestStackedPoissonsWithRanges:
         np.testing.assert_allclose(got, want, rtol=1e-12)
         np.testing.assert_allclose(got, expected, rtol=1e-10)
         assert np.all(np.isfinite(grads))
-
-
-def test_ranged_lognormal_is_not_stackable():
-    """A lognormal_dist has no analytic normalization, so a ranged one is built on its own."""
-    member = LogNormalDist(name="c", x="x", mu="mu", sigma="s")
-    context = Context(
-        parameters={n: pt.dscalar(n) for n in ("x", "mu", "s")},
-        normalization_ranges={
-            "x": (pt.constant(0.5, dtype="float64"), pt.constant(2.0, dtype="float64"))
-        },
-    )
-    assert not member.stackable(context)

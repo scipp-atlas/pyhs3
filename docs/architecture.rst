@@ -155,15 +155,28 @@ Graph Construction
 ``src/pyhs3/networks.py`` and ``GraphBuilder`` in
 ``src/pyhs3/model/graph.py`` build the graph:
 
-1. Collect all components (distributions, functions, parameters)
-2. Build a dependency graph with rustworkx
-3. Group instances of batchable types into families (see
+1. Collect all components (distributions, functions, and the modifiers and
+   distributions they hold as internal nodes)
+2. Build a dependency graph with rustworkx (``build_dependency_graph``): the
+   components and the parameters they reference.  The build sorts the graph
+   topologically, so a circular reference fails here, naming the names on one
+   cycle
+3. Copy the graph, keeping only the nodes the likelihood needs when the model
+   has one
+4. Group instances of batchable types into families on that copy (see
    :doc:`explanation/batched_families`)
-4. Topologically sort to determine evaluation order, keeping only the nodes the
-   likelihood needs when the model has one
-5. Convert each node to PyTensor ops in that order
+5. Topologically sort the copy to determine evaluation order
+6. Convert each node to PyTensor ops in that order
 
 The docstrings of these functions describe the invariants each step relies on.
+The dependency graph does not depend on a parameter point, and nothing changes
+it after the build: family planning rewires its own copy.  ``Workspace.model``
+builds the graph once per call and shares it between the checks an analysis
+must pass before its model is built (``src/pyhs3/_analysis_checks.py``) and the
+``Model``.  The workspace can be edited in place, so it keeps no graph between
+calls.  The ``Model`` checks only the parameter point it is built with against
+the graph, and rejects an entry named like a function, distribution, modifier
+or constant; another parameter point of the workspace may hold such an entry.
 Building the graph compiles nothing: PyTensor compiles a function the first
 time ``Model.logpdf`` evaluates a distribution, or when you call
 ``Model.compile_nll()``.

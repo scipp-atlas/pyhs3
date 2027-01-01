@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from pyhs3 import Workspace
 from pyhs3.distributions.histfactory.modifiers import NormSysModifier
 from pyhs3.functions import Functions, HistFactoryFunction
+from pyhs3.networks import build_dependency_graph
 
 CODE4 = {"type": "mult", "in": "poly6", "out": "exp"}
 CODE4P = {"type": "add", "in": "poly6", "out": "poly1"}
@@ -109,11 +110,23 @@ def test_function_value_is_the_distributions_expected_data():
     np.testing.assert_allclose(yields, expected["SR"], rtol=1e-14)
 
 
-def test_function_modifiers_are_graph_nodes():
-    """The function's modifiers enter the dependency graph, as the distribution's do."""
+def test_dependency_graph_has_no_modifier_nodes():
+    """The function and the distribution feed on their modifiers' parameters directly.
+
+    The graph holds the two predictions, the distribution's observed bin
+    counts and the parameters the modifiers use, and no node for a modifier:
+    nothing would consume one.
+    """
+    ws = _workspace()
+    graph = build_dependency_graph(ws.functions, ws.distributions)
+    assert set(graph.graph.node_names) == {"SR_yields", "SR", "SR_observed", *VALUES}
+
+
+def test_modifier_is_not_an_entity():
+    """A modifier has no node, so the model knows no entity by its position name."""
     model = _workspace().model(domain="dom", parameter_set="pp", progress=False)
-    assert model.entity_type("SR_yields/1/0/normsys") == "modifier"
-    assert model.entity_type("SR/1/0/normsys") == "modifier"
+    with pytest.raises(ValueError, match="SR/1/0/normsys"):
+        model.entity_type("SR/1/0/normsys")
 
 
 def test_model_has_no_modifiers_attribute():

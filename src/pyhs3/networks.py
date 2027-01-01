@@ -15,7 +15,7 @@ from typing import Any, TypeVar, cast
 
 import rustworkx as rx
 
-from pyhs3.base import Evaluable, HasDependencies, HasInternalNodes
+from pyhs3.base import HasInternalNodes
 from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import Distribution
 from pyhs3.exceptions import (
@@ -192,7 +192,7 @@ class NamedDiGraph:
 
         Dependency graph edges point from a dependency to the entity that
         consumes it.  The ancestors of a root entity are therefore exactly
-        the parameters, constants, functions, modifiers, and component
+        the parameters, constants, functions, and component
         distributions required to build that entity.
         """
         closure: set[int] = set()
@@ -258,7 +258,8 @@ def _collect_all_entities(functions: Any, distributions: Any) -> list[Any]:
         distributions: Collection of distribution definitions
 
     Returns:
-        List of functions, distributions, and their internal nodes (e.g. modifiers).
+        List of functions, distributions, and their internal nodes (e.g. the
+        factors of an ``array_dist``).
     """
     all_entities = list(functions) + list(distributions)
     for entity in [*functions, *distributions]:
@@ -271,7 +272,7 @@ def _duplicate_entity_error(name: str, first: str, second: str) -> DuplicateEnti
     """The error for ``name`` defined as both a ``first`` and a ``second``."""
     msg = (
         f"Duplicate entity name '{name}': defined as both a {first} and a "
-        f"{second}. Distributions, functions, parameters, and modifiers share a "
+        f"{second}. Distributions, functions, parameters, and constants share a "
         f"single name namespace; each name must be unique."
     )
     return DuplicateEntityError(msg)
@@ -293,7 +294,7 @@ def _map_entities(
     entity_types: dict[str, EntityType] = {}
     constants_map: dict[str, TensorVar] = {}
 
-    # Track the kind of each "hard" entity (distribution / function / modifier),
+    # Track the kind of each "hard" entity (distribution / function / constant),
     # i.e. one that owns a graph node, so genuine name collisions can be flagged.
     # Implicit parameters inferred from a dependency reference are not tracked
     # (they share the same logical name as the entity they feed and are added
@@ -311,22 +312,11 @@ def _map_entities(
     entity_type: EntityType
     # Map all entity names and their dependencies
     for entity in all_entities:
-        # Get dependencies and determine entity type based on inheritance
-        if isinstance(entity, HasDependencies):
-            # Modifiers use 'dependencies' property
-            deps = entity.dependencies
-            entity_type = "modifier"
-        else:
-            # Functions and distributions use 'parameters' property
-            deps = entity.parameters
+        # Functions and distributions use 'parameters' property
+        deps = entity.parameters
 
-            # Determine type based on class inheritance
-            # We need to import these here to avoid circular imports
-
-            if isinstance(entity, Distribution):
-                entity_type = "distribution"
-            else:  # isinstance(entity, Function):
-                entity_type = "function"
+        # Determine type based on class inheritance; anything else is a Function
+        entity_type = "distribution" if isinstance(entity, Distribution) else "function"
 
         # deps is a set, whose order changes with string hashing; sorting
         # keeps the node order, and so a model's build order, reproducible.
@@ -341,11 +331,10 @@ def _map_entities(
         # entity "a" field "b_c" both yield "constant_a_b_c"). Route through
         # _claim so a genuine collision raises instead of silently
         # overwriting the earlier constant's value in constants_map.
-        if isinstance(entity, Evaluable):
-            for constant_name, constant_tensor in entity.constants.items():
-                _claim(constant_name, "constant")
-                entity_types[constant_name] = "constant"
-                constants_map[constant_name] = constant_tensor
+        for constant_name, constant_tensor in entity.constants.items():
+            _claim(constant_name, "constant")
+            entity_types[constant_name] = "constant"
+            constants_map[constant_name] = constant_tensor
 
     return entity_types, constants_map
 
@@ -359,7 +348,7 @@ class DependencyGraph:
     and one that needs to change it (family planning) works on a copy from
     :meth:`pruned`.  Edges point from a dependency to the entity that
     consumes it.  A name that an entity references but no function,
-    distribution or modifier defines is a ``"parameter"`` node; the entries
+    distribution defines is a ``"parameter"`` node; the entries
     of a parameter point add no node (see :meth:`check_parameter_points`).
 
     Attributes:
@@ -368,8 +357,8 @@ class DependencyGraph:
         order: The node indices in topological order.
         constants: The constant tensor of each ``"constant"`` node, by name.
         entities: Each function, distribution and internal node (such as a
-            HistFactory modifier or an ``array_dist`` factor) by name, in the
-            order of the collections the graph was built from.
+            factor of an ``array_dist``) by name, in the order of the
+            collections the graph was built from.
     """
 
     graph: NamedDiGraph
@@ -420,7 +409,7 @@ class DependencyGraph:
         """Reject a parameter point entry named like an entity that is not a parameter.
 
         An entry sets the value of a parameter, so a name that the graph
-        holds as a function, distribution, modifier or constant is a
+        holds as a function, distribution or constant is a
         collision.  An entry no entity references is not.
 
         Raises:
@@ -437,7 +426,7 @@ class DependencyGraph:
         """Reject a parameter that nothing the model is built from defines.
 
         A ``"parameter"`` node is a name that entities reference and no
-        function, distribution or modifier defines.  ``parameters`` are the
+        function or distribution defines.  ``parameters`` are the
         parameter nodes a model uses (those its roots depend on), and
         ``defined`` the names its parameter point, domain and data axes
         define.  A variate of a distribution of the graph is an observable,
@@ -467,8 +456,6 @@ class DependencyGraph:
         # A modifier's references are listed by the prediction that holds it,
         # with the sample and modifier in the location.
         for entity in self.entities.values():
-            if not isinstance(entity, Evaluable):
-                continue
             label = object_label(
                 "functions" if isinstance(entity, Function) else "distributions",
                 entity.name,
@@ -491,7 +478,7 @@ def build_dependency_graph(functions: Any, distributions: Any) -> DependencyGrap
     Creates a directed graph representing dependencies between parameters,
     functions, and distributions, with the constants mapping for lookup
     during graph evaluation.  A name that an entity references and no
-    function, distribution or modifier defines is a parameter node; whether
+    function or distribution defines is a parameter node; whether
     the parameter point, domain or data of a model defines it is checked when
     the model is built (:meth:`DependencyGraph.check_references_defined`).
     The graph does not depend on a parameter point, so one graph serves every
@@ -510,7 +497,7 @@ def build_dependency_graph(functions: Any, distributions: Any) -> DependencyGrap
         ValueError: If the graph has a circular dependency; the message names
             the names on one cycle.
     """
-    # Collect functions, distributions, and internal nodes (e.g. modifiers)
+    # Collect functions, distributions, and internal nodes (e.g. array_dist factors)
     # exactly once; both the entity-type mapping below and the edge-building
     # loop further down reuse this same list instead of each re-deriving it
     # (which would call get_internal_nodes() on every distribution twice).
@@ -526,15 +513,7 @@ def build_dependency_graph(functions: Any, distributions: Any) -> DependencyGrap
 
     # Add edges for dependencies
     for entity in all_entities:
-        # Get dependencies (either 'dependencies' property or 'parameters' property)
-        if isinstance(entity, HasDependencies):
-            # Modifiers use 'dependencies' property
-            deps = entity.dependencies
-        else:
-            # Functions and distributions use 'parameters' property
-            deps = entity.parameters
-
-        for param_name in sorted(deps):
+        for param_name in sorted(entity.parameters):
             # Add edge: dependency -> entity (param/func/dist feeds into entity)
             graph.add_named_edge(param_name, entity.name, None)
 

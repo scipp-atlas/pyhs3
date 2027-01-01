@@ -18,7 +18,6 @@ from pyhs3.distributions import GaussianDist
 from pyhs3.exceptions import DuplicateEntityError
 from pyhs3.functions import GenericFunction, ProductFunction
 from pyhs3.networks import (
-    HasDependencies,
     HasInternalNodes,
     NamedDiGraph,
     build_dependency_graph,
@@ -393,33 +392,20 @@ class TestBuildDependencyGraphEntities:
         with pytest.raises(DuplicateEntityError, match="constant_a_b_c"):
             build_dependency_graph([entity_ab, entity_a], [])
 
-    def test_modifier_shadowing_distribution_raises(self):
-        """A modifier whose name collides with a distribution is flagged as duplicate."""
+    def test_internal_node_shadowing_distribution_raises(self):
+        """An internal node whose name collides with a distribution is flagged as duplicate."""
 
-        # Minimal HasDependencies stub — behaves like a HistFactory modifier.
-        class DummyModifier(HasDependencies):
-            """Minimal modifier stub for testing _claim with modifier entity type."""
-
-            def __init__(self, name: str) -> None:
-                """Create a modifier with the given name."""
-                self.name = name
-
-            @property
-            def dependencies(self) -> set[str]:
-                """Return an empty dependency set."""
-                return set()
-
-        # Distribution that exposes a modifier as an internal node, mimicking
-        # how HistFactoryDistChannel surfaces its modifier nodes.
-        class DistWithModifier(GaussianDist, HasInternalNodes):
-            """Distribution that exposes a modifier as an internal node."""
+        # Distribution that exposes a distribution as an internal node, as an
+        # array_dist exposes its factors.
+        class DistWithInternalNode(GaussianDist, HasInternalNodes):
+            """Distribution that exposes a distribution as an internal node."""
 
             def get_internal_nodes(self) -> list[object]:
-                """Return a modifier whose name collides with the outer distribution."""
-                return [DummyModifier("shared")]
+                """Return a distribution whose name collides with the outer distribution."""
+                return [GaussianDist(name="shared", mean="mu", sigma=1.0, x="x")]
 
         dist = GaussianDist(name="shared", mean="mu", sigma=1.0, x="x")
-        collision_dist = DistWithModifier(name="outer", mean="mu", sigma=1.0, x="x")
+        collision_dist = DistWithInternalNode(name="outer", mean="mu", sigma=1.0, x="x")
 
         with pytest.raises(DuplicateEntityError, match="'shared'"):
             build_dependency_graph([], [dist, collision_dist])

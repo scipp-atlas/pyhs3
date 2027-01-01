@@ -166,8 +166,7 @@ class Model(DistributionEvaluator):
                 that is not a parameter of the model; or if the functions and
                 distributions depend on each other in a cycle.
             DuplicateEntityError: If an entry of the parameter point of
-                ``context`` names a function, distribution, modifier or
-                constant.
+                ``context`` names a function, distribution or constant.
             WorkspaceValidationError: If ``likelihood`` names a distribution
                 that is not in ``distributions``, or if the model uses a
                 parameter that nothing defines: not the parameter point nor
@@ -879,12 +878,12 @@ class Model(DistributionEvaluator):
         Get the kind of entity a name refers to.
 
         Args:
-            name (str): Name of a distribution, function, parameter, constant,
-                or HistFactory modifier in the model.
+            name (str): Name of a distribution, function, parameter or
+                constant in the model.
 
         Returns:
             EntityType: One of ``"distribution"``, ``"function"``,
-            ``"parameter"``, ``"constant"``, or ``"modifier"``.
+            ``"parameter"`` or ``"constant"``.
 
         Raises:
             ValueError: If the model has no entity with this name.

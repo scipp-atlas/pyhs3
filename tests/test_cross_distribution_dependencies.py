@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pyhs3
+from pyhs3.networks import build_dependency_graph
 
 
 def test_cross_distribution_parameter_sharing():
@@ -98,25 +99,18 @@ def test_cross_distribution_parameter_sharing():
     assert "mean2" in hf_dist.parameters
 
     # Verify the modifier uses the shared parameter
-    lumi_modifier = hf_dist.get_internal_nodes()[0]
+    lumi_modifier = hf_dist.samples[0].modifiers[0]
     assert "mean2" in lumi_modifier.dependencies
-
-    # Verify modifier has unique name in dependency graph: the channel, the
-    # positions of the sample and the modifier, and the modifier type
-    assert lumi_modifier.name == "model_singlechannel/0/0/normfactor"
-    assert model.entity_type("model_singlechannel/0/0/normfactor") == "modifier"
     assert "mean2" in model.parameters
 
-    # Verify other modifiers are also properly named
-    assert model.entity_type("model_singlechannel/1/0/normfactor") == "modifier"
+    # The parameters of the other modifiers are parameters of the model
     assert "mu" in model.parameters
-    assert model.entity_type("model_singlechannel/0/1/shapefactor") == "modifier"
     assert "uncorr_bkguncrt_0" in model.parameters
     assert "uncorr_bkguncrt_1" in model.parameters
 
 
 def test_histfactory_modifier_unique_naming():
-    """Test that modifiers get unique names in dependency graph to avoid parameter conflicts."""
+    """Test that modifiers named like their parameters cause no conflict in the dependency graph."""
 
     test_workspace_data = {
         "metadata": {"hs3_version": "0.3"},
@@ -185,10 +179,15 @@ def test_histfactory_modifier_unique_naming():
     assert len(model.parameters) == 3  # should be Lumi, mu, data
     assert len(model.distributions) == 1
 
-    # Verify modifiers have unique names in graph
-    assert model.entity_type("model_test/0/0/normfactor") == "modifier"
-    assert model.entity_type("model_test/1/0/normfactor") == "modifier"
-    assert model.entity_type("model_test/1/1/normfactor") == "modifier"
+    # Modifiers named like their parameters add no node to the graph: the
+    # channel depends on the parameters, and its observed bin counts, directly.
+    graph = build_dependency_graph(ws_pyhs3.functions, ws_pyhs3.distributions)
+    assert set(graph.graph.node_names) == {
+        "model_test",
+        "model_test_observed",
+        "Lumi",
+        "mu",
+    }
 
     # Verify parameters exist separately
     assert "Lumi" in model.parameters
@@ -196,10 +195,6 @@ def test_histfactory_modifier_unique_naming():
 
     # Verify the modifier objects have the correct dependencies
     hf_dist = ws_pyhs3.distributions["model_test"]
-    modifier_names = {
-        mod.name: mod.dependencies for mod in hf_dist.get_internal_nodes()
-    }
-
-    assert modifier_names["model_test/0/0/normfactor"] == {"Lumi"}
-    assert modifier_names["model_test/1/0/normfactor"] == {"Lumi"}
-    assert modifier_names["model_test/1/1/normfactor"] == {"mu"}
+    assert [
+        [mod.dependencies for mod in sample.modifiers] for sample in hf_dist.samples
+    ] == [[{"Lumi"}], [{"Lumi"}, {"mu"}]]

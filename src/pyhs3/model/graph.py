@@ -501,7 +501,6 @@ class GraphBuilder:
                     "constant",
                     "function",
                     "distribution",
-                    "modifier",
                     "family",
                 ] = node_data["type"]
                 node_name = node_data["name"]
@@ -540,12 +539,6 @@ class GraphBuilder:
                             family, context, self._distribution_objects
                         )
                     )
-                    progress_bar.advance(task)
-                    continue
-                elif node_type == "modifier":
-                    # A modifier node only carries its parameters' edges in
-                    # the graph; its HistFactory prediction builds the
-                    # modifier's expression, so nothing reads one built here.
                     progress_bar.advance(task)
                     continue
                 elif node_type == "function":

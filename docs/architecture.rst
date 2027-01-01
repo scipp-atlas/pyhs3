@@ -155,8 +155,8 @@ Graph Construction
 ``src/pyhs3/networks.py`` and ``GraphBuilder`` in
 ``src/pyhs3/model/graph.py`` build the graph:
 
-1. Collect all components (distributions, functions, and the modifiers and
-   distributions they hold as internal nodes)
+1. Collect all components (distributions, functions, and the factors an
+   ``array_dist`` holds as internal nodes)
 2. Build a dependency graph with rustworkx (``build_dependency_graph``): the
    components and the parameters they reference.  The build sorts the graph
    topologically, so a circular reference fails here, naming the names on one
@@ -175,8 +175,8 @@ builds the graph once per call and shares it between the checks an analysis
 must pass before its model is built (``src/pyhs3/analysis_checks.py``) and the
 ``Model``.  The workspace can be edited in place, so it keeps no graph between
 calls.  The ``Model`` checks only the parameter point it is built with against
-the graph, and rejects an entry named like a function, distribution, modifier
-or constant; another parameter point of the workspace may hold such an entry.
+the graph, and rejects an entry named like a function, distribution or
+constant; another parameter point of the workspace may hold such an entry.
 Building the graph compiles nothing: PyTensor compiles a function the first
 time ``Model.logpdf`` evaluates a distribution, or when you call
 ``Model.compile_nll()``.
@@ -200,27 +200,26 @@ HistFactory is a major use case, with dedicated support in
 ``src/pyhs3/distributions/histfactory/``: the channel distribution, its
 samples, the modifiers and their interpolation codes.
 
-Modifier Naming in the Dependency Graph
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Modifiers in the Dependency Graph
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3 v0.3 makes the ``name`` of a sample and of a modifier optional. When incorporated into the dependency graph by ``histfactory_dist`` (or the ``histfactory`` function, which shares the code in ``HistFactoryPrediction.get_internal_nodes``), each modifier is given a unique identifier from its position. HS3 v0.3 requires the names of parameters, variables, functions and distributions to be identifiers. pyhs3 checks the names of distributions and functions, and of continuous and fixed domain axes, with ``src/pyhs3/identifiers.py``, so none of them contains ``/`` or clashes with these node names. This design distinguishes individual modifier instances while allowing parameters to indicate correlation:
-
-- **Modifier names** in JSON/specification: Simple names like ``"lumi"``, optional
-- **Internal graph node names**: Positions like ``"{dist_name}/{sample_index}/{modifier_index}/{modifier_type}"``
-- **Parameter names**: Indicate correlation - modifiers sharing the same parameter name are correlated
+A ``histfactory_dist`` or ``histfactory`` function is one node of the
+dependency graph, with an edge from each parameter its modifiers use. A
+modifier has no node of its own: the prediction builds every modifier's
+expression. Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3
+v0.3 makes the ``name`` of a sample and of a modifier optional. The parameter
+names indicate correlation: modifiers sharing the same parameter name are
+correlated.
 
 .. code-block:: python
 
-    # Example: Two modifiers with the same name "lumi" in different channels
+    # Two modifiers with the same name "lumi" in different channels
     {
         "name": "lumi",  # Simple modifier name
         "parameters": ["lumi"],  # Shared parameter = correlated
         "type": "normsys",
         # ...
     }
-
-    # As the first modifier of the first sample of channel "SR", it
-    # internally becomes node "SR/0/0/normsys" in the dependency graph
 
     {
         "name": "lumi",  # Same modifier name (different channel)
@@ -229,14 +228,7 @@ Modifiers themselves have simple names (e.g., ``"lumi"``), or none: HS3 v0.3 mak
         # ...
     }
 
-    # As the first modifier of the second sample of channel "CR", it
-    # internally becomes node "CR/1/0/normsys" in the dependency graph
-
-This design allows:
-
-- Each modifier instance to be uniquely identified in the dependency graph
-- Correlations to be expressed naturally through shared parameter names
-- Clear separation between modifier identity and parameter correlation structure
+    # The graph holds the parameter "lumi" once, with an edge to each channel
 
 Error Handling
 ~~~~~~~~~~~~~~

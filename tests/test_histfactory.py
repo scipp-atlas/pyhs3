@@ -34,6 +34,7 @@ from pyhs3.distributions.histfactory.modifiers import (
     ShapeFactorModifier,
     StatErrorModifier,
 )
+from pyhs3.networks import build_dependency_graph
 
 
 class TestHistFactoryDist:
@@ -2143,14 +2144,22 @@ class TestOptionalNames:
             unnamed.logpdf("SR", **values), named.logpdf("SR", **values), rtol=1e-14
         )
 
-    def test_modifier_graph_nodes_are_named_by_position(self):
-        """The nodes use no sample or modifier name, so unnamed ones cannot collide."""
+    def test_dependency_graph_has_no_modifier_nodes(self):
+        """The channel feeds on its modifiers' parameters directly.
+
+        The graph holds the channel, its observed bin counts and the
+        parameters its modifiers use, and no node for a modifier: nothing
+        would consume one.
+        """
         dist = HistFactoryDistChannel(**self._channel(named=False))
-        assert [node.name for node in dist.get_internal_nodes()] == [
-            "SR/0/0/normfactor",
-            "SR/1/0/normsys",
-            "SR/1/1/normsys",
-        ]
+        graph = build_dependency_graph([], [dist])
+        assert set(graph.graph.node_names) == {
+            "SR",
+            "SR_observed",
+            "mu",
+            "alpha",
+            "beta",
+        }
 
     def test_one_modifier_name_in_two_samples(self):
         """Uniqueness is per sample: two samples may each have a ``lumi``."""

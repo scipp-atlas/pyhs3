@@ -17,7 +17,7 @@ import pytensor.tensor as pt
 from pydantic import Field, PrivateAttr, model_validator
 
 from pyhs3.axes import BinnedAxes
-from pyhs3.base import Evaluable, HasDependencies, HasInternalNodes
+from pyhs3.base import Evaluable
 from pyhs3.context import Context
 from pyhs3.distributions.core import Distribution
 from pyhs3.distributions.histfactory.interpolations import Interpolation
@@ -33,30 +33,9 @@ from pyhs3.exceptions import object_label
 from pyhs3.typing.aliases import TensorVar
 
 
-class ModifierNode(HasDependencies):
-    """Wrapper giving a modifier a globally unique name for the dependency graph.
-
-    Modifiers can share the same name across samples/types (e.g., a ``Lumi``
-    modifier appearing in several places), or have no name, but the
-    dependency graph requires unique node identifiers.  This lightweight
-    wrapper provides the unique name while delegating all functionality to
-    the wrapped modifier.
-    """
-
-    def __init__(self, name: str, modifier: Modifier):
-        """Store the unique node name and the wrapped modifier."""
-        self.name = name
-        self._modifier = modifier
-
-    @property
-    def dependencies(self) -> set[str]:
-        """Parameter names the wrapped modifier depends on."""
-        return self._modifier.dependencies
-
-
 # The shared base of HistFactoryFunction and HistFactoryDistChannel, which
 # implement _expression; it is not instantiated on its own.
-class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abstract-method
+class HistFactoryPrediction(Evaluable):  # pylint: disable=abstract-method
     r"""
     The expected bin yields of a HistFactory channel, from its samples and modifiers.
 
@@ -115,17 +94,10 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abs
         - shapefactor: Uncorrelated multiplicative bin-by-bin scaling
         - staterror: Statistical uncertainty, evaluated like a shapefactor
 
-    Modifier Naming in Dependency Graph:
-        The ``name`` of a sample and of a modifier is optional in HS3 v0.3, so
-        each modifier's node in the dependency graph is named by its position:
-        ``{dist_name}/{sample_index}/{modifier_index}/{modifier_type}``.
-        Document names cannot contain ``/``, so these never clash with them.
-
-        This design distinguishes individual modifier instances while allowing parameters
-        to indicate correlation - modifiers sharing the same parameter name are correlated.
-
-        Example: The first modifier of the second sample of channel "SR", a
-        normsys, is the graph node "SR/1/0/normsys".
+    Dependency Graph:
+        The prediction is one node of the dependency graph, with an edge from
+        each parameter its modifiers use; a modifier has no node of its own.
+        Modifiers sharing a parameter name are correlated.
     """
 
     axes: BinnedAxes = Field(..., json_schema_extra={"preprocess": False})
@@ -216,29 +188,6 @@ class HistFactoryPrediction(Evaluable, HasInternalNodes):  # pylint: disable=abs
             for where, modifier in self.labelled_modifiers()
             for field, name in modifier.references.items()
         }
-
-    def get_internal_nodes(self) -> list[Any]:
-        """
-        Return all internal nodes that need to be in the dependency graph.
-
-        Modifiers can have the same name across different samples/types (e.g., "Lumi"
-        appearing in multiple places), or none, but the dependency graph requires unique node
-        identifiers. We create wrapper objects that provide unique names while
-        delegating to the original modifier's functionality.
-        """
-        nodes = []
-
-        for sample_index, sample in enumerate(self.samples):
-            for modifier_index, modifier in enumerate(sample.modifiers):
-                # Unique node name from positions, as names are optional:
-                # {dist_name}/{sample_index}/{modifier_index}/{modifier_type}
-                node_name = (
-                    f"{self.name}/{sample_index}/{modifier_index}/{modifier.type}"
-                )
-
-                nodes.append(ModifierNode(node_name, modifier))
-
-        return nodes
 
     @property
     def parameters(self) -> set[str]:

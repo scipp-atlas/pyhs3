@@ -32,6 +32,7 @@ from pyhs3.exceptions import WorkspaceValidationError, object_label
 from pyhs3.nll_graph import vectorize_stacks
 from pyhs3.tensorutils import merge_duplicate_nodes
 from pyhs3.typing.aliases import TensorVar
+from pyhs3.typing.annotations import ref_name
 
 if TYPE_CHECKING:
     from pyhs3.likelihoods import Likelihood
@@ -226,9 +227,7 @@ def _data_terms(
                 f"through a Workspace so its data references resolve."
             )
             raise WorkspaceValidationError(msg)
-        dist_name = (
-            dist_obj.name if isinstance(dist_obj, Distribution) else str(dist_obj)
-        )
+        dist_name = ref_name(dist_obj)
         if isinstance(datum, int | float):
             # A number given in-line supplies the single variate of the
             # distribution.  HS3 v0.3 section 2.4 leaves determining that
@@ -442,7 +441,7 @@ def _constraint_terms(
     # then batch common operations all the way to their scalar inputs.
     stacks: dict[type[Distribution], list[TensorVar]] = {}
     for aux in likelihood.aux_distributions or []:
-        name = aux if isinstance(aux, str) else aux.name
+        name = ref_name(aux)
         dist = distributions[name]
         term = log_distributions[name]
         register_auxdata_term(

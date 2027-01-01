@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, model_validator
 
 from pyhs3.collections import NamedCollection, NamedModel
 
@@ -33,6 +33,10 @@ class ParameterPoint(NamedModel):
         nbins: Number of bins for binned parameters (optional)
     """
 
+    # HS3 defines only name, value and const here; a key it does not
+    # define (e.g. a leftover ``kind``) is an error rather than ignored.
+    model_config = ConfigDict(extra="forbid")
+
     hs3_since = "0.2"
 
     value: float | str = Field(..., repr=False)
@@ -52,6 +56,8 @@ class ParameterSet(NamedModel):
         name: Name identifier for the parameter set
         parameters: List of ParameterPoint specifications
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     hs3_since = "0.2"
     hs3_ref = "hs3.sec:parameterpoints"

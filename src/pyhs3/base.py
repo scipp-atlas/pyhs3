@@ -91,8 +91,9 @@ def stable_logsumexp(
     and is reported as exp(L) / sum instead; half the log of the largest
     float leaves room to multiply two such derivatives without overflow.  A negative total gives NaN (log of a
     negative number), surfacing a density that is negative somewhere; a total
-    of exactly zero gives -inf.  When positive and negative terms nearly
-    cancel, the relative precision of the total is limited by that
+    of exactly zero gives -inf.  A +inf term (a density with a pole) gives
+    +inf with a positive weight and NaN with a negative one.  When
+    positive and negative terms nearly cancel, the relative precision of the total is limited by that
     cancellation, as it is for the probability-space sum.
 
     Args:
@@ -124,9 +125,17 @@ def stable_logsumexp(
         # comes from the weighted entries only (see the docstring).
         weighted = pt.switch(pt.neq(weights, 0.0), x, -np.inf)
         m = pt.max(weighted, axis=axis, keepdims=True)
-        safe_m = pt.switch(pt.isinf(m), 0.0, m)
+        # Only a -inf shift (every weighted term -inf or masked) is reset.
+        # Resetting a +inf shift to 0 would let the cap below clamp the
+        # +inf term to exp(L), giving a finite result instead of +inf.
+        safe_m = pt.switch(pt.eq(m, -np.inf), 0.0, m)
+        # A +inf term at a +inf shift is exp(0) relative to itself, not
+        # exp(+inf - +inf) = NaN, so the result is safe_m + log(sum of
+        # those terms' weights): +inf for a positive sum, NaN for a
+        # negative one.
+        exponent = pt.switch(pt.eq(x, np.inf), 0.0, x - safe_m)
         cap = 0.5 * np.log(np.finfo(x.dtype).max)
-        shifted = weights * pt.exp(pt.minimum(x - safe_m, cap))
+        shifted = weights * pt.exp(pt.minimum(exponent, cap))
     result = safe_m + pt.log(pt.sum(shifted, axis=axis, keepdims=True))
     return cast(TensorVar, pt.squeeze(result, axis=axis))
 

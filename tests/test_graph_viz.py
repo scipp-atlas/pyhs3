@@ -243,6 +243,58 @@ class TestElideNodes:
         names = {n.get_name() for n in graph.get_nodes()}
         assert "target" in names
 
+    def test_elides_several_nodes(self):
+        """Every qualifying node goes, in one call; the rest of the drawing is kept.
+
+        The expected drawing is the one the rescan-after-every-deletion
+        implementation produced for this graph.
+        """
+        graph = pydot.Dot(graph_type="digraph")
+        for name, label in [
+            ("x", "Log"),
+            ("ex", "ExpandDims{axes=(0,)}"),
+            ("y", "Exp"),
+            ("ey", "ExpandDims{axes=(1,)}"),
+            ("z", "Log"),
+            ("both", "ExpandDims{axes=(0,)}"),
+            ("add", "Add"),
+            ("mul", "Mul"),
+        ]:
+            graph.add_node(pydot.Node(name, label=f'"{label}"', shape="ellipse"))
+        # Not an op node (a box), so never elided.
+        graph.add_node(pydot.Node("k", label='"ExpandDims"', shape="box"))
+        for source, destination, attrs in [
+            ("x", "ex", {}),
+            ("ex", "add", {"label": '"0"'}),
+            ("ex", "mul", {"label": '"1"'}),
+            ("y", "ey", {}),
+            ("ey", "add", {"label": '"1"'}),
+            ("z", "both", {}),
+            ("k", "both", {}),
+            ("both", "mul", {"label": '"0"'}),
+        ]:
+            graph.add_edge(pydot.Edge(source, destination, **attrs))
+
+        _elide_nodes(graph, {"ExpandDims": "elide"})
+
+        assert graph.to_string().splitlines() == [
+            "digraph G {",
+            'x [label="Log", shape=ellipse];',
+            'y [label="Exp", shape=ellipse];',
+            'z [label="Log", shape=ellipse];',
+            'both [label="ExpandDims{axes=(0,)}", shape=ellipse];',
+            'add [label="Add", shape=ellipse];',
+            'mul [label="Mul", shape=ellipse];',
+            'k [label="ExpandDims", shape=box];',
+            'x -> add [label="0"];',
+            'x -> mul [label="1"];',
+            'y -> add [label="1"];',
+            "z -> both;",
+            "k -> both;",
+            'both -> mul [label="0"];',
+            "}",
+        ]
+
 
 class TestResetLayout:
     def test_drops_layout_attributes(self):

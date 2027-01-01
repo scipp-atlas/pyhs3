@@ -5253,6 +5253,23 @@ class TestSignedLogSumExp:
         value = f(np.full(3, -np.inf), np.array([1.0, 2.0, 0.5]))
         assert value == -np.inf
 
+    def test_pos_inf_term_with_positive_weight_gives_pos_inf(self):
+        """A +inf term with a positive weight makes the total +inf, not a finite cap."""
+        f = self._compile()
+        assert f(np.array([np.inf, 0.0]), np.array([1.0, 1.0])) == np.inf
+
+    def test_pos_inf_term_with_negative_weight_is_nan(self):
+        """A +inf term with a negative weight is a negative total: NaN."""
+        f = self._compile()
+        assert np.isnan(f(np.array([np.inf, 0.0]), np.array([-1.0, 1.0])))
+
+    def test_pos_inf_term_with_zero_weight_is_ignored(self):
+        """A +inf term with a zero weight contributes nothing, as any zero-weight term."""
+        f = self._compile()
+        np.testing.assert_allclose(
+            f(np.array([np.inf, -1.0]), np.array([0.0, 1.0])), -1.0, rtol=1e-15
+        )
+
     def test_all_zero_weights_give_neg_inf(self):
         """Every weight zero is a total of exactly zero: -inf, not NaN."""
         f = self._compile()
@@ -5501,6 +5518,30 @@ class TestMixtureDist:
         # No once-per-channel yield term for a non-extended mixture.
         assert terms.channel == []
         assert len(terms.per_event) == 1
+
+    def test_mixture_dist_log_expression_pos_inf_summand(self):
+        """A summand with a pole (f = +inf) makes the log-density +inf, or NaN
+        where its coefficient is negative, instead of a large finite value."""
+        dist = MixtureDist(
+            name="mix", summands=["f1", "f2"], coefficients=["c1"], extended=False
+        )
+        c1 = pt.dscalar("c1")
+        context = Context(
+            {
+                # (2,) per-event densities; f1 has a pole at the first event
+                "f1": pt.constant(np.array([np.inf, 0.2])),
+                "f2": pt.constant(np.array([0.6, 0.1])),
+                "c1": c1,
+            }
+        )
+        f = function([c1], dist.log_expression(context))
+        # c1 f1 + (1 - c1) f2
+        positive = f(0.3)
+        assert positive[0] == np.inf
+        np.testing.assert_allclose(positive[1], np.log(0.3 * 0.2 + 0.7 * 0.1))
+        negative = f(-0.5)
+        assert np.isnan(negative[0])
+        np.testing.assert_allclose(negative[1], np.log(-0.5 * 0.2 + 1.5 * 0.1))
 
     def test_mixture_dist_n_minus_1_coefficients_may_omit_extended(self):
         """With N-1 coefficients ``extended`` may be omitted; it is false."""

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar, cast
 
@@ -164,13 +164,23 @@ class NamedDiGraph:
             List of node indices in topological order
 
         Raises:
-            ValueError: If the graph contains cycles
+            ValueError: If the graph contains cycles; the message names one.
         """
         try:
             result = rx.topological_sort(self.graph)
             return list(result)
         except rx.DAGHasCycle as e:
-            msg = "Circular dependency detected in graph"
+            # Edges point from a dependency to its consumer, so the cycle read
+            # backwards lists each name followed by the name it depends on.
+            cycle = [
+                self.graph[idx]["name"]
+                for idx in reversed(next(iter(rx.simple_cycles(self.graph))))
+            ]
+            first, *rest = [f"'{name}'" for name in [*cycle, cycle[0]]]
+            msg = (
+                f"Circular dependency detected in graph: {first} depends on "
+                f"{', which depends on '.join(rest)}"
+            )
             raise ValueError(msg) from e
 
     def ancestor_closure(self, names: Iterable[str]) -> set[int]:
@@ -253,14 +263,23 @@ def _collect_all_entities(functions: Any, distributions: Any) -> list[Any]:
     return all_entities
 
 
+def _duplicate_entity_error(name: str, first: str, second: str) -> DuplicateEntityError:
+    """The error for ``name`` defined as both a ``first`` and a ``second``."""
+    msg = (
+        f"Duplicate entity name '{name}': defined as both a {first} and a "
+        f"{second}. Distributions, functions, parameters, and modifiers share a "
+        f"single name namespace; each name must be unique."
+    )
+    return DuplicateEntityError(msg)
+
+
 def _map_entities(
-    parameterset: Any, all_entities: list[Any]
+    all_entities: list[Any],
 ) -> tuple[dict[str, EntityType], dict[str, TensorVar]]:
     """
     Build entity-type and constants mappings from a pre-collected entity list.
 
     Args:
-        parameterset: Collection of parameter points
         all_entities: Functions, distributions, and internal nodes, as
             returned by :func:`_collect_all_entities`.
 
@@ -272,28 +291,18 @@ def _map_entities(
 
     # Track the kind of each "hard" entity (distribution / function / modifier),
     # i.e. one that owns a graph node, so genuine name collisions can be flagged.
-    # Parameters declared in parameter_points are also tracked here, since a hard
-    # entity shadowing a declared parameter is a genuine collision; implicit
-    # parameters inferred from a dependency reference are not (they share the
-    # same logical name as the entity they feed and are added via setdefault).
+    # Implicit parameters inferred from a dependency reference are not tracked
+    # (they share the same logical name as the entity they feed and are added
+    # via setdefault); the entries of a parameter point are checked against the
+    # built graph (DependencyGraph.check_parameter_points).
     declared_kinds: dict[str, str] = {}
 
     def _claim(name: str, kind: str) -> None:
         """Register a named hard entity, raising on a collision with a distinct one."""
         existing = declared_kinds.get(name)
         if existing is not None:
-            msg = (
-                f"Duplicate entity name '{name}': defined as both a {existing} and a "
-                f"{kind}. Distributions, functions, parameters, and modifiers share a "
-                f"single name namespace; each name must be unique."
-            )
-            raise DuplicateEntityError(msg)
+            raise _duplicate_entity_error(name, existing, kind)
         declared_kinds[name] = kind
-
-    # Map all parameter names
-    for param in parameterset:
-        _claim(param.name, "parameter")
-        entity_types[param.name] = "parameter"
 
     entity_type: EntityType
     # Map all entity names and their dependencies
@@ -315,7 +324,9 @@ def _map_entities(
             else:  # isinstance(entity, Function):
                 entity_type = "function"
 
-        for param_name in deps:
+        # deps is a set, whose order changes with string hashing; sorting
+        # keeps the node order, and so a model's build order, reproducible.
+        for param_name in sorted(deps):
             entity_types.setdefault(param_name, "parameter")
         _claim(entity.name, entity_type)
         entity_types[entity.name] = entity_type
@@ -335,27 +346,110 @@ def _map_entities(
     return entity_types, constants_map
 
 
-def build_dependency_graph(
-    parameterset: Any, functions: Any, distributions: Any
-) -> tuple[NamedDiGraph, dict[str, TensorVar]]:
+@dataclass(frozen=True)
+class DependencyGraph:
+    """The structural dependency graph of a model's functions and distributions.
+
+    Built once per operation by :func:`build_dependency_graph`, and never
+    modified afterwards: every consumer of one operation sees the same graph,
+    and one that needs to change it (family planning) works on a copy from
+    :meth:`pruned`.  Edges point from a dependency to the entity that
+    consumes it.  A name that an entity references but no function,
+    distribution or modifier defines is a ``"parameter"`` node; the entries
+    of a parameter point add no node (see :meth:`check_parameter_points`).
+
+    Attributes:
+        graph: The graph; each node's data holds its ``"name"`` and
+            ``"type"``.
+        order: The node indices in topological order.
+        constants: The constant tensor of each ``"constant"`` node, by name.
+        entities: Each function, distribution and internal node (such as a
+            HistFactory modifier or an ``array_dist`` factor) by name, in the
+            order of the collections the graph was built from.
     """
-    Build a complete dependency graph for model entities.
+
+    graph: NamedDiGraph
+    order: tuple[int, ...]
+    constants: Mapping[str, TensorVar]
+    entities: Mapping[str, Any]
+
+    def __contains__(self, name: str) -> bool:
+        """Whether ``name`` is a node of the graph."""
+        return name in self.graph
+
+    def entity(self, name: str) -> Any | None:
+        """The function, distribution or internal node named ``name``; None for any other name."""
+        return self.entities.get(name)
+
+    def closure(self, roots: Iterable[str]) -> set[int]:
+        """The indices of ``roots`` and of every node they depend on."""
+        return self.graph.ancestor_closure(roots)
+
+    def parameters_of(self, roots: Iterable[str]) -> set[str]:
+        """Names of the ``"parameter"`` nodes that ``roots`` depend on."""
+        return {
+            self.graph[idx]["name"]
+            for idx in self.closure(roots)
+            if self.graph[idx]["type"] == "parameter"
+        }
+
+    def pruned(self, roots: Iterable[str] | None = None) -> NamedDiGraph:
+        """A copy of the graph holding ``roots`` and their dependencies; every node if None.
+
+        The copy keeps the nodes' relative order, and its node data are
+        copies, so changing it leaves this graph as it is.
+        """
+        source = self.graph.graph
+        if roots is None:
+            subgraph = source.copy()
+        else:
+            # subgraph() keeps the nodes in the order of their indices.
+            subgraph = source.subgraph(list(self.closure(roots)))
+        copy = NamedDiGraph()
+        copy.graph = subgraph
+        for idx in subgraph.node_indices():
+            subgraph[idx] = dict(subgraph[idx])
+            copy.name_to_index[subgraph[idx]["name"]] = idx
+        return copy
+
+    def check_parameter_points(self, parameterset: Iterable[Any]) -> None:
+        """Reject a parameter point entry named like an entity that is not a parameter.
+
+        An entry sets the value of a parameter, so a name that the graph
+        holds as a function, distribution, modifier or constant is a
+        collision.  An entry no entity references is not.
+
+        Raises:
+            DuplicateEntityError: For the first such entry.
+        """
+        for point in parameterset:
+            node = self.graph.get(point.name)
+            if node is not None and node["type"] != "parameter":
+                raise _duplicate_entity_error(point.name, "parameter", node["type"])
+
+
+def build_dependency_graph(functions: Any, distributions: Any) -> DependencyGraph:
+    """
+    Build the dependency graph of a model's functions and distributions.
 
     Creates a directed graph representing dependencies between parameters,
-    functions, and distributions. Also returns the constants mapping for
-    lookup during graph evaluation.
-    Unknown parameter references are automatically created as parameter nodes.
+    functions, and distributions, with the constants mapping for lookup
+    during graph evaluation.  Unknown parameter references are automatically
+    created as parameter nodes.  The graph does not depend on a parameter
+    point, so one graph serves every parameter point of an operation.
 
     Args:
-        parameterset: Collection of parameter points
         functions: Collection of function definitions
         distributions: Collection of distribution definitions
 
     Returns:
-        Tuple of (dependency graph, constants mapping)
+        DependencyGraph: The graph, its topological order, its constants and
+        its entities.
 
     Raises:
-        ValueError: If circular dependencies exist during topological sort
+        DuplicateEntityError: If two entities share a name.
+        ValueError: If the graph has a circular dependency; the message names
+            the names on one cycle.
     """
     # Collect functions, distributions, and internal nodes (e.g. modifiers)
     # exactly once; both the entity-type mapping below and the edge-building
@@ -364,7 +458,7 @@ def build_dependency_graph(
     all_entities = _collect_all_entities(functions, distributions)
 
     # Build entity mappings
-    entity_types, constants_map = _map_entities(parameterset, all_entities)
+    entity_types, constants_map = _map_entities(all_entities)
 
     # Create graph and add nodes
     graph = NamedDiGraph()
@@ -381,11 +475,16 @@ def build_dependency_graph(
             # Functions and distributions use 'parameters' property
             deps = entity.parameters
 
-        for param_name in deps:
+        for param_name in sorted(deps):
             # Add edge: dependency -> entity (param/func/dist feeds into entity)
             graph.add_named_edge(param_name, entity.name, None)
 
-    return graph, constants_map
+    return DependencyGraph(
+        graph=graph,
+        order=tuple(graph.topological_sort()),
+        constants=constants_map,
+        entities={entity.name: entity for entity in all_entities},
+    )
 
 
 @dataclass(frozen=True)
@@ -429,8 +528,8 @@ def plan_families(
     back), so the ancestry must not be computed once up front.
 
     Args:
-        graph: Dependency graph from :func:`build_dependency_graph`; modified
-            in place.
+        graph: A copy of a dependency graph (:meth:`DependencyGraph.pruned`);
+            modified in place.
         entities: The model's functions and distributions.
         roots: Names of the root distributions, in order of precedence.
 

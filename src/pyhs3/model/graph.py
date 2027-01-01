@@ -27,7 +27,6 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-from pyhs3.base import HasInternalNodes
 from pyhs3.context import Context
 from pyhs3.distributions import (
     Distribution,
@@ -38,7 +37,7 @@ from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.exceptions import WorkspaceValidationError, object_label
 from pyhs3.functions import Functions
 from pyhs3.functions.core import BatchableFunction, Function
-from pyhs3.networks import Family, build_dependency_graph, plan_families
+from pyhs3.networks import DependencyGraph, Family, plan_families
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.typing.aliases import EntityType, TensorVar
 from pyhs3.typing.annotations import ref_name
@@ -125,6 +124,7 @@ class GraphBuilder:
         context: ParameterContext,
         distributions: Distributions,
         functions: Functions,
+        dependency_graph: DependencyGraph,
         observables: Mapping[str, tuple[float, float]],
         normalization_ranges: Mapping[str, tuple[float, float]],
         likelihood: Likelihood | None,
@@ -135,26 +135,23 @@ class GraphBuilder:
 
         The arguments are those of :class:`pyhs3.Model` of the same names;
         ``observables`` and ``normalization_ranges`` hold plain (lower,
-        upper) bounds.
+        upper) bounds.  ``dependency_graph`` is the graph of ``functions``
+        and ``distributions`` (:func:`~pyhs3.networks.build_dependency_graph`).
         """
         self.context = context
         self.vectorize = vectorize
         self._batch_distributions = batch_distributions
         self._observables = _constant_bounds(observables)
         self._normalization_ranges = _constant_bounds(normalization_ranges)
+        self._dependency_graph = dependency_graph
         # Store original distribution objects, with the distributions they
         # hold as internal nodes of the dependency graph (the factors of an
         # array_dist), so that every distribution node is found by name.
         self._distribution_objects = Distributions(
             [
-                *distributions,
-                *(
-                    node
-                    for dist in distributions
-                    if isinstance(dist, HasInternalNodes)
-                    for node in dist.get_internal_nodes()
-                    if isinstance(node, Distribution)
-                ),
+                entity
+                for entity in dependency_graph.entities.values()
+                if isinstance(entity, Distribution)
             ]
         )
         self._workspace_distributions = distributions
@@ -420,17 +417,26 @@ class GraphBuilder:
         Build and evaluate dependency graph for functions and distributions.
 
         This method properly handles cross-references between functions, distributions,
-        and parameters by building a complete dependency graph first, then evaluating
-        in topological order.  Distribution families are planned only when
+        and parameters through the dependency graph, evaluating in topological
+        order.  Distribution families are planned only when
         ``batch_distributions`` is true.
         """
-        graph, constants_map = build_dependency_graph(
-            self.context.parameter_set, functions, distributions
-        )
+        self._dependency_graph.check_parameter_points(self.context.parameter_set)
 
+        # A likelihood-rooted model only needs the distributions that
+        # participate in that likelihood and their transitive dependencies,
+        # so families are planned on, and the build walks, a copy of the
+        # graph pruned to them.  Models without a likelihood build every node.
+        # Pruning first leaves the families as they are: a family is keyed by
+        # the first root that depends on its members, and every path from a
+        # member to a root stays in the pruned graph.
         likelihood_roots: list[str] = []
         if self._likelihood is not None:
             likelihood_roots = self._likelihood.distribution_names()
+            self._check_likelihood_roots(likelihood_roots)
+            graph = self._dependency_graph.pruned(likelihood_roots)
+        else:
+            graph = self._dependency_graph.pruned()
 
         # Batchable functions or distributions of one type that feed the same
         # root distribution become one family node, built by a single
@@ -451,15 +457,6 @@ class GraphBuilder:
         family_outputs: dict[str, TensorVar] = {}
 
         sorted_nodes = graph.topological_sort()
-        # A likelihood-rooted model only needs the distributions that
-        # participate in that likelihood and their transitive dependencies.
-        # The complete structural graph is still built first so dependency
-        # resolution and cycle detection retain their existing behavior.
-        # Legacy models without a likelihood continue to build every node.
-        if self._likelihood is not None:
-            self._check_likelihood_roots(likelihood_roots)
-            active_nodes = graph.ancestor_closure(likelihood_roots)
-            sorted_nodes = [idx for idx in sorted_nodes if idx in active_nodes]
 
         for node_idx in sorted_nodes:
             if graph[node_idx]["type"] != "family":
@@ -524,7 +521,7 @@ class GraphBuilder:
                     if node_name in self._views:
                         context.add_view(node_name, self._views[node_name])
                 elif node_type == "constant":
-                    built = constants_map[node_name]
+                    built = self._dependency_graph.constants[node_name]
                     self.parameters[node_name] = built
                 elif node_type == "family":
                     # Builds every member; each member node below picks up

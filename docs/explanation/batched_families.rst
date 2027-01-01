@@ -37,7 +37,8 @@ Families in the dependency graph
 
 The dependency graph already records every function's type and inputs before
 anything is built, so pyhs3 groups functions there rather than rediscovering
-the structure from the built graph. After building the dependency graph,
+the structure from the built graph. The model copies the dependency graph,
+keeping only the nodes its likelihood needs, and on that copy
 ``pyhs3.networks.plan_families`` groups the instances of each
 :class:`~pyhs3.functions.BatchableFunction` and
 :class:`~pyhs3.distributions.BatchableDistribution` type by the first *root*
@@ -51,6 +52,12 @@ model's walk reaches the family node, one call to
 or :meth:`~pyhs3.distributions.BatchableDistribution.batch_log_expressions`
 (for distributions) builds all members, and each member node takes its own
 expression from the result, named after the member.
+
+Pruning before planning does not change which families form: a family is
+keyed by the first root that depends on its members, and every path from a
+member to a root stays in the copy.  The dependency graph itself is never
+rewired, so the analysis checks and the model of one ``Workspace.model`` call
+share it.
 
 pyhf follows the same pattern for modifiers. Each modifier type pairs a builder,
 which collects the data of every instance into arrays, with a combined applier

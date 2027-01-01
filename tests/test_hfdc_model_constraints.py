@@ -24,6 +24,7 @@ from pyhs3.domains import Domains, ProductDomain
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata
 from pyhs3.model.graph import GraphBuilder
+from pyhs3.networks import build_dependency_graph
 from pyhs3.parameter_points import ParameterPoint, ParameterPoints, ParameterSet
 from pyhs3.workspace import Workspace
 
@@ -112,6 +113,7 @@ def _graph_builder(ws: Workspace, likelihood: Likelihood) -> GraphBuilder:
         context=ws.parameter_context(likelihood="L"),
         distributions=ws.distributions,
         functions=ws.functions,
+        dependency_graph=build_dependency_graph(ws.functions or [], ws.distributions),
         observables={},
         normalization_ranges={},
         likelihood=likelihood,

@@ -36,6 +36,7 @@ from pyhs3.model.generate import (
 from pyhs3.model.graph import GraphBuilder
 from pyhs3.model.log_prob import AuxdataTerm, build_log_prob, require_likelihood
 from pyhs3.model.summary import entity_type, graph_summary, model_repr
+from pyhs3.networks import DependencyGraph, build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.typing.aliases import EntityType, TensorVar
 
@@ -97,6 +98,7 @@ class Model(DistributionEvaluator):
         normalization_ranges: dict[str, tuple[float, float]] | None = None,
         batch_distributions: bool = True,
         vectorize: Iterable[str] = (),
+        _dependency_graph: DependencyGraph | None = None,
     ):
         """
         Represents a probabilistic model composed of parameters, domains, distributions, and functions.
@@ -161,7 +163,11 @@ class Model(DistributionEvaluator):
             TypeError: If ``vectorize`` is a string rather than an iterable of names.
             ValueError: If ``vectorize`` names a ``const`` parameter (including
                 one on a fixed axis of the domain), an observable, or a name
-                that is not a parameter of the model.
+                that is not a parameter of the model; or if the functions and
+                distributions depend on each other in a cycle.
+            DuplicateEntityError: If an entry of the parameter point of
+                ``context`` names a function, distribution, modifier or
+                constant.
             WorkspaceValidationError: If ``likelihood`` names a distribution
                 that is not in ``distributions``.
         """
@@ -203,6 +209,14 @@ class Model(DistributionEvaluator):
                 context=context,
                 distributions=distributions,
                 functions=functions,
+                # A caller holding the dependency graph of functions and
+                # distributions for its operation (Workspace.model) passes it
+                # in; without one, the model builds its own.
+                dependency_graph=(
+                    build_dependency_graph(functions, distributions)
+                    if _dependency_graph is None
+                    else _dependency_graph
+                ),
                 observables=observables or {},
                 normalization_ranges=self.normalization_ranges,
                 likelihood=likelihood,

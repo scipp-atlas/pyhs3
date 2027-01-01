@@ -124,7 +124,7 @@ This is how you use the ``pyhs3`` Python API to build a statistical model direct
    >>> print(model)
    Model(
        mode: CVM
-       parameters: 3 (sigma, mu, x)
+       parameters: 3 (x, sigma, mu)
        distributions: 1 (model)
        functions: 0 ()
    )
@@ -190,7 +190,7 @@ This is the same model built using HS3 JSON-like dictionary format:
    >>> print(model)
    Model(
        mode: CVM
-       parameters: 3 (sigma, mu, x)
+       parameters: 3 (x, sigma, mu)
        distributions: 1 (model)
        functions: 0 ()
    )

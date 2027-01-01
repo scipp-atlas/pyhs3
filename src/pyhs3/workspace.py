@@ -23,6 +23,11 @@ from pydantic import (
 from pytensor.configdefaults import config
 
 from pyhs3.analyses import Analyses, Analysis
+from pyhs3.analysis_checks import (
+    check_analysis_parameters,
+    check_initial_values,
+    check_parameters_of_interest,
+)
 from pyhs3.axes import CategoricalAxis
 from pyhs3.base import Evaluable, HasInternalNodes, ResolutionModel
 from pyhs3.collections import DOCUMENT_HS3_VERSION, NamedCollection, T
@@ -42,9 +47,6 @@ from pyhs3.distributions.combined import ReferencedNames, pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
-    MissingInitialValueError,
-    UnknownParameterOfInterestError,
-    UnlistedParameterError,
     WorkspaceValidationError,
     named_validation_error,
     object_label,
@@ -55,7 +57,7 @@ from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata, declared_hs3_version
 from pyhs3.model import Model
 from pyhs3.model.core import DEFAULT_MODE
-from pyhs3.networks import build_dependency_graph
+from pyhs3.networks import DependencyGraph, build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
 from pyhs3.typing.annotations import ref_name
@@ -1097,10 +1099,15 @@ class Workspace(BaseModel):
         if not self.likelihoods:
             return {}
 
+        referenced_names = self._reference_walk()
         first = self.likelihoods[0]
-        observables = self._extract_observables(self._factor_likelihood(first))
+        observables = self._extract_observables(
+            self._factor_likelihood(first, referenced_names)
+        )
         for likelihood in self.likelihoods:
-            candidate = self._extract_observables(self._factor_likelihood(likelihood))
+            candidate = self._extract_observables(
+                self._factor_likelihood(likelihood, referenced_names)
+            )
             if candidate != observables:
                 msg = (
                     f"Cannot determine observables for a model built without a "
@@ -1140,159 +1147,21 @@ class Workspace(BaseModel):
                 observables[axis.name] = (axis.min, axis.max)
         return observables
 
-    def _likelihood_parameters(
-        self, likelihood: Likelihood, parameterset: ParameterSet
-    ) -> set[str]:
-        """Names of the parameter nodes in the dependency closure of *likelihood*.
+    def _dependency_graph(self) -> DependencyGraph:
+        """The dependency graph of the workspace's functions and distributions.
 
         The walk covers the structural dependency graph only, so it needs no
-        expression to be built.
+        expression to be built. The workspace can be edited in place, so an
+        operation builds its own graph and does not keep it.
         """
         # The walk creates the entities' cached constant tensors, which the
         # model's graph reuses; like that graph (see Model), they carry no
         # creation tracebacks.
         with config.change_flags(traceback__limit=0):
-            graph, _ = build_dependency_graph(
-                parameterset,
+            return build_dependency_graph(
                 self.functions or Functions(),
                 self.distributions or Distributions(),
             )
-        roots = [name for name in likelihood.distribution_names() if name in graph]
-        return {
-            graph[idx]["name"]
-            for idx in graph.ancestor_closure(roots)
-            if graph[idx]["type"] == "parameter"
-        }
-
-    def _check_initial_values(
-        self,
-        analysis: Analysis,
-        likelihood: Likelihood,
-        context: ParameterContext,
-    ) -> None:
-        """Require a starting value for every free parameter of an analysis.
-
-        A free parameter is a likelihood parameter that is neither ``const`` in
-        ``context`` (``const`` in the referenced parameter point, or given by
-        a fixed axis of the domains) nor an observable or observed-data input
-        of a binned channel.
-
-        Raises:
-            MissingInitialValueError: naming the free parameters that
-                the parameter point of ``context`` does not set.
-        """
-        parameterset = context.parameter_set
-        free = (
-            self._likelihood_parameters(likelihood, parameterset)
-            - set(self._extract_observables(likelihood))
-            - set(likelihood.binned_observed_inputs())
-            - context.const
-        )
-        missing = sorted(free - {point.name for point in parameterset})
-        if not missing:
-            return
-        msg = (
-            f"{object_label('analyses', analysis.name)}: {len(missing)} free "
-            "parameter(s) with no "
-            f"starting value in the parameter point '{parameterset.name}': "
-            f"{', '.join(missing)}. Every free parameter needs a value in the "
-            f"analysis init, or in the parameter point passed as parameter_set=."
-        )
-        raise MissingInitialValueError(msg, missing)
-
-    def _check_parameters_of_interest(
-        self,
-        analysis: Analysis,
-        likelihood: Likelihood,
-        parameterset: ParameterSet,
-    ) -> None:
-        """Require every parameter of interest to be a parameter of the likelihood.
-
-        A ``const`` parameter of interest is accepted.
-
-        Raises:
-            UnknownParameterOfInterestError: naming the parameters of interest
-                that the likelihood does not use.
-        """
-        unknown = sorted(
-            set(analysis.parameters_of_interest or ())
-            - self._likelihood_parameters(likelihood, parameterset)
-        )
-        if not unknown:
-            return
-        msg = (
-            f"{object_label('analyses', analysis.name)}: names parameter(s) of "
-            "interest that its "
-            f"likelihood '{likelihood.name}' does not use: {', '.join(unknown)}."
-        )
-        raise UnknownParameterOfInterestError(msg, unknown)
-
-    def _check_analysis_parameters(
-        self,
-        analysis: Analysis,
-        likelihood: Likelihood,
-        domain: Domain,
-        parameterset: ParameterSet,
-    ) -> None:
-        """Enforce HS3 section 2.7 for an analysis before building its model.
-
-        Every parameter of the likelihood's distributions must be listed in one of
-        the analysis domains or be ``const`` in the referenced parameter point
-        (``parameterset``: the analysis ``init``, or the caller's override).
-        Observables and the observed-data inputs of binned channels are data, not
-        parameters. The check walks the structural dependency graph only, so it
-        fails before any expression is built.
-
-        Raises:
-            UnlistedParameterError: naming the offending parameters, and any
-                parameter points in which every parameter outside the domains
-                and data is ``const``.
-        """
-        parameters = self._likelihood_parameters(likelihood, parameterset)
-        # Parameters the domains and data do not account for: each must be const
-        # in the referenced parameter point.
-        unlisted = (
-            parameters
-            - {axis.name for axis in getattr(domain, "axes", [])}
-            - set(self._extract_observables(likelihood))
-            - set(likelihood.binned_observed_inputs())
-        )
-        offending = sorted(
-            unlisted - {point.name for point in parameterset if point.const}
-        )
-        if not offending:
-            return
-
-        shown = ", ".join(offending[:5])
-        if len(offending) > 5:
-            shown += f", ... ({len(offending) - 5} more)"
-        referenced = (
-            f"the referenced parameter point '{parameterset.name}'"
-            if parameterset.parameters
-            else "a referenced parameter point (the analysis has no init)"
-        )
-        msg = (
-            f"{object_label('analyses', analysis.name)}: violates HS3 section 2.7: "
-            "every parameter of "
-            f"the likelihood must be listed in one of the analysis domains or be const "
-            f"in the referenced parameter point. {len(offending)} parameter(s) are "
-            f"neither in the domains nor const in {referenced}: {shown}."
-        )
-        # A selected parameter set replaces init entirely, so a suggestion must hold
-        # every unlisted parameter const, not only the ones init leaves free.
-        candidates = [
-            pset.name
-            for pset in self.parameter_points or []
-            if {point.name for point in pset if point.const}.issuperset(unlisted)
-        ]
-        if candidates:
-            options = " or ".join(f"parameter_set='{name}'" for name in candidates)
-            msg += (
-                f" Every parameter outside the domains is const in "
-                f"{', '.join(repr(c) for c in candidates)}: "
-                f"pass ws.model({analysis.name!r}, {options}) to use it."
-            )
-        raise UnlistedParameterError(msg, offending, candidates)
 
     @staticmethod
     def _named(collection: NamedCollection[T] | None, name: object) -> T | None:
@@ -1429,14 +1298,17 @@ class Workspace(BaseModel):
         return ProductDomain(name="default")
 
     def _analysis_context(
-        self, target: Analysis, parameter_set: str | None
+        self,
+        target: Analysis,
+        parameter_set: str | None,
+        graph: DependencyGraph,
+        likelihood_obj: Likelihood,
     ) -> ParameterContext:
         """The :class:`~pyhs3.parameter_context.ParameterContext` of an analysis.
 
-        See :meth:`parameter_context`.
+        See :meth:`parameter_context`.  ``graph`` is the workspace's dependency
+        graph and ``likelihood_obj`` the analysis's factored likelihood.
         """
-        # _resolve_foreign_keys guarantees both are resolved objects by construction.
-        likelihood_obj = self._factor_likelihood(cast(Likelihood, target.likelihood))
         analysis_domain = target.domain()
 
         if target.init:
@@ -1463,13 +1335,38 @@ class Workspace(BaseModel):
             domain=analysis_domain,
             parameters_of_interest=tuple(target.parameters_of_interest or ()),
         )
-        self._check_analysis_parameters(
-            target, likelihood_obj, analysis_domain, parameterset
+        observables = self._extract_observables(likelihood_obj)
+        # The three checks share one walk of the likelihood's dependencies.
+        parameters = graph.parameters_of(
+            name for name in likelihood_obj.distribution_names() if name in graph
         )
-        self._check_initial_values(target, likelihood_obj, context)
-        self._check_parameters_of_interest(target, likelihood_obj, parameterset)
+        check_analysis_parameters(
+            target,
+            likelihood_obj,
+            analysis_domain,
+            parameterset,
+            parameters,
+            observables,
+            self.parameter_points or [],
+        )
+        check_initial_values(target, likelihood_obj, context, parameters, observables)
+        check_parameters_of_interest(target, likelihood_obj, parameters)
 
         return context
+
+    def _target_likelihood(
+        self, target: Analysis | Likelihood | None
+    ) -> Likelihood | None:
+        """The factored likelihood of a target resolved by :meth:`_select_target`; None for a domain."""
+        if target is None:
+            return None
+        # _resolve_foreign_keys guarantees an analysis's likelihood is a
+        # resolved object.
+        return self._factor_likelihood(
+            cast(Likelihood, target.likelihood)
+            if isinstance(target, Analysis)
+            else target
+        )
 
     def _target_context(
         self,
@@ -1477,10 +1374,21 @@ class Workspace(BaseModel):
         *,
         domain: str | None,
         parameter_set: str | None,
+        graph: DependencyGraph | None = None,
+        likelihood: Likelihood | None = None,
     ) -> ParameterContext:
-        """The context of a target resolved by :meth:`_select_target`."""
+        """The context of a target resolved by :meth:`_select_target`.
+
+        An analysis is checked against the dependency graph and its factored
+        likelihood (:meth:`_target_likelihood`): ``graph`` and ``likelihood``
+        when the calling operation has them, else built here.
+        """
         if isinstance(target, Analysis):
-            return self._analysis_context(target, parameter_set)
+            if graph is None:
+                graph = self._dependency_graph()
+            if likelihood is None:
+                likelihood = cast(Likelihood, self._target_likelihood(target))
+            return self._analysis_context(target, parameter_set, graph, likelihood)
         return ParameterContext(
             parameter_set=self._select_parameterset(parameter_set),
             domain=self._select_domain(domain),
@@ -1614,25 +1522,28 @@ class Workspace(BaseModel):
                 resolves the context the same way.  Also if ``vectorize``
                 names a ``const`` parameter, an observable, or a name that
                 is not a parameter of the model.
+            DuplicateEntityError: If an entry of the parameter point names a
+                function, distribution, modifier or constant.
         """
         target = self._select_target(
             name, analysis=analysis, likelihood=likelihood, domain=domain
         )
+        # One dependency graph and one factored likelihood serve the analysis
+        # checks and the model.
+        graph = self._dependency_graph()
+        likelihood_obj = self._target_likelihood(target)
         context = self._target_context(
-            target, domain=domain, parameter_set=parameter_set
+            target,
+            domain=domain,
+            parameter_set=parameter_set,
+            graph=graph,
+            likelihood=likelihood_obj,
         )
-        if target is None:
-            likelihood_obj = None
-            observables = self._compute_observables()
-        else:
-            # _resolve_foreign_keys guarantees an analysis's likelihood is a
-            # resolved object.
-            likelihood_obj = self._factor_likelihood(
-                cast(Likelihood, target.likelihood)
-                if isinstance(target, Analysis)
-                else target
-            )
-            observables = self._extract_observables(likelihood_obj)
+        observables = (
+            self._compute_observables()
+            if likelihood_obj is None
+            else self._extract_observables(likelihood_obj)
+        )
         return Model(
             context=context,
             distributions=self.distributions or Distributions(),
@@ -1648,6 +1559,7 @@ class Workspace(BaseModel):
                 if isinstance(target, Analysis)
                 else None
             ),
+            _dependency_graph=graph,
         )
 
     @staticmethod

@@ -1220,6 +1220,33 @@ def test_log_prob_binned_data_with_non_histfactory_dist_raises():
         _ = model.log_prob
 
 
+def test_model_unknown_likelihood_distribution_raises():
+    """A likelihood naming a distribution the model lacks fails when the graph is built.
+
+    A Workspace rejects the reference when it resolves its likelihoods; a
+    Model built directly must not prune the missing root and build an empty
+    graph instead.
+    """
+    likelihood = Likelihood(name="L", distributions=["gauss1", "missing"], data=None)
+    with pytest.raises(
+        WorkspaceValidationError,
+        match=r"likelihoods\['L'\]: references unknown distribution 'missing'",
+    ):
+        Model(
+            context=ParameterContext(
+                parameter_set=ParameterSet(name="default", parameters=[]),
+                domain=ProductDomain(name="default", axes=[]),
+            ),
+            distributions=Distributions(
+                [GaussianDist(name="gauss1", x="x_obs", mean="mean", sigma=1.0)]
+            ),
+            functions=Functions([]),
+            progress=False,
+            mode="FAST_COMPILE",
+            likelihood=likelihood,
+        )
+
+
 def test_log_prob_string_datum_raises():
     """A data reference no workspace resolved has nothing to evaluate."""
     likelihood = Likelihood(name="L", distributions=["gauss1"], data=["data1"])
@@ -1228,7 +1255,9 @@ def test_log_prob_string_datum_raises():
             parameter_set=ParameterSet(name="default", parameters=[]),
             domain=ProductDomain(name="default", axes=[]),
         ),
-        distributions=Distributions([]),
+        distributions=Distributions(
+            [GaussianDist(name="gauss1", x="x_obs", mean="mean", sigma=1.0)]
+        ),
         functions=Functions([]),
         progress=False,
         mode="FAST_COMPILE",

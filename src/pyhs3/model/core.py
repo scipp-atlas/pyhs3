@@ -162,6 +162,8 @@ class Model(DistributionEvaluator):
             ValueError: If ``vectorize`` names a ``const`` parameter (including
                 one on a fixed axis of the domain), an observable, or a name
                 that is not a parameter of the model.
+            WorkspaceValidationError: If ``likelihood`` names a distribution
+                that is not in ``distributions``.
         """
         if isinstance(vectorize, str):
             msg = f"vectorize takes an iterable of names, not the string {vectorize!r}"

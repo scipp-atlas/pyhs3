@@ -32,6 +32,7 @@ from pyhs3.exceptions import WorkspaceValidationError, object_label
 from pyhs3.nll_graph import vectorize_stacks
 from pyhs3.tensorutils import merge_duplicate_nodes
 from pyhs3.typing.aliases import TensorVar
+from pyhs3.typing.annotations import ref_name
 
 if TYPE_CHECKING:
     from pyhs3.likelihoods import Likelihood
@@ -83,6 +84,23 @@ class LogProb:
     unsampleable_auxdata_terms: dict[str, str]
 
 
+def require_likelihood(likelihood: Likelihood | None, attribute: str) -> Likelihood:
+    """Return ``likelihood``, or raise if the model was built without one.
+
+    Args:
+        likelihood: The likelihood the model was built from, if any.
+        attribute: Name of the :class:`pyhs3.Model` attribute that needs it,
+            for the message.
+
+    Raises:
+        RuntimeError: If ``likelihood`` is ``None``.
+    """
+    if likelihood is None:
+        msg = f"{attribute} requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
+        raise RuntimeError(msg)
+    return likelihood
+
+
 def build_log_prob(
     likelihood: Likelihood | None,
     context: Context,
@@ -104,9 +122,7 @@ def build_log_prob(
         WorkspaceValidationError: For a data entry that is an unresolved
             reference.
     """
-    if likelihood is None:
-        msg = "log_prob requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
-        raise RuntimeError(msg)
+    likelihood = require_likelihood(likelihood, "log_prob")
 
     if likelihood.data is None:
         msg = (
@@ -211,9 +227,7 @@ def _data_terms(
                 f"through a Workspace so its data references resolve."
             )
             raise WorkspaceValidationError(msg)
-        dist_name = (
-            dist_obj.name if isinstance(dist_obj, Distribution) else str(dist_obj)
-        )
+        dist_name = ref_name(dist_obj)
         if isinstance(datum, int | float):
             # A number given in-line supplies the single variate of the
             # distribution.  HS3 v0.3 section 2.4 leaves determining that
@@ -427,7 +441,7 @@ def _constraint_terms(
     # then batch common operations all the way to their scalar inputs.
     stacks: dict[type[Distribution], list[TensorVar]] = {}
     for aux in likelihood.aux_distributions or []:
-        name = aux if isinstance(aux, str) else aux.name
+        name = ref_name(aux)
         dist = distributions[name]
         term = log_distributions[name]
         register_auxdata_term(

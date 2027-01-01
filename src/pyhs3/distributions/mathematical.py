@@ -304,9 +304,7 @@ class ChebychevDist(BatchableDistribution):
             Symbolic integral expression, or None for numerical fallback.
         """
         fields = [f"coefficients[{i}]" for i in range(len(self.coefficients))]
-        if obs_name != self._parameters["x"] or self._depends_on_observable(
-            context, obs_name, fields
-        ):
+        if not self._closed_form_applies(context, obs_name, "x", fields):
             return None
 
         leaf = context.parameters[obs_name]

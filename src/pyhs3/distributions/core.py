@@ -280,9 +280,7 @@ class Distribution(Evaluable, ABC):
             ValueError: If ``x`` has no observable/domain bounds.
         """
         name = self._parameters["x"]
-        bounds = context.observables.get(name)
-        if bounds is None:
-            bounds = context.normalization_ranges.get(name)
+        bounds = context.range_of(name)
         if bounds is None:
             msg = (
                 f"{self.type} {self.name!r} requires domain/observable bounds "
@@ -315,6 +313,36 @@ class Distribution(Evaluable, ABC):
         return bool(
             self._upstream_among(context, [self._parameters[f] for f in fields], {leaf})
         )
+
+    def _closed_form_applies(
+        self,
+        context: Context,
+        observable_name: str,
+        variate: str,
+        fields: Sequence[str],
+    ) -> bool:
+        """Whether a closed form in the variate field ``variate`` holds for ``observable_name``.
+
+        An analytic antiderivative, normalization integral or set of kink
+        positions is written in one variate and assumes the other parameters
+        are constant in it. It holds only when ``observable_name`` is that
+        variate and none of ``fields`` is built from it (see
+        :meth:`_depends_on_observable`); otherwise the caller returns its
+        fallback and the integral is taken by quadrature.
+
+        Args:
+            context: Mapping of names to pytensor variables.
+            observable_name: Name of the observable being integrated over.
+            variate: Name of the field that holds the variate, e.g. ``"x"``.
+            fields: Names of this distribution's parameter fields the closed
+                form treats as constant.
+
+        Returns:
+            True if the closed form applies.
+        """
+        return observable_name == self._parameters[
+            variate
+        ] and not self._depends_on_observable(context, observable_name, fields)
 
     @staticmethod
     def _upstream_among(
@@ -393,6 +421,28 @@ class Distribution(Evaluable, ABC):
             if name in ranges and name not in matched
         ]
         return [(name, lower, upper) for name, (lower, upper) in direct]
+
+    def _normalizing_observables(
+        self, context: Context
+    ) -> list[tuple[str, TensorVar, TensorVar]]:
+        """
+        The observables this distribution is normalized over, as (name, lower, upper).
+
+        :meth:`_matching_observables` for a normalizable distribution, and none
+        for one that sets ``_normalizable = False``. Shared by
+        _apply_normalization(), log_expression() and stackable() so all three
+        agree on whether normalization applies.
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables)
+
+        Returns:
+            List of (name, lower, upper), empty if no normalization applies.
+        """
+        # Explicit opt-out for distributions that should not be normalized
+        if not self._normalizable:
+            return []
+        return self._matching_observables(context)
 
     def variate_names(self) -> list[str]:
         """Names of the variates of this distribution, in the order of :attr:`variates`.
@@ -527,11 +577,7 @@ class Distribution(Evaluable, ABC):
         Returns:
             Normalized likelihood expression
         """
-        # Explicit opt-out for distributions that should not be normalized
-        if not self._normalizable:
-            return raw
-
-        matching = self._matching_observables(context)
+        matching = self._normalizing_observables(context)
         if not matching:
             return raw
 
@@ -592,12 +638,9 @@ class Distribution(Evaluable, ABC):
         # Apply normalization (respects _normalizable flag internally). Only
         # compute the raw (probability-space) likelihood when normalization
         # actually applies -- it's needed for the Gauss-Legendre fallback.
-        if self._normalizable:
-            matching = self._matching_observables(context)
-            if matching:
-                log_raw = log_raw - self._log_normalization_integral_for(
-                    context, matching
-                )
+        matching = self._normalizing_observables(context)
+        if matching:
+            log_raw = log_raw - self._log_normalization_integral_for(context, matching)
 
         return log_raw
 
@@ -651,11 +694,11 @@ class Distribution(Evaluable, ABC):
         # normalization is a scalar that stacks like the fields; an
         # observable is not.
         ranges = context.normalization_ranges
-        return not self._normalizable or all(
+        return all(
             name in ranges
             and name not in context.observables
             and self._normalization_integral(context, name, lower, upper) is not None
-            for name, lower, upper in self._matching_observables(context)
+            for name, lower, upper in self._normalizing_observables(context)
         )
 
     def log_prob_terms(

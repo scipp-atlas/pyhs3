@@ -31,6 +31,7 @@ from pyhs3.typing.annotations import (
     FKListSchema,
     FKListSerializer,
     make_fk_list_validator,
+    ref_name,
 )
 
 
@@ -169,7 +170,7 @@ class Likelihood(NamedModel):
     def distribution_names(self) -> list[str]:
         """Names of the distributions this likelihood evaluates, auxiliary ones included."""
         return [
-            dist if isinstance(dist, str) else dist.name
+            ref_name(dist)
             for dist in [*self.distributions, *(self.aux_distributions or [])]
         ]
 

@@ -17,7 +17,7 @@ from pydantic import (
 from pytensor.compile.maker import function
 from pytensor.compile.mode import Mode, get_mode
 from pytensor.graph.traversal import io_toposort
-from scipy import special, stats
+from scipy import integrate, special, stats
 from scipy.stats import gennorm
 
 from pyhs3 import Workspace
@@ -1238,6 +1238,99 @@ class TestGenNormalDependentShape:
         dist = GenNormalDist(name="d", x="x", mean="mu", alpha="alpha", beta="beta")
 
         assert dist.normalization_expression(context, "x") is not None
+
+
+class TestAsymmetricCrystalBallDependentShape:
+    """The double-sided Crystal Ball antiderivative holds only for parameters constant in m."""
+
+    SHAPE: ClassVar[list[str]] = ["m0", "alpha_L", "alpha_R", "n_L", "n_R"]
+
+    @staticmethod
+    def _context(m: TensorVar, values: dict[str, TensorVar]) -> Context:
+        return Context(
+            parameters={"m": m, **values},
+            observables={"m": (pt.dscalar("lower"), pt.dscalar("upper"))},
+            views={"m": m[:, None]},
+        )
+
+    @pytest.mark.parametrize(
+        ("dependent", "widths"),
+        [
+            *((name, ("sigma_L", "sigma_R")) for name in SHAPE),
+            ("sigma_L", ("sigma_L", "sigma_R")),
+            ("sigma_R", ("sigma_L", "sigma_R")),
+            ("sigma", ("sigma",)),
+        ],
+    )
+    def test_parameter_depending_on_the_observable_defers_to_quadrature(
+        self, dependent, widths
+    ):
+        """A parameter built from the observable (shape (N, 1), like its view)
+        makes the antiderivative return None, so the base class integrates
+        by quadrature instead."""
+        m = pt.dvector("m")
+        context = self._context(
+            m,
+            {
+                name: 1.0 + 0.05 * m[:, None] ** 2
+                if name == dependent
+                else pt.dscalar(name)
+                for name in [*self.SHAPE, *widths]
+            },
+        )
+        dist = AsymmetricCrystalBallDist(
+            name="cb", m="m", **{name: name for name in [*self.SHAPE, *widths]}
+        )
+
+        assert dist.normalization_expression(context, "m") is None
+
+    def test_independent_parameters_keep_the_antiderivative(self):
+        names = [*self.SHAPE, "sigma_L", "sigma_R"]
+        context = self._context(
+            pt.dvector("m"), {name: pt.dscalar(name) for name in names}
+        )
+        dist = AsymmetricCrystalBallDist(
+            name="cb", m="m", **{name: name for name in names}
+        )
+
+        assert dist.normalization_expression(context, "m") is not None
+        assert dist.normalization_expression(context, "m0") is None
+
+    def test_peak_built_from_the_observable_normalizes_to_one(self):
+        """With m0 = 0.3 m the density still integrates to 1 over the domain."""
+        m = pt.dvector("m")
+        view = m[:, None]
+        context = Context(
+            parameters={
+                "m": m,
+                "m0": 0.3 * view,
+                "sigma": pt.constant(1.0),
+                "alpha_L": pt.constant(1.5),
+                "alpha_R": pt.constant(2.0),
+                "n_L": pt.constant(3.0),
+                "n_R": pt.constant(4.0),
+            },
+            observables={"m": (pt.constant(-6.0), pt.constant(6.0))},
+            views={"m": view},
+        )
+        dist = AsymmetricCrystalBallDist(
+            name="cb",
+            m="m",
+            m0="m0",
+            sigma="sigma",
+            alpha_L="alpha_L",
+            alpha_R="alpha_R",
+            n_L="n_L",
+            n_R="n_R",
+        )
+        # (N, 1) density for N events and one parameter point.
+        f = function([m], dist.expression(context))
+        total, _ = integrate.quad(lambda v: f(np.array([v]))[0, 0], -6.0, 6.0)
+
+        # The Gauss-Legendre fallback over the piecewise-smooth density is
+        # accurate to about 1e-5 here; the antiderivative taken as if m0 were
+        # constant gives a total of about 1.43.
+        np.testing.assert_allclose(total, 1.0, rtol=1e-4)
 
 
 class TestUnboundedObservable:

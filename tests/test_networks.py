@@ -21,7 +21,6 @@ from pyhs3.networks import (
     HasInternalNodes,
     NamedDiGraph,
     build_dependency_graph,
-    build_entity_mappings,
 )
 from pyhs3.parameter_points import ParameterPoint, ParameterSet
 from pyhs3.typing.aliases import TensorVar
@@ -249,10 +248,10 @@ class TestNamedDiGraph:
         assert len(names) == 2
 
 
-class TestBuildEntityMappings:
-    """Test build_entity_mappings function."""
+class TestBuildDependencyGraphEntities:
+    """Test the nodes and constants build_dependency_graph records per entity."""
 
-    def test_build_entity_mappings_basic(self):
+    def test_entity_nodes_basic(self):
         """Test basic entity mapping building."""
         # Create test data
         param1 = ParameterPoint(name="mu", value=0.0)
@@ -265,28 +264,28 @@ class TestBuildEntityMappings:
         dist = GaussianDist(name="test_dist", mean="mu", sigma=1.0, x="mu")
         distributions = [dist]
 
-        # Build mappings
-        entity_types, constants_map = build_entity_mappings(
+        # Build the graph
+        graph, constants_map = build_dependency_graph(
             parameterset, functions, distributions
         )
 
         # Check entity types
-        assert entity_types["mu"] == "parameter"
-        assert entity_types["test_func"] == "function"
-        assert entity_types["test_dist"] == "distribution"
+        assert graph["mu"]["type"] == "parameter"
+        assert graph["test_func"]["type"] == "function"
+        assert graph["test_dist"]["type"] == "distribution"
 
         # Should have sigma constant from distribution (numeric sigma creates constant)
-        assert "constant_test_dist_sigma" in entity_types
-        assert entity_types["constant_test_dist_sigma"] == "constant"
+        assert "constant_test_dist_sigma" in graph
+        assert graph["constant_test_dist_sigma"]["type"] == "constant"
 
         # Also check x parameter got mapped
-        assert entity_types["mu"] == "parameter"  # x parameter is also mu
+        assert graph["mu"]["type"] == "parameter"  # x parameter is also mu
 
         # Check constants map
         assert "constant_test_dist_sigma" in constants_map
         assert constants_map["constant_test_dist_sigma"] is not None
 
-    def test_build_entity_mappings_with_numeric_parameters(self):
+    def test_entity_nodes_with_numeric_parameters(self):
         """Test entity mapping with numeric parameters in distributions."""
         parameterset = ParameterSet(name="test_params", parameters=[])
         functions = []
@@ -295,31 +294,31 @@ class TestBuildEntityMappings:
         dist = GaussianDist(name="test_dist", mean="mu", sigma=2.0, x="obs")
         distributions = [dist]
 
-        entity_types, constants_map = build_entity_mappings(
+        graph, constants_map = build_dependency_graph(
             parameterset, functions, distributions
         )
 
         # Should map parameter dependencies
-        assert entity_types["mu"] == "parameter"
-        assert entity_types["obs"] == "parameter"
-        assert entity_types["test_dist"] == "distribution"
+        assert graph["mu"]["type"] == "parameter"
+        assert graph["obs"]["type"] == "parameter"
+        assert graph["test_dist"]["type"] == "distribution"
 
         # Should create constant for numeric sigma
-        assert "constant_test_dist_sigma" in entity_types
-        assert entity_types["constant_test_dist_sigma"] == "constant"
+        assert "constant_test_dist_sigma" in graph
+        assert graph["constant_test_dist_sigma"]["type"] == "constant"
         assert "constant_test_dist_sigma" in constants_map
 
-    def test_build_entity_mappings_empty_collections(self):
+    def test_entity_nodes_empty_collections(self):
         """Test entity mapping with empty collections."""
         parameterset = ParameterSet(name="empty", parameters=[])
         functions = []
         distributions = []
 
-        entity_types, constants_map = build_entity_mappings(
+        graph, constants_map = build_dependency_graph(
             parameterset, functions, distributions
         )
 
-        assert entity_types == {}
+        assert len(graph) == 0
         assert constants_map == {}
 
     def test_function_distribution_name_collision_raises(self):
@@ -331,7 +330,7 @@ class TestBuildEntityMappings:
         with pytest.raises(
             DuplicateEntityError, match=r"shared.*function.*distribution"
         ):
-            build_entity_mappings(parameterset, [func], [dist])
+            build_dependency_graph(parameterset, [func], [dist])
 
     def test_two_distributions_same_name_raises(self):
         """Two distributions with the same name collide (last-wins is silent)."""
@@ -340,7 +339,7 @@ class TestBuildEntityMappings:
         dist2 = GaussianDist(name="model", mean="nu", sigma=2.0, x="y")
 
         with pytest.raises(DuplicateEntityError, match="'model'"):
-            build_entity_mappings(parameterset, [], [dist1, dist2])
+            build_dependency_graph(parameterset, [], [dist1, dist2])
 
     def test_function_shadowing_declared_parameter_raises(self):
         """A function shadowing a declared parameter is a genuine collision."""
@@ -349,7 +348,7 @@ class TestBuildEntityMappings:
         func = ProductFunction(name="mu", factors=["nu"])
 
         with pytest.raises(DuplicateEntityError, match="'mu'"):
-            build_entity_mappings(parameterset, [func], [])
+            build_dependency_graph(parameterset, [func], [])
 
     def test_parameter_dependency_matching_declared_parameter_ok(self):
         """A declared parameter also referenced as a dependency is not a collision."""
@@ -358,9 +357,9 @@ class TestBuildEntityMappings:
         # The distribution depends on 'mu' (declared) — same logical entity.
         dist = GaussianDist(name="gauss", mean="mu", sigma=1.0, x="x")
 
-        entity_types, _ = build_entity_mappings(parameterset, [], [dist])
-        assert entity_types["mu"] == "parameter"
-        assert entity_types["gauss"] == "distribution"
+        graph, _ = build_dependency_graph(parameterset, [], [dist])
+        assert graph["mu"]["type"] == "parameter"
+        assert graph["gauss"]["type"] == "distribution"
 
     def test_constant_name_collision_across_entities_raises(self):
         """Two distinct (entity, field) pairs must not silently map to the
@@ -395,7 +394,7 @@ class TestBuildEntityMappings:
         entity_a = EntityWithBC(name="a", b_c=2.0)
 
         with pytest.raises(DuplicateEntityError, match="constant_a_b_c"):
-            build_entity_mappings(parameterset, [entity_ab, entity_a], [])
+            build_dependency_graph(parameterset, [entity_ab, entity_a], [])
 
     def test_modifier_shadowing_distribution_raises(self):
         """A modifier whose name collides with a distribution is flagged as duplicate."""
@@ -427,7 +426,7 @@ class TestBuildEntityMappings:
         collision_dist = DistWithModifier(name="outer", mean="mu", sigma=1.0, x="x")
 
         with pytest.raises(DuplicateEntityError, match="'shared'"):
-            build_entity_mappings(parameterset, [], [dist, collision_dist])
+            build_dependency_graph(parameterset, [], [dist, collision_dist])
 
 
 class TestBuildDependencyGraph:
@@ -581,33 +580,5 @@ class TestBuildDependencyGraph:
         dist2 = CountedDist(name="dist2", mean="mu", sigma=1.0, x="y")
 
         build_dependency_graph(parameterset, [], [dist1, dist2])
-
-        assert call_counts == {"dist1": 1, "dist2": 1}
-
-
-class TestGetInternalNodesCallCount:
-    """Spy tests ensuring get_internal_nodes() is not called redundantly."""
-
-    def test_build_entity_mappings_calls_once_per_entity(self):
-        """build_entity_mappings() must call get_internal_nodes() exactly
-        once per distribution.
-        """
-        call_counts: dict[str, int] = defaultdict(int)
-
-        class CountedDist(GaussianDist, HasInternalNodes):
-            """Distribution with no internal nodes that counts how many
-            times get_internal_nodes() is invoked, keyed by distribution name.
-            """
-
-            def get_internal_nodes(self) -> list[object]:
-                """Record a call and report no internal nodes."""
-                call_counts[self.name] += 1
-                return []
-
-        parameterset = ParameterSet(name="params", parameters=[])
-        dist1 = CountedDist(name="dist1", mean="mu", sigma=1.0, x="x")
-        dist2 = CountedDist(name="dist2", mean="mu", sigma=1.0, x="y")
-
-        build_entity_mappings(parameterset, [], [dist1, dist2])
 
         assert call_counts == {"dist1": 1, "dist2": 1}

@@ -102,7 +102,7 @@ def _simple_workspace(channels: list[dict], params: list[dict]) -> Workspace:
 
 
 # ---------------------------------------------------------------------------
-# Unit tests: GraphBuilder._try_bake_hfdc_observed
+# Unit tests: GraphBuilder._try_bake_binned_observed
 # ---------------------------------------------------------------------------
 
 
@@ -120,8 +120,8 @@ def _graph_builder(ws: Workspace, likelihood: Likelihood) -> GraphBuilder:
     )
 
 
-class TestTryBakeHFDCObserved:
-    """Unit tests for GraphBuilder._try_bake_hfdc_observed."""
+class TestTryBakeBinnedObserved:
+    """Unit tests for GraphBuilder._try_bake_binned_observed."""
 
     def test_skips_non_binned_data_entries(self):
         """Non-BinnedData likelihood entries are skipped; matching BinnedData is baked.
@@ -155,7 +155,7 @@ class TestTryBakeHFDCObserved:
             ),
         )
 
-        result = builder._try_bake_hfdc_observed("SR_observed")
+        result = builder._try_bake_binned_observed("SR_observed")
         assert result is not None
         np.testing.assert_array_equal(result.data, [10.0, 20.0])
 
@@ -175,7 +175,7 @@ class TestTryBakeHFDCObserved:
             ws, Likelihood(name="L", distributions=[sr_channel.name], data=[binned])
         )
 
-        result = builder._try_bake_hfdc_observed("other_observed")
+        result = builder._try_bake_binned_observed("other_observed")
 
         assert result is None
 

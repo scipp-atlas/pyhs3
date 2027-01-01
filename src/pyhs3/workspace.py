@@ -86,10 +86,6 @@ class Workspace(BaseModel):
         likelihoods: Likelihood specifications mapping distributions to data
         analyses: Analysis configurations for automated analyses
         misc: Arbitrary user-created information
-        parameter_collection (ParameterPoints): Named parameter sets.
-        distribution_set (Distributions): Available distributions.
-        domain_collection (Domains): Domain constraints for parameters.
-        function_set (Functions): Available functions for parameter computation.
 
     HS3 Reference:
         See :external+hs3:ref:`HS3 file format specification <hs3.file-format>` for the complete workspace structure.
@@ -1379,18 +1375,13 @@ class Workspace(BaseModel):
     def _select_parameterset(
         self,
         parameter_set: str | None,
-        *,
-        fallback_first: bool = True,
     ) -> ParameterSet:
         """Resolve the name *parameter_set* to a :class:`~pyhs3.parameter_points.ParameterSet`.
 
         Args:
             parameter_set: The name of one of ``self.parameter_points``, or
-                ``None`` to fall back.
-            fallback_first: When *parameter_set* is ``None`` and ``fallback_first``
-                is ``True`` (the default), fall back to ``parameter_points[0]``.
-                Pass ``False`` to return an empty default instead (used by the
-                ``Analysis`` path which manages its own ``init`` fallback).
+                ``None`` to fall back to ``parameter_points[0]`` (an empty
+                default when the workspace has none).
 
         Raises:
             ValueError: If the workspace has no parameter point *parameter_set*.
@@ -1404,7 +1395,7 @@ class Workspace(BaseModel):
                 )
                 raise ValueError(msg)
             return parameterset
-        if fallback_first and self.parameter_points:
+        if self.parameter_points:
             return self.parameter_points[0]
         return ParameterSet(name="default", parameters=[])
 
@@ -1462,9 +1453,7 @@ class Workspace(BaseModel):
         # Do NOT fall back to parameter_points[0] when neither init nor override was given —
         # that would silently impose workspace defaults that the caller did not request.
         if parameter_set is not None:
-            parameterset = self._select_parameterset(
-                parameter_set, fallback_first=False
-            )
+            parameterset = self._select_parameterset(parameter_set)
         else:
             parameterset = param_set or ParameterSet(name="default", parameters=[])
 

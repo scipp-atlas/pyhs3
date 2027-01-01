@@ -83,6 +83,23 @@ class LogProb:
     unsampleable_auxdata_terms: dict[str, str]
 
 
+def require_likelihood(likelihood: Likelihood | None, attribute: str) -> Likelihood:
+    """Return ``likelihood``, or raise if the model was built without one.
+
+    Args:
+        likelihood: The likelihood the model was built from, if any.
+        attribute: Name of the :class:`pyhs3.Model` attribute that needs it,
+            for the message.
+
+    Raises:
+        RuntimeError: If ``likelihood`` is ``None``.
+    """
+    if likelihood is None:
+        msg = f"{attribute} requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
+        raise RuntimeError(msg)
+    return likelihood
+
+
 def build_log_prob(
     likelihood: Likelihood | None,
     context: Context,
@@ -104,9 +121,7 @@ def build_log_prob(
         WorkspaceValidationError: For a data entry that is an unresolved
             reference.
     """
-    if likelihood is None:
-        msg = "log_prob requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
-        raise RuntimeError(msg)
+    likelihood = require_likelihood(likelihood, "log_prob")
 
     if likelihood.data is None:
         msg = (

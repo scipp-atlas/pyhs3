@@ -155,8 +155,8 @@ Graph Construction
 ``src/pyhs3/networks.py`` and ``GraphBuilder`` in
 ``src/pyhs3/model/graph.py`` build the graph:
 
-1. Collect all components (distributions, functions, and the modifiers and
-   distributions they hold as internal nodes)
+1. Collect all components (distributions, functions, and the factors an
+   ``array_dist`` holds as internal nodes)
 2. Build a dependency graph with rustworkx (``build_dependency_graph``): the
    components and the parameters they reference.  The build sorts the graph
    topologically, so a circular reference fails here, naming the names on one

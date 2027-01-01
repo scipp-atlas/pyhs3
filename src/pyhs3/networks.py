@@ -15,7 +15,7 @@ from typing import Any, TypeVar, cast
 
 import rustworkx as rx
 
-from pyhs3.base import Evaluable, HasInternalNodes
+from pyhs3.base import HasInternalNodes
 from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import Distribution
 from pyhs3.exceptions import (
@@ -426,7 +426,7 @@ class DependencyGraph:
         """Reject a parameter that nothing the model is built from defines.
 
         A ``"parameter"`` node is a name that entities reference and no
-        function, distribution or modifier defines.  ``parameters`` are the
+        function or distribution defines.  ``parameters`` are the
         parameter nodes a model uses (those its roots depend on), and
         ``defined`` the names its parameter point, domain and data axes
         define.  A variate of a distribution of the graph is an observable,
@@ -456,8 +456,6 @@ class DependencyGraph:
         # A modifier's references are listed by the prediction that holds it,
         # with the sample and modifier in the location.
         for entity in self.entities.values():
-            if not isinstance(entity, Evaluable):
-                continue
             label = object_label(
                 "functions" if isinstance(entity, Function) else "distributions",
                 entity.name,
@@ -480,7 +478,7 @@ def build_dependency_graph(functions: Any, distributions: Any) -> DependencyGrap
     Creates a directed graph representing dependencies between parameters,
     functions, and distributions, with the constants mapping for lookup
     during graph evaluation.  A name that an entity references and no
-    function, distribution or modifier defines is a parameter node; whether
+    function or distribution defines is a parameter node; whether
     the parameter point, domain or data of a model defines it is checked when
     the model is built (:meth:`DependencyGraph.check_references_defined`).
     The graph does not depend on a parameter point, so one graph serves every

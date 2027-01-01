@@ -392,6 +392,28 @@ class Distribution(Evaluable, ABC):
         ]
         return [(name, lower, upper) for name, (lower, upper) in direct]
 
+    def _normalizing_observables(
+        self, context: Context
+    ) -> list[tuple[str, TensorVar, TensorVar]]:
+        """
+        The observables this distribution is normalized over, as (name, lower, upper).
+
+        :meth:`_matching_observables` for a normalizable distribution, and none
+        for one that sets ``_normalizable = False``. Shared by
+        _apply_normalization(), log_expression() and stackable() so all three
+        agree on whether normalization applies.
+
+        Args:
+            context: Mapping of names to pytensor variables (includes observables)
+
+        Returns:
+            List of (name, lower, upper), empty if no normalization applies.
+        """
+        # Explicit opt-out for distributions that should not be normalized
+        if not self._normalizable:
+            return []
+        return self._matching_observables(context)
+
     def variate_names(self) -> list[str]:
         """Names of the variates of this distribution, in the order of :attr:`variates`.
 
@@ -525,11 +547,7 @@ class Distribution(Evaluable, ABC):
         Returns:
             Normalized likelihood expression
         """
-        # Explicit opt-out for distributions that should not be normalized
-        if not self._normalizable:
-            return raw
-
-        matching = self._matching_observables(context)
+        matching = self._normalizing_observables(context)
         if not matching:
             return raw
 
@@ -590,12 +608,9 @@ class Distribution(Evaluable, ABC):
         # Apply normalization (respects _normalizable flag internally). Only
         # compute the raw (probability-space) likelihood when normalization
         # actually applies -- it's needed for the Gauss-Legendre fallback.
-        if self._normalizable:
-            matching = self._matching_observables(context)
-            if matching:
-                log_raw = log_raw - self._log_normalization_integral_for(
-                    context, matching
-                )
+        matching = self._normalizing_observables(context)
+        if matching:
+            log_raw = log_raw - self._log_normalization_integral_for(context, matching)
 
         return log_raw
 
@@ -649,11 +664,11 @@ class Distribution(Evaluable, ABC):
         # normalization is a scalar that stacks like the fields; an
         # observable is not.
         ranges = context.normalization_ranges
-        return not self._normalizable or all(
+        return all(
             name in ranges
             and name not in context.observables
             and self._normalization_integral(context, name, lower, upper) is not None
-            for name, lower, upper in self._matching_observables(context)
+            for name, lower, upper in self._normalizing_observables(context)
         )
 
     def log_prob_terms(

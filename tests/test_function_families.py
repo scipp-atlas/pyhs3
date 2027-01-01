@@ -17,7 +17,6 @@ from pyhs3.distributions import Distributions
 from pyhs3.functions import Functions, InterpolationFunction, ProductFunction
 from pyhs3.functions.core import BatchableFunction
 from pyhs3.networks import build_dependency_graph, plan_families
-from pyhs3.parameter_points import ParameterSet
 
 _NOMINALS = [10.0, 3.0, 0.5, 7.0]
 
@@ -382,9 +381,7 @@ def _planning_inputs():
             },
         ]
     )
-    graph, _ = build_dependency_graph(
-        ParameterSet(name="p", parameters=[]), functions, distributions
-    )
+    graph = build_dependency_graph(functions, distributions).pruned()
     return graph, functions
 
 
@@ -437,9 +434,7 @@ class TestPlanFunctionFamilies:
                 }
             ]
         )
-        graph, _ = build_dependency_graph(
-            ParameterSet(name="p", parameters=[]), functions, distributions
-        )
+        graph = build_dependency_graph(functions, distributions).pruned()
         assert plan_families(graph, functions, ["g0"]) == []
         assert graph.predecessors("f0") != []
 
@@ -558,9 +553,7 @@ class TestPlanFamiliesOfSeveralTypes:
                 }
             ]
         )
-        graph, _ = build_dependency_graph(
-            ParameterSet(name="p", parameters=[]), functions, distributions
-        )
+        graph = build_dependency_graph(functions, distributions).pruned()
         with caplog.at_level(logging.DEBUG, logger="pyhs3.networks"):
             families = plan_families(graph, functions, ["g"])
 

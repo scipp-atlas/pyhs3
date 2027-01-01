@@ -36,6 +36,7 @@ from pyhs3.model.generate import (
 from pyhs3.model.graph import GraphBuilder
 from pyhs3.model.log_prob import AuxdataTerm, build_log_prob, require_likelihood
 from pyhs3.model.summary import entity_type, graph_summary, model_repr
+from pyhs3.networks import build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.typing.aliases import EntityType, TensorVar
 
@@ -203,6 +204,7 @@ class Model(DistributionEvaluator):
                 context=context,
                 distributions=distributions,
                 functions=functions,
+                dependency_graph=build_dependency_graph(functions, distributions),
                 observables=observables or {},
                 normalization_ranges=self.normalization_ranges,
                 likelihood=likelihood,

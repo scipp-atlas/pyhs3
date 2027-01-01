@@ -25,7 +25,6 @@ from pyhs3.functions import (
     TruthModelFunction,
 )
 from pyhs3.networks import build_dependency_graph, plan_families
-from pyhs3.parameter_points import ParameterSet
 
 T_MIN, T_MAX = -10.0, 10.0
 
@@ -205,9 +204,7 @@ class TestFunctionFamilyLogDensity:
             BatchableGaussModelFunction(**GAUSS_2),
         ]
         ws = _workspace([MIXTURE_DIST], batched)
-        graph, _ = build_dependency_graph(
-            ParameterSet(name="p", parameters=[]), ws.functions, ws.distributions
-        )
+        graph = build_dependency_graph(ws.functions, ws.distributions).pruned()
         families = plan_families(graph, [*ws.functions, *ws.distributions], ["mix"])
         assert [sorted(f.members) for f in families] == [["gm1", "gm2"]]
 

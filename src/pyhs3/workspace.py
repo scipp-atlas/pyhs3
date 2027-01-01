@@ -1140,9 +1140,7 @@ class Workspace(BaseModel):
                 observables[axis.name] = (axis.min, axis.max)
         return observables
 
-    def _likelihood_parameters(
-        self, likelihood: Likelihood, parameterset: ParameterSet
-    ) -> set[str]:
+    def _likelihood_parameters(self, likelihood: Likelihood) -> set[str]:
         """Names of the parameter nodes in the dependency closure of *likelihood*.
 
         The walk covers the structural dependency graph only, so it needs no
@@ -1152,17 +1150,12 @@ class Workspace(BaseModel):
         # model's graph reuses; like that graph (see Model), they carry no
         # creation tracebacks.
         with config.change_flags(traceback__limit=0):
-            graph, _ = build_dependency_graph(
-                parameterset,
+            graph = build_dependency_graph(
                 self.functions or Functions(),
                 self.distributions or Distributions(),
             )
         roots = [name for name in likelihood.distribution_names() if name in graph]
-        return {
-            graph[idx]["name"]
-            for idx in graph.ancestor_closure(roots)
-            if graph[idx]["type"] == "parameter"
-        }
+        return graph.parameters_of(roots)
 
     def _check_initial_values(
         self,
@@ -1183,7 +1176,7 @@ class Workspace(BaseModel):
         """
         parameterset = context.parameter_set
         free = (
-            self._likelihood_parameters(likelihood, parameterset)
+            self._likelihood_parameters(likelihood)
             - set(self._extract_observables(likelihood))
             - set(likelihood.binned_observed_inputs())
             - context.const
@@ -1204,7 +1197,6 @@ class Workspace(BaseModel):
         self,
         analysis: Analysis,
         likelihood: Likelihood,
-        parameterset: ParameterSet,
     ) -> None:
         """Require every parameter of interest to be a parameter of the likelihood.
 
@@ -1216,7 +1208,7 @@ class Workspace(BaseModel):
         """
         unknown = sorted(
             set(analysis.parameters_of_interest or ())
-            - self._likelihood_parameters(likelihood, parameterset)
+            - self._likelihood_parameters(likelihood)
         )
         if not unknown:
             return
@@ -1248,7 +1240,7 @@ class Workspace(BaseModel):
                 parameter points in which every parameter outside the domains
                 and data is ``const``.
         """
-        parameters = self._likelihood_parameters(likelihood, parameterset)
+        parameters = self._likelihood_parameters(likelihood)
         # Parameters the domains and data do not account for: each must be const
         # in the referenced parameter point.
         unlisted = (
@@ -1467,7 +1459,7 @@ class Workspace(BaseModel):
             target, likelihood_obj, analysis_domain, parameterset
         )
         self._check_initial_values(target, likelihood_obj, context)
-        self._check_parameters_of_interest(target, likelihood_obj, parameterset)
+        self._check_parameters_of_interest(target, likelihood_obj)
 
         return context
 

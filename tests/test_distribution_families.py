@@ -24,7 +24,6 @@ from pyhs3.distributions.batching import BatchableDistribution
 from pyhs3.distributions.core import Distribution
 from pyhs3.functions import Functions
 from pyhs3.networks import build_dependency_graph, plan_families
-from pyhs3.parameter_points import ParameterSet
 
 _EVENTS = np.array([118.0, 122.5, 124.9, 125.2, 127.0, 131.0])
 
@@ -409,9 +408,7 @@ class TestPlanDistributionFamilies:
             ]
         )
         functions = Functions([])
-        graph, _ = build_dependency_graph(
-            ParameterSet(name="p", parameters=[]), functions, distributions
-        )
+        graph = build_dependency_graph(functions, distributions).pruned()
         families = plan_families(graph, [*functions, *distributions], ["mix"])
 
         assert [sorted(f.members) for f in families] == [["g0", "g1"]]
@@ -426,9 +423,7 @@ class TestPlanDistributionFamilies:
             ]
         )
         functions = Functions([])
-        graph, _ = build_dependency_graph(
-            ParameterSet(name="p", parameters=[]), functions, distributions
-        )
+        graph = build_dependency_graph(functions, distributions).pruned()
         outside = GaussianDist(name="elsewhere", x="x", mean="mu2", sigma=1.0)
 
         assert plan_families(graph, [*distributions, outside], ["no_such_root"]) == []

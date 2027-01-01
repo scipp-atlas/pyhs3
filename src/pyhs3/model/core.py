@@ -34,7 +34,7 @@ from pyhs3.model.generate import (
     sample_auxdata,
 )
 from pyhs3.model.graph import GraphBuilder
-from pyhs3.model.log_prob import AuxdataTerm, build_log_prob
+from pyhs3.model.log_prob import AuxdataTerm, build_log_prob, require_likelihood
 from pyhs3.model.summary import entity_type, graph_summary, model_repr
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.typing.aliases import EntityType, TensorVar
@@ -240,10 +240,7 @@ class Model(DistributionEvaluator):
             jg = pyhs3.jaxify(model.log_prob)
             jg(**model.data, **model.free_params)
         """
-        if self._likelihood is None:
-            msg = "data requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
-            raise RuntimeError(msg)
-        return self._likelihood.data_arrays()
+        return require_likelihood(self._likelihood, "data").data_arrays()
 
     @property
     def observed_data(self) -> dict[str, npt.NDArray[np.float64]]:
@@ -264,9 +261,7 @@ class Model(DistributionEvaluator):
         Raises:
             RuntimeError: If the model was built without a likelihood.
         """
-        if self._likelihood is None:
-            msg = "observed_data requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
-            raise RuntimeError(msg)
+        require_likelihood(self._likelihood, "observed_data")
         return {
             dist.name: np.array(self._observed_constants[dist.name].data)
             for dist in self._distribution_objects
@@ -300,9 +295,7 @@ class Model(DistributionEvaluator):
             RuntimeError: If the model was built without a likelihood, or
                 from a pure model (``data: null``).
         """
-        if self._likelihood is None:
-            msg = "auxdata requires a likelihood context; build via ws.model(analysis_name) or ws.model(likelihood=...)"
-            raise RuntimeError(msg)
+        require_likelihood(self._likelihood, "auxdata")
         _ = self.log_prob
         return {
             name: np.array(term.observable.data, dtype=np.float64)

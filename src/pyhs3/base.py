@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from enum import IntEnum
 from typing import Any, cast, get_args, get_origin
 
+import numpy as np
 import pytensor.tensor as pt
 from pydantic import ConfigDict, Field, PrivateAttr, model_validator
 
@@ -52,6 +53,82 @@ def balanced_product(factors: list[TensorVar], default: TensorVar) -> TensorVar:
     if len(factors) == 1:
         return factors[0]
     return cast(TensorVar, pt.mul(*factors))
+
+
+def stable_logsumexp(
+    x: TensorVar, axis: int, weights: TensorVar | None = None
+) -> TensorVar:
+    """Numerically stable log-sum-exp, built explicitly instead of via ``pt.logsumexp``.
+
+    ``pt.logsumexp`` lowers to the literal ``log(sum(exp(x)))`` graph; the
+    protection against overflow/underflow is not part of that graph but is
+    instead an emergent property of the ``local_log_sum_exp`` graph rewrite,
+    which only runs in the stabilize/specialize passes under ``FAST_RUN``.
+    Any mode that skips those passes (e.g. ``FAST_COMPILE``, which
+    ``Model``/``Workspace.model()`` expose to callers via ``mode=``) silently
+    loses the protection. Building the max-shifted form here makes the
+    stability structural rather than rewrite-dependent. See
+    https://github.com/scipp-atlas/pyhs3/issues/277 for the failure mode and
+    https://github.com/pymc-devs/pytensor/issues/2288 for the tracked
+    upstream request for a stable-by-construction ``logsumexp``.
+
+    With ``weights``, the reduction is log(sum(weights * exp(x))): each term
+    enters the sum multiplied by the corresponding entry of ``weights``, which
+    may be negative or zero.  This is how :class:`~pyhs3.distributions.MixtureDist` evaluates
+    log(sum_i c_i f_i) with ``x = log f`` and ``weights = c``.  The max shift
+    is taken over the entries of ``x`` with a nonzero weight only, so every
+    weighted exp(x - m) stays <= 1 and the result is stable in the same
+    regimes: a zero-weight term far above the weighted ones would otherwise
+    set the shift and underflow every weighted term to 0.0, giving -inf
+    where the result is finite.  The weights enter linearly: the derivative
+    with respect to a weight is exp(x - m) / sum, finite even where the
+    weight is exactly zero (unlike writing the term as log|w| + x, whose
+    derivative 1/w is infinite there).  A zero-weight term can sit above the
+    shift, so its exp(x - m) is capped at exp(L) with L half the log of the
+    largest float: the term still adds 0 * exp(L) = 0, never 0 * inf = NaN,
+    and its weight's derivative stays finite.  The cap binds only more than
+    L above every weighted term, where that derivative exceeds exp(L) / sum
+    and is reported as exp(L) / sum instead; half the log of the largest
+    float leaves room to multiply two such derivatives without overflow.  A negative total gives NaN (log of a
+    negative number), surfacing a density that is negative somewhere; a total
+    of exactly zero gives -inf.  When positive and negative terms nearly
+    cancel, the relative precision of the total is limited by that
+    cancellation, as it is for the probability-space sum.
+
+    Args:
+        x: Tensor to reduce.
+        axis: Axis to reduce over.
+        weights: Optional tensor broadcastable to ``x`` holding each term's
+            weight.  ``None`` means every weight is one.
+
+    Returns:
+        log(sum(exp(x), axis=axis)), stable against underflow (large
+        negative x, the case relevant to :class:`~pyhs3.distributions.MixtureDist`) and overflow
+        (large positive x). Reduces to -inf (not NaN) when every entry along
+        axis is -inf: the ``pt.isinf`` guard below substitutes 0.0 for the
+        max in that slice so the subsequent subtraction is ``-inf - 0.0``
+        rather than ``-inf - -inf`` (NaN). The *value* is finite there, but
+        its gradient is not: d/ds log(s) diverges as s = sum(exp(x - safe_m))
+        approaches 0, so the gradient at an all-(-inf) point is NaN. That is
+        a genuine singularity of log at its domain boundary -- present in
+        any logsumexp implementation, not an artifact of the guard above
+        (whose own gradient contribution stays finite; see the
+        ``stable_logsumexp`` tests in ``tests/test_distributions.py``).
+    """
+    if weights is None:
+        m = pt.max(x, axis=axis, keepdims=True)
+        safe_m = pt.switch(pt.isinf(m), 0.0, m)
+        shifted = pt.exp(x - safe_m)
+    else:
+        # x and weights broadcast to their common shape here; the shift
+        # comes from the weighted entries only (see the docstring).
+        weighted = pt.switch(pt.neq(weights, 0.0), x, -np.inf)
+        m = pt.max(weighted, axis=axis, keepdims=True)
+        safe_m = pt.switch(pt.isinf(m), 0.0, m)
+        cap = 0.5 * np.log(np.finfo(x.dtype).max)
+        shifted = weights * pt.exp(pt.minimum(x - safe_m, cap))
+    result = safe_m + pt.log(pt.sum(shifted, axis=axis, keepdims=True))
+    return cast(TensorVar, pt.squeeze(result, axis=axis))
 
 
 #: Limit the width of the C Hessian's column joins for Clang.

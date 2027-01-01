@@ -41,6 +41,7 @@ from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.networks import Family, build_dependency_graph, plan_families
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.typing.aliases import EntityType, TensorVar
+from pyhs3.typing.annotations import ref_name
 
 if TYPE_CHECKING:
     from pyhs3.likelihoods import Likelihood
@@ -170,9 +171,7 @@ class GraphBuilder:
         self.log_distributions: dict[str, TensorVar] = {}
         self._likelihood = likelihood
         auxiliary = likelihood.aux_distributions if likelihood is not None else None
-        self._aux_names = {
-            aux if isinstance(aux, str) else aux.name for aux in auxiliary or []
-        }
+        self._aux_names = {ref_name(aux) for aux in auxiliary or []}
         # Views used internally for broadcasting: leaf[:, None] for observables,
         # leaf[None, :] for the parameters named in vectorize.  Distributions see
         # these via Context; model.parameters[name] always holds the leaf.

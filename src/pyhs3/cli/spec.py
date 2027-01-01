@@ -25,6 +25,7 @@ from pyhs3.cli._shared import (
     stdout_is_interactive,
 )
 from pyhs3.exceptions import WorkspaceValidationError
+from pyhs3.typing.annotations import ref_name
 from pyhs3.workspace import Workspace
 
 _err_console = Console(stderr=True)
@@ -125,11 +126,11 @@ def _summarize(ws: Workspace) -> dict[str, Any]:
     likelihoods = [
         {
             "name": lk.name,
-            "distributions": [_ref_name(d) for d in lk.distributions],
+            "distributions": [ref_name(d) for d in lk.distributions],
             # null for a pure model; numbers given in-line stay numbers.
             "data": None
             if lk.data is None
-            else [d if isinstance(d, float) else _ref_name(d) for d in lk.data],
+            else [d if isinstance(d, float) else ref_name(d) for d in lk.data],
         }
         for lk in (ws.likelihoods or [])
     ]
@@ -137,9 +138,9 @@ def _summarize(ws: Workspace) -> dict[str, Any]:
     analyses = [
         {
             "name": an.name,
-            "likelihood": _ref_name(an.likelihood),
+            "likelihood": ref_name(an.likelihood),
             "parameters_of_interest": an.parameters_of_interest or [],
-            "domains": [_ref_name(d) for d in an.domains],
+            "domains": [ref_name(d) for d in an.domains],
         }
         for an in (ws.analyses or [])
     ]
@@ -164,11 +165,6 @@ def _summarize(ws: Workspace) -> dict[str, Any]:
         "analyses": analyses,
         "parameter_points": parameter_points,
     }
-
-
-def _ref_name(ref: Any) -> str:
-    """Return the name of a resolved FK object, or the string reference itself."""
-    return ref if isinstance(ref, str) else ref.name
 
 
 def _add_rows(

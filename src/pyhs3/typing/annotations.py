@@ -30,22 +30,24 @@ def _validate_fk(v: Any, handler: core_schema.ValidatorFunctionWrapHandler) -> A
     return handler(v)  # Validates against the annotated type (e.g. Likelihood)
 
 
+def ref_name(ref: Any) -> str:
+    """Name of an FK reference: the string itself, or a resolved object's ``name``."""
+    if isinstance(ref, str):
+        return ref
+    # Assume it's a BaseModel with a name attribute
+    return str(ref.name)
+
+
 def _serialize_fk(v: Any) -> str | None:
     """Serialize FK to string name."""
     if v is None:
         return None
-    if isinstance(v, str):
-        return v
-    # Assume it's a BaseModel with a name attribute
-    return str(v.name)
+    return ref_name(v)
 
 
 def _serialize_fk_list(v: Any) -> list[str | float]:
     """Serialize FK list to list of string names, keeping in-line numbers."""
-    # Assume a resolved reference is a BaseModel with a name attribute
-    return [
-        item if isinstance(item, str | float) else str(item.name) for item in v or []
-    ]
+    return [item if isinstance(item, float) else ref_name(item) for item in v or []]
 
 
 def make_fk_list_validator(

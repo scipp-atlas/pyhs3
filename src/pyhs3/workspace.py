@@ -58,6 +58,7 @@ from pyhs3.model.core import DEFAULT_MODE
 from pyhs3.networks import build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
+from pyhs3.typing.annotations import ref_name
 
 log = logging.getLogger(__name__)
 
@@ -390,7 +391,7 @@ class Workspace(BaseModel):
             if isinstance(ref, int | float):
                 resolved.append(ref)
                 continue
-            name = ref if isinstance(ref, str) else ref.name
+            name = ref_name(ref)
             obj = collection.get(name)
             if obj is None:
                 errors.append(
@@ -671,7 +672,7 @@ class Workspace(BaseModel):
             for name in datum.axis_values()
         }
         for aux in likelihood.aux_distributions or []:
-            aux_name = aux if isinstance(aux, str) else aux.name
+            aux_name = ref_name(aux)
             # The factors of an array_dist are no top-level distributions, so
             # the walk starts from what each refers to.
             roots = [aux] if isinstance(aux, str) else sorted(aux.parameters)

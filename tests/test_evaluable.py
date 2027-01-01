@@ -660,6 +660,19 @@ class TestContext:
         context.add_log_density("dist", log_prob)
         assert context.copy().log_density("dist") is log_prob
 
+    def test_range_of_prefers_the_data_axis(self):
+        """range_of gives a data axis first, else the domain range, else None."""
+        data_axis = (pt.constant(0.0), pt.constant(1.0))
+        domain_axis = (pt.constant(-5.0), pt.constant(5.0))
+        context = Context(
+            {"x": pt.dvector("x"), "y": pt.dscalar("y")},
+            observables={"x": data_axis},
+            normalization_ranges={"x": domain_axis, "y": domain_axis},
+        )
+        assert context.range_of("x") is data_axis
+        assert context.range_of("y") is domain_axis
+        assert context.range_of("z") is None
+
 
 class TestEvaluableAdvanced:
     """Test advanced Evaluable functionality and edge cases."""

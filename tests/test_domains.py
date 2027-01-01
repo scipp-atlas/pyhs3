@@ -7,6 +7,8 @@ including validation of range constraints and parameter bounds.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from pyhs3.axes import CategoricalAxis, DomainCoordinateAxis, FixedAxis
@@ -266,6 +268,20 @@ class TestProductDomain:
         # get() gives bounds of continuous axes only
         assert domain.get("param4") == (None, None)
         assert domain.get("param5") == (None, None)
+
+    def test_product_domain_bounds(self):
+        """bounds holds the continuous axes only, an open side as an infinity."""
+        domain = ProductDomain(
+            name="test",
+            axes=[
+                DomainCoordinateAxis(name="param1", min=0.0, max=1.0),
+                DomainCoordinateAxis(name="param2", min=-5.0),
+                FixedAxis(name="param3", value=1.0),
+                CategoricalAxis(name="param4", categories=["SR", "CR"]),
+            ],
+        )
+
+        assert domain.bounds == {"param1": (0.0, 1.0), "param2": (-5.0, math.inf)}
 
     def test_product_domain_spec_example(self):
         """The domain example of HS3 v0.3 section 2.5 parses with each axis typed by its fields."""

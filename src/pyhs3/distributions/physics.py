@@ -475,8 +475,18 @@ class AsymmetricCrystalBallDist(BatchableDistribution):
         The ``n == 1`` tails use the logarithmic antiderivative; the power
         form's denominator is masked to 1 in that branch so the unused branch
         stays finite.
+
+        Returns None, for quadrature, for an observable other than ``m``, or
+        when ``m0``, a width, an ``alpha`` or an ``n`` depends on ``m``, since
+        ``F(b) - F(a)`` then is not the integral.
         """
-        if observable_name != self.m:
+        widths = ["sigma"] if self.sigma is not None else ["sigma_L", "sigma_R"]
+        if not self._closed_form_applies(
+            context,
+            observable_name,
+            "m",
+            ["m0", "alpha_L", "alpha_R", "n_L", "n_R", *widths],
+        ):
             return None
 
         # Clip shape parameters at _SHAPE_CLIP_MIN > 0 (see _clip_shape): guards
@@ -873,8 +883,8 @@ class BukinDist(Distribution):
         Returns:
             ``[x1, x2]`` in increasing order, or ``[]``.
         """
-        if observable_name != self._parameters["x"] or self._depends_on_observable(
-            context, observable_name, ["Xp", "sigp", "xi"]
+        if not self._closed_form_applies(
+            context, observable_name, "x", ["Xp", "sigp", "xi"]
         ):
             return []
         x1, x2 = self._transition_points(context)

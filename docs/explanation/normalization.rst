@@ -244,14 +244,16 @@ domain targets of :meth:`~pyhs3.Workspace.model` have no analysis, so they
 take no ranges from domains.
 
 A constraint term normalized over a domain range by an analytic integral,
-such as a ``gaussian_dist`` or ``poisson_dist`` term, still sums with the
+a ``gaussian_dist``, ``lognormal_dist``, ``exponential_dist``,
+``poisson_dist`` or ``poisson_continuous_dist`` term, still sums with the
 other constraint terms of its type from one evaluation on stacked inputs (see
 :meth:`~pyhs3.distributions.Distribution.stackable`): each ranged term
 subtracts the log of its own analytic normalization integral, a scalar like
 the term, and the model lifts the matching operations of the terms,
 normalization included, into operations on stacked inputs. A term without a
 range subtracts nothing. A ranged term normalized by quadrature, such as a
-``lognormal_dist`` term, is built on its own.
+``gaussian_dist`` whose ``mean`` is built from its ``x``, is built on its
+own.
 
 See also
 ========

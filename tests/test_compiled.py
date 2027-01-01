@@ -343,6 +343,24 @@ class TestCompiledNLLErrors:
             model.compile_nll()
 
 
+class TestFunctionBuilder:
+    """Every builder compile_nll uses shares one abstract interface."""
+
+    @pytest.mark.parametrize("builder", [nll_build.CBuilder, nll_build.JaxBuilder])
+    def test_builders_subclass_function_builder(self, builder):
+        assert issubclass(builder, nll_build.FunctionBuilder)
+        assert isinstance(builder.suffix, str)
+
+    def test_function_builder_is_abstract(self):
+        assert nll_build.FunctionBuilder.__abstractmethods__ == {
+            "build",
+            "dump",
+            "load",
+        }
+        with pytest.raises(TypeError, match="abstract"):
+            nll_build.FunctionBuilder()  # type: ignore[abstract]
+
+
 class TestCompiledNLLCache:
     def test_cache_round_trip(self, tmp_path):
         ws = _workspace()

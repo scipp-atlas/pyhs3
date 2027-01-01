@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 import warnings
@@ -27,6 +28,7 @@ from pyhs3.distributions.mathematical import GenericDist
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import MissingInitialValueError
 from pyhs3.functions import Functions
+from pyhs3.model.core import DEFAULT_MODE
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoint, ParameterSet
 
@@ -195,6 +197,13 @@ class TestDefaultCompileMode:
         model = simple_workspace.model(domain="default_domain")
         assert model.mode == "CVM"
         assert not isinstance(get_mode(model.mode).linker, NumbaLinker)
+
+    def test_workspace_and_model_share_default_mode(self):
+        assert DEFAULT_MODE == "CVM"
+        for method in (hs3.Model.__init__, hs3.Workspace.model):
+            assert inspect.signature(method).parameters["mode"].default == (
+                DEFAULT_MODE
+            )
 
     def test_model_default_mode_evaluates(self, simple_workspace):
         model = simple_workspace.model(domain="default_domain")

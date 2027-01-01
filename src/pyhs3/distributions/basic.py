@@ -730,9 +730,7 @@ class ExponentialDist(BatchableDistribution):
         Returns:
             Symbolic integral expression, or None for numerical fallback.
         """
-        if obs_name != self._parameters["x"] or self._depends_on_observable(
-            context, obs_name, ("c",)
-        ):
+        if not self._closed_form_applies(context, obs_name, "x", ("c",)):
             return None
 
         leaf = context.parameters[obs_name]
@@ -889,9 +887,7 @@ class LogNormalDist(SampleableDistribution, BatchableDistribution):
         Returns:
             Symbolic integral expression, or None for numerical fallback.
         """
-        if obs_name != self._parameters["x"] or self._depends_on_observable(
-            context, obs_name, ("mu", "sigma")
-        ):
+        if not self._closed_form_applies(context, obs_name, "x", ("mu", "sigma")):
             return None
 
         leaf = context.parameters[obs_name]

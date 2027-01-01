@@ -134,6 +134,14 @@ class Modifier(OptionallyNamedModel, HasDependencies, ABC):
         """Return parameter names this modifier depends on."""
         return set(self.parameters)
 
+    @property
+    def references(self) -> dict[str, str]:
+        """The names this modifier refers to, keyed by the field, as :attr:`pyhs3.base.Evaluable.references` gives them."""
+        return {
+            f".parameters[{index}]": parameter
+            for index, parameter in enumerate(self.parameters)
+        }
+
     @abstractmethod
     def add_to_kernel(self, kernel: ChannelKernel, sample: int) -> None:
         """Register this modifier of sample number ``sample`` with ``kernel``.
@@ -488,6 +496,11 @@ class CustomModifier(Modifier):
     def dependencies(self) -> set[str]:
         """The function this modifier scales its sample by."""
         return {self.name}
+
+    @property
+    def references(self) -> dict[str, str]:
+        """The function this modifier scales its sample by, which its ``name`` names."""
+        return {".name": self.name}
 
     def expression(self, context: Context) -> TensorVar:
         """Return the function's value, the factor of the sample.

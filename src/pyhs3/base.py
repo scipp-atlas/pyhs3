@@ -380,6 +380,21 @@ class Evaluable(NamedModel, ABC):
         return set(self._parameters.values())
 
     @property
+    def references(self) -> dict[str, str]:
+        """The names this component refers to, keyed by where it refers to them.
+
+        Each key locates the reference within the component as an error
+        message shows it after the component's label: a field such as
+        ``.sigma``, or an entry of one such as ``.summands[1]``. A number
+        given in-line is a value, not a reference, and is left out.
+        """
+        return {
+            f".{key}": name
+            for key, name in self._parameters.items()
+            if name not in self._constants_values
+        }
+
+    @property
     def constants(self) -> dict[str, TensorVar]:
         """Dictionary of PyTensor constants generated from numeric field values.
 

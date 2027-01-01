@@ -440,43 +440,26 @@ class Workspace(BaseModel):
                 prediction.name,
                 prediction.type,
             )
-            for sample_index, sample in enumerate(prediction.samples):
-                for modifier_index, modifier in enumerate(sample.modifiers):
-                    where = " > ".join(
-                        [
-                            channel,
-                            object_label("samples", sample.name, index=sample_index),
-                            object_label(
-                                "modifiers",
-                                modifier.name,
-                                modifier.type,
-                                index=modifier_index,
-                                parameters=modifier.parameters,
-                            ),
-                        ]
+            for location, modifier in prediction.labelled_modifiers():
+                where = f"{channel} > {location}"
+                constraints = modifier.constraints or [None] * len(modifier.parameters)
+                for parameter, constraint in zip(
+                    modifier.parameters, constraints, strict=True
+                ):
+                    if constraint is not None:
+                        self._check_constraint_target(distributions, constraint, where)
+                        named[prediction.name].setdefault(constraint, where)
+                    first, first_where = first_use.setdefault(
+                        parameter, (constraint, where)
                     )
-                    constraints = modifier.constraints or [None] * len(
-                        modifier.parameters
-                    )
-                    for parameter, constraint in zip(
-                        modifier.parameters, constraints, strict=True
-                    ):
-                        if constraint is not None:
-                            self._check_constraint_target(
-                                distributions, constraint, where
-                            )
-                            named[prediction.name].setdefault(constraint, where)
-                        first, first_where = first_use.setdefault(
-                            parameter, (constraint, where)
+                    if first != constraint:
+                        msg = (
+                            f"Parameter '{parameter}' is constrained by "
+                            f"{first!r} in {first_where} but by "
+                            f"{constraint!r} in {where}; modifiers sharing a "
+                            "parameter must name the same constraint"
                         )
-                        if first != constraint:
-                            msg = (
-                                f"Parameter '{parameter}' is constrained by "
-                                f"{first!r} in {first_where} but by "
-                                f"{constraint!r} in {where}; modifiers sharing a "
-                                "parameter must name the same constraint"
-                            )
-                            raise ValueError(msg)
+                        raise ValueError(msg)
         for likelihood in likelihoods:
             self._check_constraints_listed_once(likelihood, named, referenced_names)
 

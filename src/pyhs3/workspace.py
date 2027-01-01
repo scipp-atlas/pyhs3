@@ -22,12 +22,12 @@ from pydantic import (
 )
 from pytensor.configdefaults import config
 
-from pyhs3._analysis_checks import (
+from pyhs3.analyses import Analyses, Analysis
+from pyhs3.analysis_checks import (
     check_analysis_parameters,
     check_initial_values,
     check_parameters_of_interest,
 )
-from pyhs3.analyses import Analyses, Analysis
 from pyhs3.axes import CategoricalAxis
 from pyhs3.base import Evaluable, HasInternalNodes, ResolutionModel
 from pyhs3.collections import DOCUMENT_HS3_VERSION, NamedCollection, T

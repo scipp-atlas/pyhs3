@@ -172,7 +172,7 @@ The docstrings of these functions describe the invariants each step relies on.
 The dependency graph does not depend on a parameter point, and nothing changes
 it after the build: family planning rewires its own copy.  ``Workspace.model``
 builds the graph once per call and shares it between the checks an analysis
-must pass before its model is built (``src/pyhs3/_analysis_checks.py``) and the
+must pass before its model is built (``src/pyhs3/analysis_checks.py``) and the
 ``Model``.  The workspace can be edited in place, so it keeps no graph between
 calls.  The ``Model`` checks only the parameter point it is built with against
 the graph, and rejects an entry named like a function, distribution, modifier

@@ -81,7 +81,7 @@ FAMILIES: dict[str, list[tuple[str, tuple[str, ...]]]] = {
 # The node count of log_prob for each case with a likelihood.
 LOG_PROB_NODES = {
     "every_term": 218,
-    "distribution_families": 159,
+    "distribution_families": 164,
     "function_families": 191,
     "root_histfactory": 100,
 }

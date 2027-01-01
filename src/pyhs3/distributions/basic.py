@@ -596,20 +596,38 @@ class ExponentialDist(BatchableDistribution):
     r"""
     Exponential probability distribution.
 
-    Implements the HS3 exponential probability density function. The raw
-    density is
+    Implements the HS3 exponential probability density function
+    :math:`\exp(-c \cdot x) / \mathcal{M}`, normalized in one of two ways,
+    depending on whether :math:`x` has a normalization range (a data axis or
+    an axis of the analysis domains):
 
-    .. math::
+    - **Bounded range** :math:`[a, b]`: the raw density is
 
-        f(x; c) = \exp(-c \cdot x)
+      .. math::
 
-    on the whole normalization range of :math:`x`, with no restriction on the
-    sign of :math:`x` or :math:`c`. Normalized over a bounded range
-    :math:`[a, b]`, it is :math:`\exp(-c \cdot x) / \mathcal{M}` with
-    :math:`\mathcal{M} = \int_a^b \exp(-c \cdot x)\,dx`: a decaying exponential
-    for :math:`c > 0`, a growing one for :math:`c < 0`, and the uniform density
-    :math:`1/(b - a)` for :math:`c = 0`. A range open on either side is not
-    normalized (see :func:`pyhs3.normalization.require_finite_bounds`).
+          f(x; c) = \exp(-c \cdot x)
+
+      on the whole range, with no restriction on the sign of :math:`x` or
+      :math:`c`, and :math:`\mathcal{M} = \int_a^b \exp(-c \cdot x)\,dx`: a
+      decaying exponential for :math:`c > 0`, a growing one for :math:`c < 0`,
+      and the uniform density :math:`1/(b - a)` for :math:`c = 0`. A range
+      open on either side is not normalized (see
+      :func:`pyhs3.normalization.require_finite_bounds`).
+    - **No range**: HS3 then normalizes over the natural support of the
+      distribution, which for :math:`c > 0` is :math:`[0, \infty)`, so the
+      density is
+
+      .. math::
+
+          f(x; c) = c \exp(-c \cdot x), \quad x \ge 0,
+
+      with log-density :math:`\log c - c x`, and 0 (log-density
+      :math:`-\infty`) for :math:`x < 0`, outside the support. For
+      :math:`c \le 0` there is no normalizable support: a constant
+      :math:`c \le 0` raises ``ValueError`` when the model is built, and a
+      free :math:`c \le 0` gives a NaN density and log-density. HS3 does not
+      state the natural support of the exponential; see
+      https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/181.
 
     Parameters:
         x (str): Input variable name.
@@ -635,9 +653,43 @@ class ExponentialDist(BatchableDistribution):
     x: str | float | int
     c: str | float | int
 
+    def _natural_support_log_density(self, context: Context) -> TensorVar:
+        r"""
+        Log-density :math:`\log c - c x` on the natural support :math:`x \ge 0`, for no range.
+
+        Args:
+            context (dict): Mapping of names to pytensor variables.
+
+        Returns:
+            pytensor.tensor.variable.TensorVariable: :math:`-\infty` for
+            :math:`x < 0`, and NaN wherever :math:`c \le 0`.
+
+        Raises:
+            ValueError: If ``c`` is a constant :math:`\le 0`, for which there
+                is no normalizable natural support.
+        """
+        x = context[self._parameters["x"]]
+        c = context[self._parameters["c"]]
+        if isinstance(c, TensorConstant) and np.any(c.data <= 0):
+            msg = (
+                f"Cannot normalize exponential_dist '{self.name}' over its natural "
+                f"support: x has no range and c = {c.data} <= 0, for which "
+                f"exp(-c x) is not integrable on [0, inf). Give "
+                f"'{self._parameters['x']}' a range, or use c > 0."
+            )
+            raise ValueError(msg)
+        # NaN rather than log(0) = -inf at c = 0, so that every c <= 0 is
+        # visibly not a density; NaN also wins over the -inf below 0.
+        log_c = pt.switch(c > 0, pt.log(c), np.nan)
+        return cast(TensorVar, log_c + pt.switch(x >= 0, -c * x, -np.inf))
+
     def likelihood(self, context: Context) -> TensorVar:
         r"""
-        Builds a symbolic expression for the raw exponential density :math:`\exp(-c x)`.
+        Builds a symbolic expression for the exponential PDF.
+
+        With a normalization range for ``x``, the raw density
+        :math:`\exp(-c x)`; with none, :math:`c \exp(-c x)` on the natural
+        support :math:`x \ge 0` (see the class docstring).
 
         Args:
             context (dict): Mapping of names to pytensor variables.
@@ -645,6 +697,8 @@ class ExponentialDist(BatchableDistribution):
         Returns:
             pytensor.tensor.variable.TensorVariable: Symbolic representation of exponential PDF.
         """
+        if not self._matching_observables(context):
+            return cast(TensorVar, pt.exp(self._natural_support_log_density(context)))
         return cast(
             TensorVar,
             pt.exp(-context[self._parameters["c"]] * context[self._parameters["x"]]),
@@ -654,14 +708,16 @@ class ExponentialDist(BatchableDistribution):
         r"""
         Builds a symbolic expression for the exponential log-PDF.
 
-        The analytic log form of :meth:`likelihood`:
+        The analytic log form of :meth:`likelihood`: with a normalization
+        range for ``x``,
 
         .. math::
 
             \log f(x; c) = -c x
 
-        finite for either sign of :math:`c`. Evaluating this directly (rather
-        than ``pt.log(self.likelihood(...))``) avoids computing
+        finite for either sign of :math:`c`; with none,
+        :math:`\log c - c x` on :math:`x \ge 0`. Evaluating this directly
+        (rather than ``pt.log(self.likelihood(...))``) avoids computing
         :math:`\exp(-cx)` and re-logging it, which underflows to 0.0 (and then
         to ``-inf``) once :math:`cx` exceeds roughly 745 in float64.
 
@@ -671,6 +727,8 @@ class ExponentialDist(BatchableDistribution):
         Returns:
             pytensor.tensor.variable.TensorVariable: Symbolic representation of exponential log-PDF.
         """
+        if not self._matching_observables(context):
+            return self._natural_support_log_density(context)
         return cast(
             TensorVar,
             -context[self._parameters["c"]] * context[self._parameters["x"]],

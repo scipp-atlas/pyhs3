@@ -2757,7 +2757,7 @@ class TestExponentialDist:
         result = dist.expression(Context(params))
         f = function([], result)
         result_val = f()
-        expected = np.exp(-1.0)
+        expected = 0.5 * np.exp(-1.0)
         np.testing.assert_allclose(result_val, expected, rtol=1e-6)
 
         # Test exp(-2 * 0) = exp(0) = 1
@@ -2765,7 +2765,7 @@ class TestExponentialDist:
         result = dist.expression(Context(params))
         f = function([], result)
         result_val = f()
-        expected = 1.0
+        expected = 2.0
         np.testing.assert_allclose(result_val, expected, rtol=1e-6)
 
     @pytest.mark.parametrize(
@@ -2773,11 +2773,9 @@ class TestExponentialDist:
         [
             pytest.param(0.0, 1.0, 1.0, id="x0_c1"),  # exp(-1*0) = 1
             pytest.param(1.0, 1.0, np.exp(-1.0), id="x1_c1"),  # exp(-1*1)
-            pytest.param(2.0, 0.5, np.exp(-1.0), id="x2_c0.5"),  # exp(-0.5*2)
-            pytest.param(0.5, 2.0, np.exp(-1.0), id="x0.5_c2"),  # exp(-2*0.5)
-            pytest.param(1.0, 2.0, np.exp(-2.0), id="x1_c2"),  # exp(-2*1)
-            pytest.param(-2.0, 0.5, np.exp(1.0), id="xneg2_c0.5"),  # exp(-0.5*-2)
-            pytest.param(3.0, -0.5, np.exp(1.5), id="x3_cneg0.5"),  # exp(0.5*3)
+            pytest.param(2.0, 0.5, 0.5 * np.exp(-1.0), id="x2_c0.5"),  # exp(-0.5*2)
+            pytest.param(0.5, 2.0, 2.0 * np.exp(-1.0), id="x0.5_c2"),  # exp(-2*0.5)
+            pytest.param(1.0, 2.0, 2.0 * np.exp(-2.0), id="x1_c2"),  # exp(-2*1)
         ],
     )
     def test_exponential_dist_parameterized_values(self, x_val, c_val, expected):
@@ -2807,9 +2805,9 @@ class TestExponentialDist:
         # exp(-1*0) = 1
         assert np.isclose(f(0.0, 1.0), 1.0)
         # exp(-2*1) = exp(-2)
-        assert np.isclose(f(1.0, 2.0), np.exp(-2.0))
+        assert np.isclose(f(1.0, 2.0), 2.0 * np.exp(-2.0))
         # exp(-0.5*3) = exp(-1.5)
-        assert np.isclose(f(3.0, 0.5), np.exp(-1.5))
+        assert np.isclose(f(3.0, 0.5), 0.5 * np.exp(-1.5))
 
     def test_exponential_dist_properties(self):
         """Test that ExponentialDist has correct mathematical properties."""
@@ -2874,7 +2872,7 @@ class TestExponentialDist:
         # Verify we can evaluate the PDF: exp(-0.5 * 1.0) = exp(-0.5)
         pdf_value = model.pdf("exp_decay", time=np.array(1.0), rate=np.array(0.5))
         assert pdf_value is not None
-        expected = np.exp(-0.5)
+        expected = 0.5 * np.exp(-0.5)
         np.testing.assert_allclose(pdf_value, expected, rtol=1e-6)
 
 

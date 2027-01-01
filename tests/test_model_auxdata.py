@@ -318,6 +318,14 @@ class TestAuxiliaryDistributions:
         model = hs3_model([normsys()], aux=[aux], parameters={"alpha": -1.0})
         assert model.auxdata == {}
 
+    def test_exponential_constraint_is_normalized_over_its_natural_support(self):
+        """With no range, the exponential term is log c - c x, the density c exp(-c x) on [0, inf)."""
+        aux = {"name": "c", "type": "exponential_dist", "x": 1.0, "c": "alpha"}
+        model = hs3_model([normsys()], aux=[aux], parameters={"alpha": 0.7})
+        assert_allclose(
+            model.logpdf_unsafe("c", alpha=0.7), np.log(0.7) - 0.7, rtol=1e-12
+        )
+
 
 def test_global_observables_stay_distinct_in_log_prob():
     """Equal constants (the many 0s and 1s) are not merged into the observables."""

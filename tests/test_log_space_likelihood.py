@@ -87,8 +87,8 @@ try:
         )
 
     def _expon_logpdf(x: np.ndarray, c: np.ndarray) -> np.ndarray:
-        # The rate-normalized exponential c * exp(-c*x) on x >= 0, in scipy's
-        # loc/scale form with scale = 1/c.
+        # ExponentialDist's rate parametrization (pdf = c * exp(-c*x)) maps onto
+        # scipy's loc/scale form as scale = 1/c.
         return np.asarray(_scipy_expon.logpdf(x, scale=1.0 / c), dtype=np.float64)
 
     def _crystalball_raw_logpdf(t: float, alpha: float, n: float) -> float:
@@ -625,8 +625,6 @@ class TestExponentialLogLikelihood:
             pytest.param(1.0, 0.5, id="ordinary_point"),
             pytest.param(3.0, 2.0, id="larger_rate"),
             pytest.param(0.0, 1.0, id="at_origin"),
-            pytest.param(-2.0, 0.5, id="negative_x"),
-            pytest.param(3.0, -0.5, id="negative_rate"),
         ],
     )
     def test_matches_log_of_likelihood(self, x, c):
@@ -645,15 +643,11 @@ class TestExponentialLogLikelihood:
         ],
     )
     def test_matches_scipy_expon_logpdf(self, x, c):
-        """log_likelihood() is scipy's expon logpdf with scale=1/c, less log(c).
-
-        The raw density is HS3's exp(-c x), without the rate factor c that
-        scipy's normalization over [0, inf) puts in front.
-        """
+        """likelihood() is scipy's expon pdf with scale=1/c, matching exactly."""
         dist = ExponentialDist(name="e", x="x", c="c")
         context = Context({"x": _c(x), "c": _c(c)})
         log_val = float(pytensor.function([], dist.log_likelihood(context))())
-        expected = float(_expon_logpdf(np.array(x), np.array(c))) - math.log(c)
+        expected = float(_expon_logpdf(np.array(x), np.array(c)))
         assert log_val == pytest.approx(expected, rel=1e-10)
 
     def test_finite_deep_in_tail_while_likelihood_underflows(self):

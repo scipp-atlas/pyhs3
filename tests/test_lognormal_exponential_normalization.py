@@ -339,16 +339,14 @@ class TestExponentialHS3Density:
 
     @pytest.mark.parametrize("c", [1.3, 0.0, -0.7])
     def test_raw_density_has_no_cut_off_below_zero(self, c):
-        """The raw density is exp(-c x) and its log is -c x, also for x < 0 and c < 0."""
-        x = pt.dvector("x")
-        dist = ExponentialDist(name="e", x="x", c="c")
-        context = Context(parameters={"x": x, "c": pt.constant(c)})
+        """On a range, the raw density is exp(-c x) and its log is -c x, also for x < 0 and c < 0."""
+        dist, context, x, c_var = _exponential_on(-4.0, 3.0)
         events = np.array([-3.0, -0.5, 0.0, 2.0])
         raw, log_raw = function(
-            [x], [dist.likelihood(context), dist.log_likelihood(context)]
-        )(events)
-        np.testing.assert_allclose(raw, np.exp(-c * events), rtol=1e-15)
-        np.testing.assert_allclose(log_raw, -c * events, rtol=1e-15, atol=0.0)
+            [x, c_var], [dist.likelihood(context), dist.log_likelihood(context)]
+        )(events, c)
+        np.testing.assert_allclose(raw[:, 0], np.exp(-c * events), rtol=1e-15)
+        np.testing.assert_allclose(log_raw[:, 0], -c * events, rtol=1e-15, atol=0.0)
 
     @pytest.mark.parametrize(
         ("lower", "upper", "c"),
@@ -461,7 +459,8 @@ def _expected(kind: type[Distribution]) -> float:
     r"""Closed-form sum of the truncated log-densities of the members of ``kind``.
 
     Log-normal members are SciPy's; an exponential member is
-    :math:`-cx`, less :math:`\log \int e^{-cx}\,dx` over its range if it has one.
+    :math:`-cx - \log \int e^{-cx}\,dx` over its range, or SciPy's on its
+    natural support :math:`[0, \infty)` if it has none.
     """
     total = 0.0
     for row_kind, x, params, bounds in RANGED:
@@ -473,10 +472,13 @@ def _expected(kind: type[Distribution]) -> float:
             if bounds is not None:
                 lo, hi = max(bounds[0], 0.0), bounds[1]
                 total -= np.log(dist.sf(lo) - dist.sf(hi))
+        elif bounds is None:
+            # natural support [0, inf): the rate-normalized c exp(-c x)
+            total += stats.expon(scale=1.0 / params["c"]).logpdf(x)
         else:
-            total -= params["c"] * x
-            if bounds is not None:
-                total -= np.log(_exponential_integral(*bounds, params["c"]))
+            total -= params["c"] * x + np.log(
+                _exponential_integral(*bounds, params["c"])
+            )
     return total
 
 
@@ -660,3 +662,68 @@ class TestRangedConstraintsStackInAWorkspace:
             + sum(d.logpdf(1.0) - np.log(d.cdf(4.0)) for d in exponentials)
         )
         np.testing.assert_allclose(got, expected, rtol=1e-10)
+
+
+class TestExponentialNaturalSupport:
+    r"""With no range, ExponentialDist is normalized over its natural support :math:`[0, \infty)`.
+
+    HS3 v0.3 section 2.1 normalizes a distribution whose variate has no range
+    over its natural support; for :math:`c > 0` that is :math:`[0, \infty)`,
+    giving :math:`c e^{-cx}`
+    (https://github.com/hep-statistics-serialization-standard/hep-statistics-serialization-standard/issues/181).
+    """
+
+    @staticmethod
+    def _functions(c_tensor=None):
+        """Compile (x, c) -> (log-density, density, d log-density / dc) with no range.
+
+        ``x`` and ``c`` are scalars, so every output is a scalar.
+        """
+        x = pt.dscalar("x")
+        c = pt.dscalar("c") if c_tensor is None else c_tensor
+        dist = ExponentialDist(name="e", x="x", c="c")
+        context = Context(parameters={"x": x, "c": c})
+        log_pdf = dist.log_expression(context)
+        inputs = [x] if c_tensor is not None else [x, c]
+        outputs = [log_pdf, dist.expression(context)]
+        if c_tensor is None:
+            outputs.append(pt.grad(log_pdf, c))
+        return function(inputs, outputs)
+
+    @pytest.mark.parametrize("c", [0.3, 1.0, 2.5])
+    @pytest.mark.parametrize("x", [0.0, 0.5, 3.0])
+    def test_matches_scipy_expon(self, x, c):
+        """log c - c x and c exp(-c x): SciPy's expon with scale 1/c."""
+        log_pdf, pdf, _ = self._functions()(x, c)
+        ref = stats.expon(scale=1.0 / c)
+        np.testing.assert_allclose(log_pdf, ref.logpdf(x), rtol=1e-12)
+        np.testing.assert_allclose(pdf, ref.pdf(x), rtol=1e-12)
+
+    @pytest.mark.parametrize(("x", "c"), [(0.0, 0.3), (0.5, 1.0), (3.0, 2.5)])
+    def test_gradient_in_c(self, x, c):
+        """d/dc (log c - c x) = 1/c - x, also by central differences."""
+        fn = self._functions()
+        _, _, grad = fn(x, c)
+        h = 1e-6
+        numeric = (fn(x, c + h)[0] - fn(x, c - h)[0]) / (2 * h)
+        np.testing.assert_allclose(grad, 1.0 / c - x, rtol=1e-12)
+        np.testing.assert_allclose(grad, numeric, rtol=1e-6)
+
+    def test_below_zero_is_outside_the_support(self):
+        """x < 0 has log-density -inf and density 0, not an error."""
+        log_pdf, pdf, _ = self._functions()(-0.5, 1.0)
+        assert log_pdf == -np.inf
+        assert pdf == 0.0
+
+    @pytest.mark.parametrize("c", [0.0, -1.0])
+    def test_constant_non_positive_rate_is_refused(self, c):
+        """A constant c <= 0 has no normalizable natural support."""
+        with pytest.raises(ValueError, match="natural support"):
+            self._functions(pt.constant(c, dtype="float64"))
+
+    @pytest.mark.parametrize("c", [0.0, -1.0])
+    def test_free_non_positive_rate_gives_nan(self, c):
+        """A free c <= 0 surfaces as NaN rather than a finite log-density."""
+        log_pdf, pdf, _ = self._functions()(0.5, c)
+        assert np.isnan(log_pdf)
+        assert np.isnan(pdf)

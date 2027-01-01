@@ -29,6 +29,7 @@ from pyhs3.collections import DOCUMENT_HS3_VERSION, NamedCollection, T
 from pyhs3.data import CombinedData, Data, DataType, Datum
 from pyhs3.distributions import (
     ArrayDist,
+    BinCountsExtendedDist,
     CombinedDist,
     DecayDist,
     Distribution,
@@ -37,7 +38,7 @@ from pyhs3.distributions import (
     MixtureModel,
     RateExtendedDist,
 )
-from pyhs3.distributions.composite import ReferencedNames, pairs_of
+from pyhs3.distributions.combined import ReferencedNames, pairs_of
 from pyhs3.distributions.histfactory import HistFactoryPrediction
 from pyhs3.domains import Domain, Domains, DomainType, ProductDomain
 from pyhs3.exceptions import (
@@ -53,6 +54,7 @@ from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata, declared_hs3_version
 from pyhs3.model import Model
+from pyhs3.model.core import DEFAULT_MODE
 from pyhs3.networks import build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
@@ -84,10 +86,6 @@ class Workspace(BaseModel):
         likelihoods: Likelihood specifications mapping distributions to data
         analyses: Analysis configurations for automated analyses
         misc: Arbitrary user-created information
-        parameter_collection (ParameterPoints): Named parameter sets.
-        distribution_set (Distributions): Available distributions.
-        domain_collection (Domains): Domain constraints for parameters.
-        function_set (Functions): Available functions for parameter computation.
 
     HS3 Reference:
         See :external+hs3:ref:`HS3 file format specification <hs3.file-format>` for the complete workspace structure.
@@ -515,19 +513,22 @@ class Workspace(BaseModel):
     def _check_underlying_distributions_unshared(
         self, components: list[Evaluable], errors: list[str]
     ) -> None:
-        """Require each Poisson point process to be the only reference to its underlying distribution.
+        """Require each extended distribution to be the only reference to its underlying distribution.
 
         HS3 v0.3, Poisson point process
         (https://hep-statistics-serialization-standard.github.io/chapters/2.1.2_composite_distributions/#dist:poisson-point-process):
         for a ``rate_extended_dist``, "The underlying distribution must not
-        be referred to from other components of the statistical model." A
+        be referred to from other components of the statistical model." HS3
+        v0.3, Bin-count distribution
+        (https://hep-statistics-serialization-standard.github.io/chapters/2.1.2_composite_distributions/#dist:bin-counts)
+        states the same of a ``bincounts_extended_dist``. A
         function or distribution refers to it through one of its fields, a
         likelihood by listing it in ``distributions`` or
         ``aux_distributions``. ``components`` are those of
         :meth:`_components`.
         """
         for dist in self.distributions or []:
-            if not isinstance(dist, RateExtendedDist):
+            if not isinstance(dist, (RateExtendedDist, BinCountsExtendedDist)):
                 continue
             referrers = [
                 object_label(
@@ -549,7 +550,7 @@ class Workspace(BaseModel):
                     f"underlying distribution '{dist.dist}' is also referred to "
                     f"by {', '.join(referrers)}; HS3 requires that no other "
                     "component refers to the underlying distribution of a "
-                    "Poisson point process"
+                    f"{dist.type}"
                 )
 
     @staticmethod
@@ -1374,18 +1375,13 @@ class Workspace(BaseModel):
     def _select_parameterset(
         self,
         parameter_set: str | None,
-        *,
-        fallback_first: bool = True,
     ) -> ParameterSet:
         """Resolve the name *parameter_set* to a :class:`~pyhs3.parameter_points.ParameterSet`.
 
         Args:
             parameter_set: The name of one of ``self.parameter_points``, or
-                ``None`` to fall back.
-            fallback_first: When *parameter_set* is ``None`` and ``fallback_first``
-                is ``True`` (the default), fall back to ``parameter_points[0]``.
-                Pass ``False`` to return an empty default instead (used by the
-                ``Analysis`` path which manages its own ``init`` fallback).
+                ``None`` to fall back to ``parameter_points[0]`` (an empty
+                default when the workspace has none).
 
         Raises:
             ValueError: If the workspace has no parameter point *parameter_set*.
@@ -1399,7 +1395,7 @@ class Workspace(BaseModel):
                 )
                 raise ValueError(msg)
             return parameterset
-        if fallback_first and self.parameter_points:
+        if self.parameter_points:
             return self.parameter_points[0]
         return ParameterSet(name="default", parameters=[])
 
@@ -1457,9 +1453,7 @@ class Workspace(BaseModel):
         # Do NOT fall back to parameter_points[0] when neither init nor override was given —
         # that would silently impose workspace defaults that the caller did not request.
         if parameter_set is not None:
-            parameterset = self._select_parameterset(
-                parameter_set, fallback_first=False
-            )
+            parameterset = self._select_parameterset(parameter_set)
         else:
             parameterset = param_set or ParameterSet(name="default", parameters=[])
 
@@ -1559,7 +1553,7 @@ class Workspace(BaseModel):
         domain: str | None = None,
         parameter_set: str | None = None,
         progress: bool = True,
-        mode: str = "CVM",
+        mode: str = DEFAULT_MODE,
         batch_distributions: bool = True,
         vectorize: Iterable[str] = (),
     ) -> Model:

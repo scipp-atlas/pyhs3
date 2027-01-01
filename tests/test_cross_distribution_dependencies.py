@@ -15,15 +15,14 @@ def test_cross_distribution_parameter_sharing():
         "parameter_points": [
             {
                 "name": "default_values",
-                "values": {
-                    "mean2": 1.0,
-                    "sigma2": 0.5,
-                    "x": 1.5,
-                    "mu": 1.0,
-                    "uncorr_bkguncrt_0": 1.0,
-                    "uncorr_bkguncrt_1": 1.0,
-                    "model_singlechannel_observed": [50, 52],
-                },
+                "parameters": [
+                    {"name": "mean2", "value": 1.0},
+                    {"name": "sigma2", "value": 0.5},
+                    {"name": "x", "value": 1.5},
+                    {"name": "mu", "value": 1.0},
+                    {"name": "uncorr_bkguncrt_0", "value": 1.0},
+                    {"name": "uncorr_bkguncrt_1", "value": 1.0},
+                ],
             }
         ],
         "distributions": [
@@ -124,7 +123,10 @@ def test_histfactory_modifier_unique_naming():
         "parameter_points": [
             {
                 "name": "default_values",
-                "values": {"Lumi": 1.0, "mu": 1.0, "model_test_observed": [50]},
+                "parameters": [
+                    {"name": "Lumi", "value": 1.0},
+                    {"name": "mu", "value": 1.0},
+                ],
             }
         ],
         "distributions": [

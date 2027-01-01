@@ -33,6 +33,7 @@ from pytensor.link.c.basic import OpWiseCLinker
 from pyhs3._nll_build import (
     CBuilder,
     EvalFn,
+    FunctionBuilder,
     JaxBuilder,
     load_or_build,
     nll_cxxflags,
@@ -681,7 +682,7 @@ def compile_nll(
         c_mode = llvm_nll_mode()
     else:
         c_mode = default_nll_mode(fuse=fuse) if mode is None else mode
-    builder: CBuilder | JaxBuilder
+    builder: FunctionBuilder
     if backend == "jax":
         builder = JaxBuilder(
             outputs, givens, inputs, len(free), gradient=gradient, batched=batched
@@ -739,7 +740,7 @@ def compile_nll(
     def build_hessian() -> EvalFn:
         # JAX differentiates the transpiled NLL twice; the C backend takes
         # the Jacobian of the symbolic gradient.
-        hessian_builder: CBuilder | JaxBuilder
+        hessian_builder: FunctionBuilder
         if backend == "jax":
             hessian_builder = JaxBuilder(
                 [nll],

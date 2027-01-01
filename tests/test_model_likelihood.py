@@ -28,8 +28,9 @@ from pyhs3 import Workspace, from_hifa, jaxify
 from pyhs3.data import PointData
 from pyhs3.distributions import Distributions
 from pyhs3.distributions.basic import GaussianDist
-from pyhs3.distributions.composite import MixtureDist, ProductDist
+from pyhs3.distributions.composite import ProductDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
+from pyhs3.distributions.mixture import MixtureDist
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import MissingInitialValueError, WorkspaceValidationError
 from pyhs3.functions import Functions
@@ -1222,6 +1223,33 @@ def test_log_prob_binned_data_with_non_histfactory_dist_raises():
         _ = model.log_prob
 
 
+def test_model_unknown_likelihood_distribution_raises():
+    """A likelihood naming a distribution the model lacks fails when the graph is built.
+
+    A Workspace rejects the reference when it resolves its likelihoods; a
+    Model built directly must not prune the missing root and build an empty
+    graph instead.
+    """
+    likelihood = Likelihood(name="L", distributions=["gauss1", "missing"], data=None)
+    with pytest.raises(
+        WorkspaceValidationError,
+        match=r"likelihoods\['L'\]: references unknown distribution 'missing'",
+    ):
+        Model(
+            context=ParameterContext(
+                parameter_set=ParameterSet(name="default", parameters=[]),
+                domain=ProductDomain(name="default", axes=[]),
+            ),
+            distributions=Distributions(
+                [GaussianDist(name="gauss1", x="x_obs", mean="mean", sigma=1.0)]
+            ),
+            functions=Functions([]),
+            progress=False,
+            mode="FAST_COMPILE",
+            likelihood=likelihood,
+        )
+
+
 def test_log_prob_string_datum_raises():
     """A data reference no workspace resolved has nothing to evaluate."""
     likelihood = Likelihood(name="L", distributions=["gauss1"], data=["data1"])
@@ -1230,7 +1258,9 @@ def test_log_prob_string_datum_raises():
             parameter_set=ParameterSet(name="default", parameters=[]),
             domain=ProductDomain(name="default", axes=[]),
         ),
-        distributions=Distributions([]),
+        distributions=Distributions(
+            [GaussianDist(name="gauss1", x="x_obs", mean="mean", sigma=1.0)]
+        ),
         functions=Functions([]),
         progress=False,
         mode="FAST_COMPILE",

@@ -1,8 +1,10 @@
 """
-HistFactory Distribution implementation.
+Interpolation of HistFactory ``histosys`` and ``normsys`` modifiers.
 
-Provides the HistFactoryDist class for handling binned statistical models
-with samples and modifiers as defined in the HS3 specification.
+Provides the :class:`Interpolation` descriptor ``{type, in, out}`` of the HS3
+HistFactory chapter and the interpolating functions (``interpolate_lin``,
+``interpolate_exp``, ``interpolate_code4`` and the others) that evaluate a
+modifier's response to its parameter.
 """
 
 from __future__ import annotations

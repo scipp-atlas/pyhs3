@@ -12,8 +12,12 @@ from typing import Annotated
 
 import typer
 
-from pyhs3.cli._shared import load_workspace
-from pyhs3.cli.infer import _build_model, _check_parameter_set, _select_target
+from pyhs3.cli._shared import (
+    build_model,
+    check_parameter_set,
+    load_workspace,
+    select_target,
+)
 
 
 def graph(
@@ -89,9 +93,9 @@ def graph(
     through a clean error and exits non-zero, never a raw traceback.
     """
     ws = load_workspace(workspace)
-    target = _select_target(ws, analysis)
-    _check_parameter_set(ws, parameter_set)
-    model = _build_model(ws, target, parameter_set)
+    target = select_target(ws, analysis)
+    check_parameter_set(ws, parameter_set)
+    model = build_model(ws, target, parameter_set)
 
     try:
         outpath = model.visualize_graph(

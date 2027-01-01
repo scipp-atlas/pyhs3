@@ -25,7 +25,7 @@ from pyhs3.collections import NamedModel
 from pyhs3.data import BinnedData
 from pyhs3.distributions import Distribution, Distributions
 from pyhs3.distributions.basic import GaussianDist, PoissonContinuousDist, PoissonDist
-from pyhs3.distributions.composite import ArrayDist
+from pyhs3.distributions.combined import ArrayDist
 from pyhs3.distributions.histfactory import HistFactoryDistChannel
 from pyhs3.distributions.histfactory.interpolations import Interpolation
 from pyhs3.distributions.histfactory.modifiers import (
@@ -41,7 +41,14 @@ from pyhs3.distributions.histfactory.samples import Sample
 from pyhs3.domains import ProductDomain
 from pyhs3.exceptions import AnalysisParameterError, UnlistedParameterError
 from pyhs3.functions import Functions, ProductFunction
-from pyhs3.hifa._defaults import _CHANNEL_PREFIX, _DEFAULTS, _PYHF_INTERPOLATIONS
+from pyhs3.hifa._defaults import (
+    _CHANNEL_PREFIX,
+    _DEFAULTS,
+    _DERIVED_RTOL,
+    _PYHF_INTERPOLATIONS,
+    _shapesys_uncertainty,
+    _staterror_widths,
+)
 from pyhs3.hifa._parameters import (
     _Observation,
     _PerBinType,
@@ -63,9 +70,6 @@ __all__ = ["hifa_modifier_settings", "to_hifa"]
 log = logging.getLogger(__name__)
 
 PYHF_VERSION = "1.0.0"
-# Relative tolerance between a staterror's constraint widths and the ones
-# pyhf derives from the samples' errors, which a writer may have rounded.
-_WIDTH_RTOL = 1e-9
 
 #: The pyhf interpolation code that gives each descriptor.
 _PYHF_CODE_OF: dict[Interpolation, str] = {
@@ -608,7 +612,7 @@ def _convert_modifier(
         modifier_type = "shapesys"
         taus = _poisson_taus(modifier, lookup, channel)
         deltas = [
-            0.0 if t is None else nu / math.sqrt(t)
+            0.0 if t is None else _shapesys_uncertainty(nu, t)
             for t, nu in zip(taus, nominal, strict=True)
         ]
         auxdata = [1.0 if t is None else t for t in taus]
@@ -656,17 +660,17 @@ def _lite_staterror(channel: _Channel, lookup: _Lookup) -> tuple[list[str], set[
         for s in channel.dist.samples
         if any(isinstance(m, StatErrorModifier) for m in s.modifiers)
     ]
-    nominal = np.sum([s.data.contents for s in carriers], axis=0)
-    sigma = np.sqrt(np.sum(np.square([s.data.errors for s in carriers]), axis=0))
     parameters = list(lists[0])
     # Shape (nbins,): pyhf's width, 0 for a bin it leaves unconstrained.
-    width = np.divide(sigma, nominal, out=np.zeros_like(sigma), where=nominal > 0)
+    width = _staterror_widths(
+        [s.data.contents for s in carriers], [s.data.errors for s in carriers]
+    )
     for modifier in staterrors:
         widths = _gauss_widths(modifier, lookup, channel.name)
         given = np.array([0.0 if w is None else w for w in widths])
         if any(
             (w is None) != (pyhf == 0) for w, pyhf in zip(widths, width, strict=True)
-        ) or (not np.allclose(given, width, rtol=_WIDTH_RTOL, atol=0.0)):
+        ) or (not np.allclose(given, width, rtol=_DERIVED_RTOL, atol=0.0)):
             msg = (
                 f"staterror {modifier.label} in channel '{channel.name}' has "
                 f"constraint widths {widths}, but pyhf derives {width.tolist()} "

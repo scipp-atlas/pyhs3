@@ -39,6 +39,33 @@ from pyhs3.normalization import (
 from pyhs3.typing.aliases import TensorVar
 
 
+def _standard_normal_window(z_lower: TensorVar, z_upper: TensorVar) -> TensorVar:
+    r"""
+    Normal probability between two bounds given in units of :math:`\sigma\sqrt{2}`.
+
+    Computes :math:`\frac{1}{2}[\operatorname{erf}(z_\text{upper}) -
+    \operatorname{erf}(z_\text{lower})]` as a difference of ``erfc`` values
+    on the right tail, mirroring the window about 0 when its midpoint is
+    below 0, so that no two nearly equal numbers are subtracted. The result
+    underflows to 0 only once both bounds are beyond the range of ``erfc``
+    in float64, :math:`z \gtrsim 27` on the same side.
+
+    Args:
+        z_lower: Lower bound, in units of :math:`\sigma\sqrt{2}` from the mean;
+            may be :math:`-\infty`.
+        z_upper: Upper bound, broadcastable against ``z_lower``.
+
+    Returns:
+        The probability, with the broadcast shape of the bounds.
+    """
+    # Mirror about mu when the window's midpoint is below it, so that both
+    # arguments of erfc sit on the right tail, where erfc is accurate.
+    mirrored = (z_lower + z_upper) < 0
+    z_near = pt.switch(mirrored, -z_upper, z_lower)
+    z_far = pt.switch(mirrored, -z_lower, z_upper)
+    return cast(TensorVar, 0.5 * (pt.erfc(z_near) - pt.erfc(z_far)))
+
+
 class GaussianDist(SampleableDistribution, BatchableDistribution):
     r"""
     Gaussian (normal) probability distribution.
@@ -237,12 +264,7 @@ class GaussianDist(SampleableDistribution, BatchableDistribution):
         z_lower = (substitute_variable(view, leaf, lower_t) - mean) / scale
         z_upper = (substitute_variable(view, leaf, upper_t) - mean) / scale
 
-        # Mirror about mu when the window's midpoint is below it, so that both
-        # arguments of erfc sit on the right tail, where erfc is accurate.
-        mirrored = (z_lower + z_upper) < 0
-        z_near = pt.switch(mirrored, -z_upper, z_lower)
-        z_far = pt.switch(mirrored, -z_lower, z_upper)
-        return cast(TensorVar, 0.5 * (pt.erfc(z_near) - pt.erfc(z_far)))
+        return _standard_normal_window(z_lower, z_upper)
 
 
 class NormalDist(GaussianDist):
@@ -602,6 +624,8 @@ class ExponentialDist(BatchableDistribution):
         :root:`RooExponential`
     """
 
+    elementwise: ClassVar[bool] = True
+
     hs3_since = "0.2"
     hs3_ref = "hs3.exponential-distribution"
 
@@ -661,6 +685,74 @@ class ExponentialDist(BatchableDistribution):
                 context[self._parameters["c"]],
             ),
         )
+
+    def _normalization_integral(
+        self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
+    ) -> TensorVar | None:
+        r"""
+        Exact integral of the raw density :math:`c\,e^{-cx}` between ``lower`` and ``upper``.
+
+        The raw density vanishes for :math:`x < 0`, so the bounds are first
+        clipped to :math:`a = \max(\text{lower}, 0)` and
+        :math:`b = \max(\text{upper}, 0)`. With :math:`w = b - a \ge 0`,
+
+        .. math::
+
+            \int_a^b c\,e^{-cx}\,dx = e^{-ca} - e^{-cb}
+            = \begin{cases}
+                -e^{-ca}\,\operatorname{expm1}(-cw), & c > 0, \\
+                e^{-cb}\,\operatorname{expm1}(cw), & c \le 0,
+              \end{cases}
+
+        factored at the end of the window where the density is larger in
+        magnitude, so that the ``expm1`` factor lies in :math:`(-1, 0]`, keeps
+        the digits that :math:`e^{-ca} - e^{-cb}` would lose in a narrow
+        window, and overflows in neither branch. For :math:`c < 0`, a growing
+        exponential, the raw density and its integral are both negative and
+        their ratio is the normalized density (the log-density is NaN there,
+        since :meth:`log_likelihood` takes :math:`\log c`). At :math:`c = 0`
+        the raw density and the integral are both 0, as with quadrature, and
+        the normalized density is NaN. For :math:`c > 0`, :math:`e^{-ca}`
+        underflows to 0 once :math:`ca` exceeds roughly 745 in float64, and
+        the normalized density is then infinite or NaN.
+
+        The bounds are substituted into the observable's view, so the result
+        has the view's shape with every axis of length 1, as for the
+        base-class integral.
+
+        Returns None, deferring to quadrature, when the observable is not
+        this distribution's ``x`` or when ``c`` depends on it.
+
+        Args:
+            context: Mapping of names to pytensor variables.
+            obs_name: Name of the observable to integrate over.
+            lower: Lower integration bound.
+            upper: Upper integration bound.
+
+        Returns:
+            Symbolic integral expression, or None for numerical fallback.
+        """
+        if obs_name != self._parameters["x"] or self._depends_on_observable(
+            context, obs_name, ("c",)
+        ):
+            return None
+
+        leaf = context.parameters[obs_name]
+        view = context[self._parameters["x"]]
+        c = context[self._parameters["c"]]
+
+        # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
+        lower_t, upper_t = bound_tensors(leaf, lower, upper)
+        a = pt.maximum(substitute_variable(view, leaf, lower_t), 0.0)
+        b = pt.maximum(substitute_variable(view, leaf, upper_t), 0.0)
+
+        decaying = c > 0
+        start = pt.switch(decaying, a, b)
+        # -|c| w, written with c itself on the c <= 0 side so that the
+        # gradient at c = 0 is the limit from either side.
+        exponent = pt.switch(decaying, -c, c) * (b - a)
+        sign = pt.switch(decaying, -1.0, 1.0)
+        return cast(TensorVar, sign * pt.exp(-c * start) * pt.expm1(exponent))
 
 
 class LogNormalDist(SampleableDistribution, BatchableDistribution):
@@ -765,6 +857,64 @@ class LogNormalDist(SampleableDistribution, BatchableDistribution):
                 context[self._parameters["mu"]],
                 context[self._parameters["sigma"]],
             ),
+        )
+
+    def _normalization_integral(
+        self, context: Context, obs_name: str, lower: TensorVar, upper: TensorVar
+    ) -> TensorVar | None:
+        r"""
+        Exact log-normal probability between ``lower`` and ``upper``.
+
+        The log-normal CDF is the normal CDF of :math:`\ln x`, so with
+        :math:`z = (\ln x - \mu)/(\sigma\sqrt{2})` the probability is the
+        normal probability between :math:`z_\text{lo}` and
+        :math:`z_\text{hi}`, computed with ``erfc`` on the tail side of the
+        window as for :meth:`GaussianDist._normalization_integral`. A bound
+        at or below 0, outside the support, gives :math:`z = -\infty`, so the
+        integral runs from 0. Both bounds far in the same tail, beyond
+        roughly :math:`38\sigma` in :math:`\ln x`, make the integral underflow
+        to 0, and the normalized density is then infinite or NaN.
+
+        The bounds are substituted into the observable's view, so the result
+        has the view's shape with every axis of length 1, as for the
+        base-class integral.
+
+        Returns None, deferring to quadrature, when the observable is not
+        this distribution's ``x`` or when ``mu`` or ``sigma`` depends on it.
+
+        Args:
+            context: Mapping of names to pytensor variables.
+            obs_name: Name of the observable to integrate over.
+            lower: Lower integration bound.
+            upper: Upper integration bound.
+
+        Returns:
+            Symbolic integral expression, or None for numerical fallback.
+        """
+        if obs_name != self._parameters["x"] or self._depends_on_observable(
+            context, obs_name, ("mu", "sigma")
+        ):
+            return None
+
+        leaf = context.parameters[obs_name]
+        view = context[self._parameters["x"]]
+        mu = context[self._parameters["mu"]]
+        scale = context[self._parameters["sigma"]] * math.sqrt(2.0)
+
+        def z(bound: TensorVar) -> TensorVar:
+            # log of a placeholder 1 where the bound is outside the support,
+            # so that the unused branch has a finite gradient.
+            positive = bound > 0
+            log_bound = pt.log(pt.switch(positive, bound, 1.0))
+            return cast(
+                TensorVar, pt.switch(positive, (log_bound - mu) / scale, -np.inf)
+            )
+
+        # Bounds enter in the view's shape, e.g. (1, 1) for an (N, 1) view.
+        lower_t, upper_t = bound_tensors(leaf, lower, upper)
+        return _standard_normal_window(
+            z(substitute_variable(view, leaf, lower_t)),
+            z(substitute_variable(view, leaf, upper_t)),
         )
 
 

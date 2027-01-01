@@ -35,7 +35,7 @@ from pyhs3.distributions import (
     HistFactoryDistChannel,
 )
 from pyhs3.distributions.batching import BatchableDistribution
-from pyhs3.exceptions import object_label
+from pyhs3.exceptions import WorkspaceValidationError, object_label
 from pyhs3.functions import Functions
 from pyhs3.functions.core import BatchableFunction, Function
 from pyhs3.networks import Family, build_dependency_graph, plan_families
@@ -114,6 +114,8 @@ class GraphBuilder:
         ValueError: From :meth:`build`, if ``vectorize`` names a ``const``
             parameter, an observable, or a name that is not a parameter of
             the model.
+        WorkspaceValidationError: From :meth:`build`, if the likelihood
+            names a distribution that is not a distribution of the model.
     """
 
     def __init__(
@@ -227,12 +229,16 @@ class GraphBuilder:
             context=self._build_context,
         )
 
-    def _try_bake_hfdc_observed(self, node_name: str) -> TensorVar | None:
-        """Return a baked constant for an HFDC ``{name}_observed`` parameter, or None.
+    def _try_bake_binned_observed(self, node_name: str) -> TensorVar | None:
+        """Return a baked constant for a ``{name}_observed`` input, or None.
 
-        When a likelihood pairs an HFDC distribution with a BinnedData object,
-        the observed bin counts are baked in as compile-time constants so that
-        they are invisible to ``explicit_graph_inputs`` and JAX transpilation.
+        When a likelihood pairs a distribution that reads its observed bin
+        counts from ``{name}_observed`` (a HistFactory channel or a
+        :class:`~pyhs3.distributions.BinCountsDistribution`) with a
+        BinnedData object, the observed bin counts are baked in as
+        compile-time constants so that they are invisible to
+        ``explicit_graph_inputs`` and JAX transpilation.  Returns None for
+        any other name.
         """
         if self._likelihood is None:
             return None
@@ -252,7 +258,7 @@ class GraphBuilder:
         Domain bounds are not applied to a free variable; they reach the
         minimizer through :attr:`pyhs3.compiled.CompiledNLL.bounds`.
         """
-        baked = self._try_bake_hfdc_observed(node_name)
+        baked = self._try_bake_binned_observed(node_name)
         if baked is not None:
             return baked
 
@@ -324,18 +330,6 @@ class GraphBuilder:
             if reason is not None:
                 msg = f"Cannot vectorize {object_label('parameters', name)}: {reason}"
                 raise ValueError(msg)
-
-    def _build_constant_node(
-        self, node_name: str, constants_map: dict[str, TensorVar]
-    ) -> TensorVar:
-        """Build a constant node from the pre-computed constants map."""
-        return constants_map[node_name]
-
-    def _build_function_node(
-        self, node_name: str, functions: Functions, context: Context
-    ) -> TensorVar:
-        """Build a function node by evaluating its symbolic expression."""
-        return functions[node_name].expression(context)
 
     def _build_distribution_node(
         self, node_name: str, distributions: Distributions, context: Context
@@ -464,12 +458,8 @@ class GraphBuilder:
         # resolution and cycle detection retain their existing behavior.
         # Legacy models without a likelihood continue to build every node.
         if self._likelihood is not None:
-            # Workspace construction resolves and validates all likelihood
-            # references. Direct Model construction may intentionally leave
-            # string references unresolved, however; preserve its historical
-            # behavior by pruning from roots that actually exist in the graph.
-            resolved_roots = [name for name in likelihood_roots if name in graph]
-            active_nodes = graph.ancestor_closure(resolved_roots)
+            self._check_likelihood_roots(likelihood_roots)
+            active_nodes = graph.ancestor_closure(likelihood_roots)
             sorted_nodes = [idx for idx in sorted_nodes if idx in active_nodes]
 
         for node_idx in sorted_nodes:
@@ -535,7 +525,7 @@ class GraphBuilder:
                     if node_name in self._views:
                         context.add_view(node_name, self._views[node_name])
                 elif node_type == "constant":
-                    built = self._build_constant_node(node_name, constants_map)
+                    built = constants_map[node_name]
                     self.parameters[node_name] = built
                 elif node_type == "family":
                     # Builds every member; each member node below picks up
@@ -560,7 +550,7 @@ class GraphBuilder:
                 elif node_type == "function":
                     family_built = family_outputs.pop(node_name, None)
                     built = (
-                        self._build_function_node(node_name, functions, context)
+                        functions[node_name].expression(context)
                         if family_built is None
                         else family_built
                     )
@@ -598,6 +588,27 @@ class GraphBuilder:
                 progress_bar.advance(task)
 
         self._build_context = context
+
+    def _check_likelihood_roots(self, likelihood_roots: Sequence[str]) -> None:
+        """Reject a likelihood distribution that is not a distribution of the model.
+
+        Workspace construction resolves the likelihood's references and
+        reports the same message; a :class:`pyhs3.Model` built directly from
+        a :class:`~pyhs3.likelihoods.Likelihood` reaches here unchecked, and
+        pruning the graph to the roots it has would silently drop the term.
+
+        Raises:
+            WorkspaceValidationError: For the first name that is not a
+                distribution of the model.
+        """
+        assert self._likelihood is not None
+        for name in likelihood_roots:
+            if name not in self._distribution_objects:
+                msg = (
+                    f"{object_label('likelihoods', self._likelihood.name)}: "
+                    f"references unknown distribution '{name}'"
+                )
+                raise WorkspaceValidationError(msg)
 
     @staticmethod
     def _check_family_outputs(

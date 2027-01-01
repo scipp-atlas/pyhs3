@@ -21,9 +21,13 @@ import numpy as np
 from pyhs3.hifa._defaults import (
     _CHANNEL_PREFIX,
     _DEFAULTS,
+    _DERIVED_RTOL,
     _PYHF_INTERPOLATIONS,
     _bin_names,
+    _check_same_defaults,
     _ParameterDefaults,
+    _shapesys_taus,
+    _staterror_widths,
 )
 from pyhs3.hifa._schema import (
     _Channel,
@@ -60,9 +64,6 @@ _OBSERVATION_PREFIX = "nom_"
 _STATERROR_ARRAY_SUFFIX = "_staterror_constraints"
 # lumi's constraint takes its auxiliary data and width from each measurement.
 _LUMI_AUX: dict[str, list[float] | None] = {"auxdata": None, "sigmas": None}
-# Relative tolerance for config auxdata, factors and sigmas that pyhf derives
-# from the sample data, which a writer may have rounded.
-_AUX_RTOL = 1e-9
 
 
 @dataclass(frozen=True)
@@ -275,8 +276,7 @@ def _shapesys_parameter(
     # Shape (nbins,): nominal yields and absolute uncertainties.
     nominal = np.asarray(sample.data, dtype=np.float64)
     delta = np.asarray(modifier.data, dtype=np.float64)
-    valid = (nominal > 0) & (delta > 0)
-    tau = np.divide(nominal**2, delta**2, out=np.ones_like(nominal), where=valid)
+    tau, valid = _shapesys_taus(nominal, delta)
     return _ParameterSet(
         "shapesys",
         defaults,
@@ -301,12 +301,11 @@ def _staterror_parameter(
     width = np.zeros(size)
     for channel_name, members in channels.items():
         # Shape (samples, nbins) -> (nbins,).
-        nominal = np.sum([sample.data for sample, _ in members], axis=0)
-        delta = np.sqrt(np.sum(np.square([m.data for _, m in members]), axis=0))
-        start = layout.offsets[name][channel_name]
-        width[start : start + len(nominal)] = np.divide(
-            delta, nominal, out=np.zeros_like(delta), where=nominal > 0
+        channel_width = _staterror_widths(
+            [sample.data for sample, _ in members], [m.data for _, m in members]
         )
+        start = layout.offsets[name][channel_name]
+        width[start : start + len(channel_width)] = channel_width
     unconstrained = width == 0
     return _ParameterSet(
         "staterror",
@@ -336,17 +335,10 @@ def _collect_parameters(
     for channel in hifa.channels:
         for sample in channel.samples:
             for modifier in sample.modifiers:
-                defaults = _DEFAULTS[modifier.type]
-                first_type, first_defaults = types.setdefault(
-                    modifier.name, (modifier.type, defaults)
+                first_type, _ = types.setdefault(
+                    modifier.name, (modifier.type, _DEFAULTS[modifier.type])
                 )
-                if first_defaults != defaults:
-                    names = " and ".join(sorted({first_type, modifier.type}))
-                    msg = (
-                        f"Parameter '{modifier.name}' is used by modifier types "
-                        f"with different pyhf defaults: {names}"
-                    )
-                    raise ValueError(msg)
+                _check_same_defaults(modifier.name, first_type, modifier.type)
                 uses.setdefault(modifier.name, []).append((channel, sample, modifier))
 
     parameters: dict[str, _ParameterSet] = {}
@@ -644,7 +636,8 @@ def _check_auxdata(
         for i, (value, default, unconstrained) in enumerate(
             zip(values, expected, parameter.unconstrained, strict=True)
         )
-        if unconstrained and not np.isclose(value, default, rtol=_AUX_RTOL, atol=0.0)
+        if unconstrained
+        and not np.isclose(value, default, rtol=_DERIVED_RTOL, atol=0.0)
     ]
     if bins:
         msg = (
@@ -678,7 +671,7 @@ def _check_aux_entry(
             raise ValueError(msg)
         return
     if len(values) != len(expected) or not np.allclose(
-        values, expected, rtol=_AUX_RTOL, atol=0.0
+        values, expected, rtol=_DERIVED_RTOL, atol=0.0
     ):
         msg = (
             f"{where} sets {key}={list(values)}; from_hifa only expresses "

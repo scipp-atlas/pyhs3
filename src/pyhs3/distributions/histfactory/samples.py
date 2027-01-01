@@ -1,8 +1,8 @@
 """
-HistFactory Distribution implementation.
+HistFactory samples.
 
-Provides the HistFactoryDist class for handling binned statistical models
-with samples and modifiers as defined in the HS3 specification.
+Provides the :class:`Sample` of a HistFactory channel, its data and
+modifiers, and the :class:`Samples` collection a channel holds.
 """
 
 from __future__ import annotations

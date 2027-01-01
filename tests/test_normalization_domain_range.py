@@ -844,8 +844,8 @@ class TestVariateRangeIntegralKind:
     @pytest.mark.parametrize(
         ("case", "analytic"),
         [
-            ("exponential_dist", False),
-            ("lognormal_dist", False),
+            ("exponential_dist", True),
+            ("lognormal_dist", True),
             ("landau_dist", False),
             ("generalized_normal_dist", True),
             ("polynomial_dist", False),

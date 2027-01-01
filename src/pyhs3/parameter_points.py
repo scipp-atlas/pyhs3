@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from pydantic import Field, PrivateAttr, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, model_validator
 
 from pyhs3.collections import NamedCollection, NamedModel
 
@@ -33,6 +33,10 @@ class ParameterPoint(NamedModel):
         nbins: Number of bins for binned parameters (optional)
     """
 
+    # HS3 defines only name, value and const here; a key it does not
+    # define (e.g. a leftover ``kind``) is an error rather than ignored.
+    model_config = ConfigDict(extra="forbid")
+
     hs3_since = "0.2"
 
     value: float | str = Field(..., repr=False)
@@ -52,6 +56,8 @@ class ParameterSet(NamedModel):
         name: Name identifier for the parameter set
         parameters: List of ParameterPoint specifications
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     hs3_since = "0.2"
     hs3_ref = "hs3.sec:parameterpoints"
@@ -90,7 +96,7 @@ class ParameterSet(NamedModel):
 
     @property
     def points(self) -> dict[str, ParameterPoint]:
-        """Compatibility property for core.py access."""
+        """The parameters of this set, keyed by name."""
         return self._points
 
     def __len__(self) -> int:
@@ -127,7 +133,7 @@ class ParameterPoints(NamedCollection[ParameterSet]):
     name and handles parameter set creation from configuration dictionaries.
 
     Attributes:
-        parameter_sets: Mapping from parameter set names to ParameterSet instances.
+        root: The parameter sets, in document order.
     """
 
     root: list[ParameterSet] = Field(default_factory=list)

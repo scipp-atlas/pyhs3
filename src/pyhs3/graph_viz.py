@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+from collections import defaultdict
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
@@ -34,7 +35,7 @@ except ImportError:  # pragma: no cover - exercised by the non-pydot CI variants
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from pydot import Dot
+    from pydot import Dot, Edge
 
     from pyhs3.typing.aliases import TensorVar
 
@@ -131,27 +132,40 @@ def _elide_nodes(
     Nodes with more than one incoming edge are left alone rather than guessed
     at, since a splice only makes unambiguous sense for single-input ops.
     """
-    while True:
-        for node in graph.get_nodes():
-            label = node.get_label()  # ty: ignore[missing-attribute]
-            if label is None or node.get_shape() != "ellipse":  # ty: ignore[missing-attribute]
-                continue
-            op_name = _op_name(label.strip('"'))
-            if _resolve_op_mode(op_params, op_name) != "elide":
-                continue
-            name = node.get_name()
-            incoming = [e for e in graph.get_edges() if e.get_destination() == name]
-            if len(incoming) != 1:
-                continue
-            outgoing = [e for e in graph.get_edges() if e.get_source() == name]
-            new_source = incoming[0].get_source()
-            for edge in outgoing:
-                edge.obj_dict["points"] = (new_source, edge.get_destination())
-            graph.del_edge(incoming[0].get_source(), incoming[0].get_destination())
-            graph.del_node(name)
-            break  # node/edge lists changed - restart the scan
-        else:
-            return
+    # Edges by the node they arrive at and leave from, built once.  A splice
+    # only rewires edges' sources, never their destinations, so every node's
+    # incoming edges stay fixed and one pass in node order makes the same
+    # splices as rescanning the graph after each one.
+    incoming: dict[object, list[Edge]] = defaultdict(list)
+    outgoing: dict[object, list[Edge]] = defaultdict(list)
+    # pydot files each edge under the (source, destination) it was added
+    # with, and rewiring an edge does not move it, so deleting a spliced
+    # edge needs that original key rather than its current end points.
+    # Destinations never change, so a spliced node's one incoming edge is
+    # the only edge ever filed under its key.
+    added_as: dict[int, tuple[object, object]] = {}
+    for edge in graph.get_edges():
+        incoming[edge.get_destination()].append(edge)
+        outgoing[edge.get_source()].append(edge)
+        added_as[id(edge.obj_dict)] = (edge.get_source(), edge.get_destination())
+    for node in graph.get_nodes():
+        label = node.get_label()  # ty: ignore[missing-attribute]
+        if label is None or node.get_shape() != "ellipse":  # ty: ignore[missing-attribute]
+            continue
+        op_name = _op_name(label.strip('"'))
+        if _resolve_op_mode(op_params, op_name) != "elide":
+            continue
+        name = node.get_name()
+        if len(incoming[name]) != 1:
+            continue
+        (spliced,) = incoming[name]
+        new_source = spliced.get_source()
+        for edge in outgoing.pop(name, []):
+            edge.obj_dict["points"] = (new_source, edge.get_destination())
+            outgoing[new_source].append(edge)
+        del graph.obj_dict["edges"][added_as[id(spliced.obj_dict)]]
+        outgoing[new_source] = [e for e in outgoing[new_source] if e is not spliced]
+        graph.del_node(name)
 
 
 def _reset_layout(graph: Dot) -> None:

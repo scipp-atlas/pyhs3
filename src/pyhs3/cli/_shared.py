@@ -2,8 +2,9 @@
 
 Centralizes the pieces every subcommand needs: reading a workspace spec from a
 file path or stdin (so ``curl ... | pyhs3 validate -`` works), detecting whether
-stdout is an interactive terminal (to choose table vs. JSON output), and parsing
-``name=value`` parameter overrides.
+stdout is an interactive terminal (to choose table vs. JSON output), parsing
+``name=value`` parameter overrides, and choosing and building the model that
+``nll`` and ``graph`` work on.
 """
 
 from __future__ import annotations
@@ -18,6 +19,10 @@ from typing import Any
 
 import typer
 
+from pyhs3.analyses import Analysis
+from pyhs3.exceptions import MissingInitialValueError, UnlistedParameterError
+from pyhs3.likelihoods import Likelihood
+from pyhs3.model import Model
 from pyhs3.workspace import Workspace
 
 #: Sentinel path value meaning "read from standard input".
@@ -131,3 +136,76 @@ def finite_or_none(value: float) -> float | None:
     valid JSON and break downstream parsers.
     """
     return value if math.isfinite(value) else None
+
+
+def select_target(ws: Workspace, name: str | None) -> Analysis | Likelihood:
+    """Choose the analysis or likelihood to evaluate.
+
+    With *name*, look it up in analyses first, then likelihoods. Without a
+    name, use the sole analysis if there is exactly one, else the sole
+    likelihood; ambiguity (more than one, none) is an error the caller must
+    resolve with ``--analysis``.
+    """
+    if name is not None:
+        if ws.analyses and name in ws.analyses:
+            return ws.analyses[name]
+        if ws.likelihoods and name in ws.likelihoods:
+            return ws.likelihoods[name]
+        msg = f"no analysis or likelihood named {name!r} in the workspace"
+        raise typer.BadParameter(msg)
+
+    if ws.analyses and len(ws.analyses) == 1:
+        return ws.analyses[0]
+    if ws.analyses and len(ws.analyses) > 1:
+        names = ", ".join(a.name for a in ws.analyses)
+        msg = f"workspace has multiple analyses ({names}); choose one with --analysis"
+        raise typer.BadParameter(msg)
+    if ws.likelihoods and len(ws.likelihoods) == 1:
+        return ws.likelihoods[0]
+    if ws.likelihoods and len(ws.likelihoods) > 1:
+        names = ", ".join(lk.name for lk in ws.likelihoods)
+        msg = (
+            f"workspace has multiple likelihoods ({names}); choose one with --analysis"
+        )
+        raise typer.BadParameter(msg)
+
+    msg = "workspace has no analyses or likelihoods to evaluate"
+    raise typer.BadParameter(msg)
+
+
+def check_parameter_set(ws: Workspace, name: str | None) -> None:
+    """Reject a ``--parameter-set`` name that the workspace does not define."""
+    if name is None:
+        return
+    available = [pset.name for pset in ws.parameter_points or []]
+    if name not in available:
+        listed = ", ".join(available) if available else "none"
+        msg = f"no parameter set named {name!r} in the workspace (available: {listed})"
+        raise typer.BadParameter(msg)
+
+
+def build_model(
+    ws: Workspace, target: Analysis | Likelihood, parameter_set: str | None
+) -> Model:
+    """Build the model for *target*, turning an HS3 section 2.7 or missing-start violation into a CLI error.
+
+    The library error suggests ``ws.model(..., parameter_set=...)``; from the
+    command line the same fix is ``--parameter-set``, so that is appended.
+    """
+    try:
+        if isinstance(target, Analysis):
+            return ws.model(target.name, parameter_set=parameter_set, progress=False)
+        return ws.model(
+            likelihood=target.name, parameter_set=parameter_set, progress=False
+        )
+    except UnlistedParameterError as exc:
+        msg = str(exc)
+        if exc.const_parameter_sets:
+            options = " or ".join(
+                f"--parameter-set {name}" for name in exc.const_parameter_sets
+            )
+            msg += f" From the command line: {options}."
+        raise typer.BadParameter(msg) from exc
+    except MissingInitialValueError as exc:
+        msg = f"{exc} From the command line: --parameter-set NAME."
+        raise typer.BadParameter(msg) from exc

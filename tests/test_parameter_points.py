@@ -24,9 +24,19 @@ class TestParameterPoint:
         """Vector parameters are a build argument (Workspace.model(vectorize=...)), not part of HS3."""
         assert "kind" not in ParameterPoint.model_fields
 
+    @pytest.mark.parametrize("extra", ["kind", "min"])
+    def test_unknown_key_raises(self, extra):
+        """HS3 defines name, value and const; a leftover key is an error, not ignored."""
+        with pytest.raises(ValidationError, match=extra):
+            ParameterPoint(name="mu", value=1.0, **{extra: 0.0})
+
 
 class TestParameterSet:
     """Tests for the ParameterSet class."""
+
+    def test_unknown_key_raises(self):
+        with pytest.raises(ValidationError, match="kind"):
+            ParameterSet(name="init", parameters=[], kind="vector")
 
     def test_parameter_set_creation(self):
         """Test basic ParameterSet creation."""

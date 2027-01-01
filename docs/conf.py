@@ -127,6 +127,9 @@ nitpick_ignore = [
     ("py:class", "pydantic.root_model.RootModelRootType"),
     # The type variable of NamedCollection, whose root type is list[T].
     ("py:obj", "pyhs3.collections.T"),
+    # The type of Model's private _dependency_graph keyword; pyhs3.networks
+    # is not part of the documented API.
+    ("py:class", "pyhs3.networks.DependencyGraph"),
 ]
 
 nitpick_ignore_regex = [

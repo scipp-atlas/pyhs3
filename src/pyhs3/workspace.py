@@ -57,7 +57,7 @@ from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata, declared_hs3_version
 from pyhs3.model import Model
 from pyhs3.model.core import DEFAULT_MODE
-from pyhs3.networks import build_dependency_graph
+from pyhs3.networks import DependencyGraph, build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
 from pyhs3.typing.annotations import ref_name
@@ -1099,10 +1099,15 @@ class Workspace(BaseModel):
         if not self.likelihoods:
             return {}
 
+        referenced_names = self._reference_walk()
         first = self.likelihoods[0]
-        observables = self._extract_observables(self._factor_likelihood(first))
+        observables = self._extract_observables(
+            self._factor_likelihood(first, referenced_names)
+        )
         for likelihood in self.likelihoods:
-            candidate = self._extract_observables(self._factor_likelihood(likelihood))
+            candidate = self._extract_observables(
+                self._factor_likelihood(likelihood, referenced_names)
+            )
             if candidate != observables:
                 msg = (
                     f"Cannot determine observables for a model built without a "
@@ -1142,22 +1147,21 @@ class Workspace(BaseModel):
                 observables[axis.name] = (axis.min, axis.max)
         return observables
 
-    def _likelihood_parameters(self, likelihood: Likelihood) -> set[str]:
-        """Names of the parameter nodes in the dependency closure of *likelihood*.
+    def _dependency_graph(self) -> DependencyGraph:
+        """The dependency graph of the workspace's functions and distributions.
 
         The walk covers the structural dependency graph only, so it needs no
-        expression to be built.
+        expression to be built. The workspace can be edited in place, so an
+        operation builds its own graph and does not keep it.
         """
         # The walk creates the entities' cached constant tensors, which the
         # model's graph reuses; like that graph (see Model), they carry no
         # creation tracebacks.
         with config.change_flags(traceback__limit=0):
-            graph = build_dependency_graph(
+            return build_dependency_graph(
                 self.functions or Functions(),
                 self.distributions or Distributions(),
             )
-        roots = [name for name in likelihood.distribution_names() if name in graph]
-        return graph.parameters_of(roots)
 
     @staticmethod
     def _named(collection: NamedCollection[T] | None, name: object) -> T | None:
@@ -1294,14 +1298,17 @@ class Workspace(BaseModel):
         return ProductDomain(name="default")
 
     def _analysis_context(
-        self, target: Analysis, parameter_set: str | None
+        self,
+        target: Analysis,
+        parameter_set: str | None,
+        graph: DependencyGraph,
+        likelihood_obj: Likelihood,
     ) -> ParameterContext:
         """The :class:`~pyhs3.parameter_context.ParameterContext` of an analysis.
 
-        See :meth:`parameter_context`.
+        See :meth:`parameter_context`.  ``graph`` is the workspace's dependency
+        graph and ``likelihood_obj`` the analysis's factored likelihood.
         """
-        # _resolve_foreign_keys guarantees both are resolved objects by construction.
-        likelihood_obj = self._factor_likelihood(cast(Likelihood, target.likelihood))
         analysis_domain = target.domain()
 
         if target.init:
@@ -1329,27 +1336,37 @@ class Workspace(BaseModel):
             parameters_of_interest=tuple(target.parameters_of_interest or ()),
         )
         observables = self._extract_observables(likelihood_obj)
+        # The three checks share one walk of the likelihood's dependencies.
+        parameters = graph.parameters_of(
+            name for name in likelihood_obj.distribution_names() if name in graph
+        )
         check_analysis_parameters(
             target,
             likelihood_obj,
             analysis_domain,
             parameterset,
-            self._likelihood_parameters(likelihood_obj),
+            parameters,
             observables,
             self.parameter_points or [],
         )
-        check_initial_values(
-            target,
-            likelihood_obj,
-            context,
-            self._likelihood_parameters(likelihood_obj),
-            observables,
-        )
-        check_parameters_of_interest(
-            target, likelihood_obj, self._likelihood_parameters(likelihood_obj)
-        )
+        check_initial_values(target, likelihood_obj, context, parameters, observables)
+        check_parameters_of_interest(target, likelihood_obj, parameters)
 
         return context
+
+    def _target_likelihood(
+        self, target: Analysis | Likelihood | None
+    ) -> Likelihood | None:
+        """The factored likelihood of a target resolved by :meth:`_select_target`; None for a domain."""
+        if target is None:
+            return None
+        # _resolve_foreign_keys guarantees an analysis's likelihood is a
+        # resolved object.
+        return self._factor_likelihood(
+            cast(Likelihood, target.likelihood)
+            if isinstance(target, Analysis)
+            else target
+        )
 
     def _target_context(
         self,
@@ -1357,10 +1374,21 @@ class Workspace(BaseModel):
         *,
         domain: str | None,
         parameter_set: str | None,
+        graph: DependencyGraph | None = None,
+        likelihood: Likelihood | None = None,
     ) -> ParameterContext:
-        """The context of a target resolved by :meth:`_select_target`."""
+        """The context of a target resolved by :meth:`_select_target`.
+
+        An analysis is checked against the dependency graph and its factored
+        likelihood (:meth:`_target_likelihood`): ``graph`` and ``likelihood``
+        when the calling operation has them, else built here.
+        """
         if isinstance(target, Analysis):
-            return self._analysis_context(target, parameter_set)
+            if graph is None:
+                graph = self._dependency_graph()
+            if likelihood is None:
+                likelihood = cast(Likelihood, self._target_likelihood(target))
+            return self._analysis_context(target, parameter_set, graph, likelihood)
         return ParameterContext(
             parameter_set=self._select_parameterset(parameter_set),
             domain=self._select_domain(domain),
@@ -1494,25 +1522,28 @@ class Workspace(BaseModel):
                 resolves the context the same way.  Also if ``vectorize``
                 names a ``const`` parameter, an observable, or a name that
                 is not a parameter of the model.
+            DuplicateEntityError: If an entry of the parameter point names a
+                function, distribution, modifier or constant.
         """
         target = self._select_target(
             name, analysis=analysis, likelihood=likelihood, domain=domain
         )
+        # One dependency graph and one factored likelihood serve the analysis
+        # checks and the model.
+        graph = self._dependency_graph()
+        likelihood_obj = self._target_likelihood(target)
         context = self._target_context(
-            target, domain=domain, parameter_set=parameter_set
+            target,
+            domain=domain,
+            parameter_set=parameter_set,
+            graph=graph,
+            likelihood=likelihood_obj,
         )
-        if target is None:
-            likelihood_obj = None
-            observables = self._compute_observables()
-        else:
-            # _resolve_foreign_keys guarantees an analysis's likelihood is a
-            # resolved object.
-            likelihood_obj = self._factor_likelihood(
-                cast(Likelihood, target.likelihood)
-                if isinstance(target, Analysis)
-                else target
-            )
-            observables = self._extract_observables(likelihood_obj)
+        observables = (
+            self._compute_observables()
+            if likelihood_obj is None
+            else self._extract_observables(likelihood_obj)
+        )
         return Model(
             context=context,
             distributions=self.distributions or Distributions(),
@@ -1528,6 +1559,7 @@ class Workspace(BaseModel):
                 if isinstance(target, Analysis)
                 else None
             ),
+            _dependency_graph=graph,
         )
 
     @staticmethod

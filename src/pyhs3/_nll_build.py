@@ -2,7 +2,7 @@
 Build, cache and load the compiled functions of :mod:`pyhs3.compiled`.
 
 :func:`~pyhs3.compiled.compile_nll` compiles the likelihood with one of two
-builders: :class:`CBuilder`, through a PyTensor mode (the C backend's, or the LLVM
+builders, each a :class:`FunctionBuilder`: :class:`CBuilder`, through a PyTensor mode (the C backend's, or the LLVM
 backend's), or :class:`JaxBuilder`, by transpiling to JAX.  Each writes its
 compiled function to the on-disk cache and loads it back on a later call
 (:func:`load_or_build`), except a function of the LLVM backend, which cannot
@@ -18,10 +18,11 @@ from __future__ import annotations
 import logging
 import pickle
 import tempfile
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, cast
+from typing import IO, TYPE_CHECKING, Any, ClassVar, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -78,9 +79,7 @@ def nll_cxxflags(cxxflags: str) -> str:
     return f"{cxxflags} -O1".strip()
 
 
-def load_or_build(
-    builder: CBuilder | JaxBuilder, path: Path | None
-) -> tuple[EvalFn, bool]:
+def load_or_build(builder: FunctionBuilder, path: Path | None) -> tuple[EvalFn, bool]:
     """Load the compiled function from ``path``, or build it and write it there.
 
     Returns the function and whether it was loaded.  Without a ``path``
@@ -134,7 +133,30 @@ def publish(path: Path, write: Callable[[IO[bytes]], None]) -> None:
     tmp.replace(path)
 
 
-class CBuilder:
+class FunctionBuilder(ABC):
+    """Builds one compiled function, and writes it to and loads it from the on-disk cache.
+
+    :func:`load_or_build` drives a builder: it calls :meth:`build` on a cache
+    miss and then :meth:`dump`, or :meth:`load` on a cache hit.
+    """
+
+    #: File extension of the builder's cache entries.
+    suffix: ClassVar[str]
+
+    @abstractmethod
+    def build(self) -> EvalFn:
+        """Compile the graph and return the compiled function."""
+
+    @abstractmethod
+    def dump(self, sink: IO[bytes]) -> None:
+        """Write the function :meth:`build` returned to ``sink``."""
+
+    @abstractmethod
+    def load(self, data: bytes) -> EvalFn:
+        """Load a compiled function from the cache entry bytes ``data``."""
+
+
+class CBuilder(FunctionBuilder):
     """Compile with a PyTensor mode; cache entries are pickled functions.
 
     The mode is the C backend's, or the LLVM backend's, whose functions are
@@ -216,7 +238,7 @@ class CBuilder:
             return cast(EvalFn, pickle.loads(data))
 
 
-class JaxBuilder:
+class JaxBuilder(FunctionBuilder):
     """Transpile to JAX and compile with XLA; cache entries are ``jax.export`` modules.
 
     The transpiled function is exported (``jax.export``) and compiled ahead

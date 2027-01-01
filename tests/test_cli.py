@@ -23,8 +23,12 @@ from scipy.stats import poisson, truncnorm
 from typer.testing import CliRunner
 
 from pyhs3.cli import app
-from pyhs3.cli._shared import _stdin_is_tty, read_spec, stdout_is_interactive
-from pyhs3.cli.infer import _select_target
+from pyhs3.cli._shared import (
+    _stdin_is_tty,
+    read_spec,
+    select_target,
+    stdout_is_interactive,
+)
 from pyhs3.cli.spec import _render_table
 from pyhs3.hifa import from_hifa
 from pyhs3.model import Model
@@ -894,13 +898,13 @@ def test_nll_no_targets_available(tmp_path):
     assert "no analyses or likelihoods" in result.output
 
 
-def test_select_target_no_analyses_or_likelihoods():
+def testselect_target_no_analyses_or_likelihoods():
     """Direct unit test: a workspace with no distributions/likelihoods/analyses
-    at all is still a legal (if useless) Workspace; _select_target must still
+    at all is still a legal (if useless) Workspace; select_target must still
     report a clean error rather than crash."""
     ws = Workspace(metadata={"hs3_version": "0.3"})
     with pytest.raises(typer.BadParameter, match="no analyses or likelihoods"):
-        _select_target(ws, None)
+        select_target(ws, None)
 
 
 def test_nll_missing_free_parameter_value(tmp_path):
@@ -1568,6 +1572,15 @@ def test_convert_to_pyhf_invalid_hs3_workspace(bad_workspace):
     assert result.exit_code == 2
     assert "does_not_exist" in result.stderr
     assert "Traceback" not in result.output
+
+
+def test_top_level_help_describes_every_command():
+    """The description above the command list names every command."""
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    description = result.output.split("Options")[0]
+    for command in ("validate", "inspect", "NLL", "graph", "plot", "convert"):
+        assert command in description
 
 
 def test_convert_without_direction_shows_help():

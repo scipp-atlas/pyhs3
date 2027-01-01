@@ -1,13 +1,17 @@
 """
-pyhf's parameter defaults and the naming of per-bin parameters.
+pyhf's parameter defaults, its constraint conventions and the naming of per-bin parameters.
 
 Both directions of the pyhf <-> HS3 conversion use these.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
+
+import numpy as np
+import numpy.typing as npt
 
 # The HS3 distribution of pyhf channel ``c`` is ``model_c``.
 _CHANNEL_PREFIX = "model_"
@@ -38,6 +42,11 @@ class _ParameterDefaults:
     per_bin: bool = False
 
 
+# Relative tolerance for constraint values (auxdata, factors, sigmas) that
+# pyhf derives from the sample data, which a writer may have rounded.
+_DERIVED_RTOL = 1e-9
+
+
 _NORMFACTOR_DEFAULTS = _ParameterDefaults(init=1.0, bounds=(0.0, 10.0), constraint=None)
 _NORMAL_DEFAULTS = _ParameterDefaults(init=0.0, bounds=(-5.0, 5.0), constraint="Gauss")
 _DEFAULTS: dict[str, _ParameterDefaults] = {
@@ -63,3 +72,74 @@ def _bin_names(name: str, start: int, nbins: int) -> list[str]:
     ROOT rejects pyhf's ``name[i]`` as an object name.
     """
     return [f"{name}_bin_{i}" for i in range(start, start + nbins)]
+
+
+def _check_same_defaults(name: str, first_type: str, modifier_type: str) -> None:
+    """Check that two modifier types sharing parameter ``name`` have the same pyhf defaults.
+
+    pyhf correlates modifiers by name and raises ``InvalidNameReuse`` for a
+    name shared by modifier types whose parameters have different defaults.
+
+    Raises:
+        ValueError: If the defaults of the two modifier types differ.
+    """
+    if _DEFAULTS[first_type] != _DEFAULTS[modifier_type]:
+        names = " and ".join(sorted({first_type, modifier_type}))
+        msg = (
+            f"Parameter '{name}' is used by modifier types with different "
+            f"pyhf defaults: {names}"
+        )
+        raise ValueError(msg)
+
+
+def _staterror_widths(
+    nominals: npt.ArrayLike, deltas: npt.ArrayLike
+) -> npt.NDArray[np.float64]:
+    """pyhf's relative Gauss width of each bin of a ``staterror``.
+
+    Per bin, the width is sqrt(sum delta**2) / sum nu over the samples
+    carrying the staterror, the same as pyhs3's Barlow-Beeston lite. A bin
+    with no positive summed yield gets width 0, which pyhf leaves
+    unconstrained.
+
+    Args:
+        nominals: Shape (samples, nbins): each carrying sample's yields nu.
+        deltas: Shape (samples, nbins): each carrying sample's absolute
+            uncertainties delta.
+
+    Returns:
+        Shape (nbins,): the width of each bin, 0 for an unconstrained bin.
+    """
+    # Shape (samples, nbins) -> (nbins,).
+    nominal = np.sum(np.asarray(nominals, dtype=np.float64), axis=0)
+    delta = np.sqrt(np.sum(np.square(np.asarray(deltas, dtype=np.float64)), axis=0))
+    return np.divide(delta, nominal, out=np.zeros_like(delta), where=nominal > 0)
+
+
+def _shapesys_taus(
+    nominal: npt.NDArray[np.float64], delta: npt.NDArray[np.float64]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+    """pyhf's Poisson factor tau = (nu / delta)**2 of each bin of a ``shapesys``.
+
+    A bin with no positive yield or no positive uncertainty has no tau; pyhf
+    fixes it with tau = 1.
+
+    Args:
+        nominal: Shape (nbins,): the sample's yields nu.
+        delta: Shape (nbins,): the sample's absolute uncertainties delta.
+
+    Returns:
+        Two arrays of shape (nbins,): tau (1 for a bin without one) and
+        whether the bin has a tau.
+    """
+    valid = (nominal > 0) & (delta > 0)
+    tau = np.divide(nominal**2, delta**2, out=np.ones_like(nominal), where=valid)
+    return tau, valid
+
+
+def _shapesys_uncertainty(nominal: float, tau: float) -> float:
+    """The absolute uncertainty delta = nu / sqrt(tau) whose tau pyhf derives as ``tau``.
+
+    Inverts :func:`_shapesys_taus` for one bin of yield ``nominal``.
+    """
+    return nominal / math.sqrt(tau)

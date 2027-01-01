@@ -60,7 +60,26 @@ class WorkspaceValidationError(HS3Exception):
     """
 
 
-class UnlistedParameterError(WorkspaceValidationError):
+class AnalysisParameterError(WorkspaceValidationError):
+    """
+    Base for errors that name parameters an analysis must fix before its model builds.
+
+    Attributes:
+        parameters: The offending parameter names, sorted.
+    """
+
+    def __init__(self, message: str, parameters: list[str]) -> None:
+        """Store the message and the names a caller needs to fix the analysis.
+
+        Args:
+            message: Human-readable description of the violation.
+            parameters: The offending parameter names, sorted.
+        """
+        super().__init__(message)
+        self.parameters = parameters
+
+
+class UnlistedParameterError(AnalysisParameterError):
     """
     Raised when an analysis violates HS3 section 2.7.
 
@@ -88,28 +107,8 @@ class UnlistedParameterError(WorkspaceValidationError):
             const_parameter_sets: Parameter points in which every parameter
                 outside the analysis domains and data is ``const``.
         """
-        super().__init__(message)
-        self.parameters = parameters
+        super().__init__(message, parameters)
         self.const_parameter_sets = const_parameter_sets
-
-
-class AnalysisParameterError(WorkspaceValidationError):
-    """
-    Base for errors that name parameters an analysis must fix before its model builds.
-
-    Attributes:
-        parameters: The offending parameter names, sorted.
-    """
-
-    def __init__(self, message: str, parameters: list[str]) -> None:
-        """Store the message and the names a caller needs to fix the analysis.
-
-        Args:
-            message: Human-readable description of the violation.
-            parameters: The offending parameter names, sorted.
-        """
-        super().__init__(message)
-        self.parameters = parameters
 
 
 class MissingInitialValueError(AnalysisParameterError):

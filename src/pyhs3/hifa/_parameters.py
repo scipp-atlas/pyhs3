@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pyhs3.hifa._defaults import _DEFAULTS
+from pyhs3.hifa._defaults import _DEFAULTS, _check_same_defaults
 
 # The HS3 names of pyhf's per-bin parameter ``name[i]``, tried in order:
 # ``name_bin_i`` (from_hifa's), ``name_bin<i>`` and ``name_i`` (ROOT's). The
@@ -152,13 +152,7 @@ class _Registry:
 
     def _parameter(self, modifier_type: str, name: str) -> _PyhfParameter:
         parameter = self.parameters.setdefault(name, _PyhfParameter(modifier_type))
-        if _DEFAULTS[parameter.modifier_type] != _DEFAULTS[modifier_type]:
-            names = " and ".join(sorted({parameter.modifier_type, modifier_type}))
-            msg = (
-                f"Parameter '{name}' is used by modifier types with different "
-                f"pyhf defaults: {names}"
-            )
-            raise ValueError(msg)
+        _check_same_defaults(name, parameter.modifier_type, modifier_type)
         return parameter
 
     def add_scalar(self, modifier_type: str, name: str) -> str:

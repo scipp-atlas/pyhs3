@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # PyTensor mode a :class:`Model` uses unless built with another one.
-_DEFAULT_MODE = "CVM"
+DEFAULT_MODE = "CVM"
 
 
 class Model(DistributionEvaluator):
@@ -91,7 +91,7 @@ class Model(DistributionEvaluator):
         distributions: Distributions,
         functions: Functions,
         progress: bool = True,
-        mode: str = _DEFAULT_MODE,
+        mode: str = DEFAULT_MODE,
         observables: dict[str, tuple[float, float]] | None = None,
         likelihood: Likelihood | None = None,
         normalization_ranges: dict[str, tuple[float, float]] | None = None,
@@ -488,7 +488,7 @@ class Model(DistributionEvaluator):
             ImportError: If ``backend="jax"`` and JAX is not installed, or
                 ``backend="llvm"`` and PyTensor's LLVM backend is not.
         """
-        if mode is None and backend == "c" and not fuse and self.mode != _DEFAULT_MODE:
+        if mode is None and backend == "c" and not fuse and self.mode != DEFAULT_MODE:
             mode = self.mode
         log_prob = self.log_prob
         inputs = nll_inputs(log_prob, self.data, self.context, dict(fixed or {}))

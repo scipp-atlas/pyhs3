@@ -53,6 +53,7 @@ from pyhs3.identifiers import check_identifier
 from pyhs3.likelihoods import Likelihood, Likelihoods
 from pyhs3.metadata import Metadata, declared_hs3_version
 from pyhs3.model import Model
+from pyhs3.model.core import DEFAULT_MODE
 from pyhs3.networks import build_dependency_graph
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoints, ParameterSet
@@ -1559,7 +1560,7 @@ class Workspace(BaseModel):
         domain: str | None = None,
         parameter_set: str | None = None,
         progress: bool = True,
-        mode: str = "CVM",
+        mode: str = DEFAULT_MODE,
         batch_distributions: bool = True,
         vectorize: Iterable[str] = (),
     ) -> Model:

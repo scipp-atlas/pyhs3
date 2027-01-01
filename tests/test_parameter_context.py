@@ -13,7 +13,11 @@ from scipy import stats
 
 from pyhs3 import Workspace
 from pyhs3.domains import Domain, ProductDomain
-from pyhs3.exceptions import MissingInitialValueError, UnlistedParameterError
+from pyhs3.exceptions import (
+    AnalysisParameterError,
+    MissingInitialValueError,
+    UnlistedParameterError,
+)
 from pyhs3.parameter_context import ParameterContext
 from pyhs3.parameter_points import ParameterPoint, ParameterSet
 
@@ -309,6 +313,14 @@ class TestWorkspaceParameterContextAnalysis:
         with pytest.raises(UnlistedParameterError, match=r"section 2\.7") as excinfo:
             ws.parameter_context("A")
         assert excinfo.value.parameters == ["mu"]
+
+    def test_unlisted_parameter_error_is_an_analysis_parameter_error(self):
+        """A caller catching AnalysisParameterError also catches a section 2.7 violation."""
+        err = UnlistedParameterError("message", ["mu"], ["fixed"])
+        assert isinstance(err, AnalysisParameterError)
+        assert err.parameters == ["mu"]
+        assert err.const_parameter_sets == ["fixed"]
+        assert str(err) == "message"
 
     def test_section_2_7_checks_override(self):
         """The override replaces init as the referenced parameter point."""

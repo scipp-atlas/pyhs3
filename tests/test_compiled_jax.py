@@ -390,7 +390,7 @@ class TestJaxAuxdata:
                 np.testing.assert_allclose(grad, c_nll.grad(x, data=data), rtol=1e-10)
                 np.testing.assert_allclose(
                     jax_nll.hessian(x, data=data),
-                    c_nll.hessian(x, data=data),
+                    c_nll.hessian(x, data=data, method="autodiff"),
                     rtol=1e-9,
                     atol=1e-12,
                 )
@@ -431,7 +431,9 @@ class TestJaxHessian:
         assert hessian.shape == (2, 2)
         assert hessian.dtype == np.float64
         np.testing.assert_array_equal(hessian, hessian.T)
-        np.testing.assert_allclose(hessian, c_nll.hessian(x), rtol=1e-10)
+        np.testing.assert_allclose(
+            hessian, c_nll.hessian(x, method="autodiff"), rtol=1e-10
+        )
 
     def test_binned_model_with_swapped_data(self, binned):
         model, X = binned
@@ -442,7 +444,7 @@ class TestJaxHessian:
             for data in (None, _SWAPPED):
                 np.testing.assert_allclose(
                     jax_nll.hessian(x, data=data),
-                    c_nll.hessian(x, data=data),
+                    c_nll.hessian(x, data=data, method="autodiff"),
                     rtol=1e-10,
                     atol=1e-12,
                 )
@@ -451,13 +453,17 @@ class TestJaxHessian:
         c_nll = model.compile_nll(fixed={"mu": 0.7})
         jax_nll = model.compile_nll(backend="jax", fixed={"mu": 0.7})
         x = np.array([1.4])
-        np.testing.assert_allclose(jax_nll.hessian(x), c_nll.hessian(x), rtol=1e-10)
+        np.testing.assert_allclose(
+            jax_nll.hessian(x), c_nll.hessian(x, method="autodiff"), rtol=1e-10
+        )
 
     def test_without_gradient(self, model):
         nll = model.compile_nll(backend="jax", gradient=False)
         x = nll.to_vector({"mu": 0.7, "sigma": 1.4})
         np.testing.assert_allclose(
-            nll.hessian(x), model.compile_nll().hessian(x), rtol=1e-10
+            nll.hessian(x),
+            model.compile_nll().hessian(x, method="autodiff"),
+            rtol=1e-10,
         )
 
     def test_no_free_parameters(self):
@@ -468,6 +474,20 @@ class TestJaxHessian:
 
         assert nll.hessian(np.array([])).shape == (0, 0)
 
+    def test_default_method_is_autodiff(self, model):
+        assert model.compile_nll(backend="jax").hessian_method == "autodiff"
+
+    def test_batched_gradient_differences_match_autodiff(self, model, batch):
+        X, _ = batch
+        nll = model.compile_nll(backend="jax", batched=True)
+
+        hessians = nll.hessian(X, method="gradient-differences")
+
+        assert hessians.shape == (3, 2, 2)
+        np.testing.assert_allclose(
+            hessians, nll.hessian(X, method="autodiff"), rtol=1e-6
+        )
+
     def test_batched_rows_match_the_one_point_function(self, model, batch):
         X, one = batch
         nll = model.compile_nll(backend="jax", batched=True)
@@ -477,7 +497,9 @@ class TestJaxHessian:
         assert hessians.shape == (3, 2, 2)
         np.testing.assert_array_equal(hessians, np.swapaxes(hessians, 1, 2))
         for row, hessian in zip(X, hessians, strict=True):
-            np.testing.assert_allclose(hessian, one.hessian(row), rtol=1e-10)
+            np.testing.assert_allclose(
+                hessian, one.hessian(row, method="autodiff"), rtol=1e-10
+            )
 
     def test_batched_rows_share_the_data(self, binned):
         model, X = binned
@@ -489,7 +511,10 @@ class TestJaxHessian:
         assert hessians.shape == (2, X.shape[1], X.shape[1])
         for row, hessian in zip(X, hessians, strict=True):
             np.testing.assert_allclose(
-                hessian, one.hessian(row, data=_SWAPPED), rtol=1e-10, atol=1e-12
+                hessian,
+                one.hessian(row, data=_SWAPPED, method="autodiff"),
+                rtol=1e-10,
+                atol=1e-12,
             )
 
     @pytest.mark.parametrize("batched", [False, True])
@@ -604,4 +629,6 @@ class TestJaxHistFactoryKernel:
             np.testing.assert_allclose(grad, c_nll.grad(x), rtol=1e-10, atol=1e-12)
         hessian = jax_nll.hessian(x0)
         assert np.all(np.isfinite(hessian))
-        np.testing.assert_allclose(hessian, c_nll.hessian(x0), rtol=1e-9, atol=1e-10)
+        np.testing.assert_allclose(
+            hessian, c_nll.hessian(x0, method="autodiff"), rtol=1e-9, atol=1e-10
+        )

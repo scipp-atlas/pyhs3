@@ -379,9 +379,11 @@ class Model(DistributionEvaluator):
         bounds of each parameter, ready for SciPy or iminuit, and the
         positions of the analysis parameters of interest
         (:attr:`~pyhs3.compiled.CompiledNLL.poi_indices`).  Its Hessian
-        (:meth:`~pyhs3.compiled.CompiledNLL.hessian`) is compiled at the
-        first call, with the same backend, mode and cache.  The C backend
-        compiles them with ``-O1`` unless PyTensor's ``gcc__cxxflags``
+        (:meth:`~pyhs3.compiled.CompiledNLL.hessian`) comes from
+        differences of the gradient on the C and LLVM backends and from
+        automatic differentiation on JAX; the autodiff Hessian is compiled
+        at its first call, with the same backend, mode and cache.  The C
+        backend compiles them with ``-O1`` unless PyTensor's ``gcc__cxxflags``
         already sets an optimization level; see
         :func:`~pyhs3.compiled.nll_cxxflags`.
 

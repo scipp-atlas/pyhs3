@@ -205,10 +205,26 @@ square roots of its diagonal are their uncertainties:
     >>> {name: round(float(errors[name]), 3) for name in ("mu", "sigma")}
     {'mu': 0.43, 'sigma': 0.304}
 
-The Hessian is compiled at the first ``hessian`` call, so a fit that never asks
-for it does not pay for its compile. It takes the same ``data`` argument as
-``value`` (see `Fit other datasets without recompiling`_), and with
-``batched=True`` it returns one ``(P, P)`` matrix per row, shape ``(K, P, P)``.
+On the C and LLVM backends, ``hessian`` takes central differences of the
+gradient, ``2P`` gradient evaluations per call with nothing new to compile. On
+a workspace with hundreds of parameters, compiling the symbolic Hessian on
+these backends can take far longer than the fit. With JAX, ``hessian``
+differentiates the NLL twice, which XLA compiles quickly, and later calls are
+one evaluation each. Pass ``method="autodiff"`` or
+``method="gradient-differences"`` to choose; ``nll.hessian_method`` holds the
+default, and :meth:`~pyhs3.compiled.CompiledNLL.hessian` describes both:
+
+.. doctest:: minimize-nll
+
+    >>> nll.hessian_method
+    'gradient-differences'
+    >>> exact = nll.hessian(result.x, method="autodiff")  # compiled at this call
+    >>> bool(np.allclose(nll.hessian(result.x), exact, rtol=1e-6))
+    True
+
+``hessian`` takes the same ``data`` argument as ``value`` (see `Fit other
+datasets without recompiling`_), and with ``batched=True`` it returns one
+``(P, P)`` matrix per row, shape ``(K, P, P)``.
 The inverse is a covariance estimate only where the best fit lies inside the
 bounds; at a bound, the curvature there does not describe the uncertainty.
 
@@ -548,9 +564,10 @@ compiler can stop with:
 
 The gradient of a parameter that many terms depend on sums all their
 contributions in one operation, and the C code PyTensor generates for a very
-wide sum nests deeper than Apple clang's default limit. ``nll.hessian`` joins
-one column per free parameter in one operation, so with many free parameters
-its first call can stop with the same error. Raise the limit before
+wide sum nests deeper than Apple clang's default limit.
+``nll.hessian(x, method="autodiff")`` joins one column per free parameter in
+one operation, so with many free parameters its first call can stop with the
+same error. Raise the limit before
 the first compile, either in the environment:
 
 .. code-block:: bash

@@ -129,6 +129,25 @@ gradient instead of finite differences:
     )
     best_fit = nll.to_dict(result.x)
 
+L-BFGS-B approximates the curvature of the NLL from the last ``maxcor``
+gradient differences, 10 by default. A workspace with hundreds of parameters
+and strongly correlated normalization factors has more curvature than 10
+differences capture, and the fit then stops at SciPy's iteration limit
+(``result.status == 1``) without converging. Raise ``maxcor``, or minimize
+with iminuit instead (see `Minimize with iminuit`_), whose MIGRAD keeps the
+full approximate Hessian:
+
+.. code-block:: python
+
+    result = minimize(
+        nll.value_and_grad,
+        nll.initial,
+        jac=True,
+        bounds=nll.bounds,
+        method="L-BFGS-B",
+        options={"maxcor": 100, "maxiter": 50_000},
+    )
+
 Check the result
 ----------------
 

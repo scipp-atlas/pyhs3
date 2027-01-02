@@ -273,21 +273,6 @@ class NormSysModifier(InterpolatedModifier):
     type: Literal["normsys"] = "normsys"
     application: Literal["multiplicative"] = Field("multiplicative", exclude=True)
     data: NormSysData
-    _nominal_factor: TensorVar = PrivateAttr()
-    _hi_factor_tensor: TensorVar = PrivateAttr()
-    _lo_factor_tensor: TensorVar = PrivateAttr()
-
-    def model_post_init(self, __context: Any, /) -> None:
-        """Initialize computed collections after Pydantic validation."""
-        # Built without creation tracebacks, like the rest of the model's
-        # graph (see pyhs3.model.Model.__init__).
-        with config.change_flags(traceback__limit=0):
-            self._nominal_factor = pt.constant(1.0)
-            # PyTensor infers float32 for a float that float32 represents exactly
-            # (0.5, 1.5); the interpolation coefficients are built from these
-            # constants alone, so they must be float64 to keep float64 precision.
-            self._hi_factor_tensor = pt.constant(self.data.hi, dtype="float64")
-            self._lo_factor_tensor = pt.constant(self.data.lo, dtype="float64")
 
     def expression(self, context: Context) -> TensorVar:
         """Return multiplicative factor for normsys.
@@ -296,16 +281,24 @@ class NormSysModifier(InterpolatedModifier):
         :math:`I` for an interpolation of type ``mult`` and :math:`1 + I` for
         type ``add``.
         """
+        # The constants are built here, where only the per-entry path needs
+        # them, and not at validation: a workspace can hold tens of thousands
+        # of normsys modifiers, and a model deep-copies the channels it joins
+        # into one kernel (see pyhs3.model.graph). Built without creation
+        # tracebacks, like the rest of the model's graph (see
+        # pyhs3.model.Model.__init__).
+        with config.change_flags(traceback__limit=0):
+            nominal_factor = pt.constant(1.0)
+            # PyTensor infers float32 for a float that float32 represents exactly
+            # (0.5, 1.5); the interpolation coefficients are built from these
+            # constants alone, so they must be float64 to keep float64 precision.
+            hi_factor = pt.constant(self.data.hi, dtype="float64")
+            lo_factor = pt.constant(self.data.lo, dtype="float64")
         alpha = context[self.parameter]
         interpolation = self.effective_interpolation
-        response = interpolation.response(
-            alpha,
-            self._nominal_factor,
-            self._hi_factor_tensor,
-            self._lo_factor_tensor,
-        )
+        response = interpolation.response(alpha, nominal_factor, hi_factor, lo_factor)
         if interpolation.is_additive:
-            return cast("TensorVar", self._nominal_factor + response)
+            return cast("TensorVar", nominal_factor + response)
         return response
 
     def apply(self, context: Context, rates: TensorVar) -> TensorVar:

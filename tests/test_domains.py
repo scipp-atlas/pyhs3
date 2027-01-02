@@ -237,6 +237,30 @@ class TestProductDomain:
         assert domain.get("nonexistent") == (None, None)
         assert domain.get("nonexistent", (0.0, 10.0)) == (0.0, 10.0)
 
+    def test_product_domain_get_does_not_build_bounds(self, monkeypatch):
+        """get() looks up one axis instead of building bounds for every axis.
+
+        Model building calls get() once per parameter, so building the whole
+        bounds dict on each call makes the build quadratic in the number of
+        axes.
+        """
+        domain = ProductDomain(
+            name="test",
+            axes=[
+                DomainCoordinateAxis(name="param1", min=0.0, max=1.0),
+                FixedAxis(name="param2", value=1.0),
+            ],
+        )
+
+        def fail(_self):
+            msg = "get() built the bounds of every axis"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(ProductDomain, "bounds", property(fail))
+        assert domain.get("param1") == (0.0, 1.0)
+        assert domain.get("param2") == (None, None)
+        assert domain.get("nonexistent", (0.0, 10.0)) == (0.0, 10.0)
+
     def test_product_domain_getitem_method(self):
         """Test ProductDomain.__getitem__ method."""
         domain = ProductDomain(

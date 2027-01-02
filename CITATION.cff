@@ -23,9 +23,9 @@ authors:
     given-names: "Daryna"
     affiliation: "Ukrainian Catholic University"
 license: Apache-2.0
-version: "0.6.2"
-repository-code: "https://github.com/scipp-atlas/pyhs3/releases/tag/v0.6.2"
-url: "https://pyhs3.readthedocs.io/en/v0.6.2/"
+version: "0.6.3"
+repository-code: "https://github.com/scipp-atlas/pyhs3/releases/tag/v0.6.3"
+url: "https://pyhs3.readthedocs.io/en/v0.6.3/"
 keywords:
   - HS3
   - HEP

@@ -14,6 +14,7 @@ import pytensor.tensor as pt
 import pytest
 from pydantic import ValidationError
 from pytensor import function as pytensor_function
+from pytensor.graph.basic import Variable
 
 from pyhs3.context import Context
 from pyhs3.distributions.histfactory.interpolations import Interpolation
@@ -115,6 +116,37 @@ class TestNormSysModifier:
             interpolator(pyhf.tensorlib.astensor([[alpha]]))
         )[0][0][0][0]
         np.testing.assert_allclose(factor, expected, rtol=1e-14)
+
+    def test_normsys_holds_no_pytensor_variables(self):
+        """A validated normsys holds only its data, no PyTensor graph.
+
+        A workspace can hold tens of thousands of normsys modifiers, and a
+        model deep-copies every HistFactory channel it joins into one kernel:
+        PyTensor constants built at validation make both the load and the
+        copy pay for graph objects that only the per-entry path reads.
+        """
+        modifier = NormSysModifier(
+            name="lumi",
+            parameters=["alpha_lumi"],
+            data=NormSysData(hi=1.1, lo=0.9),
+            interpolation=CODE1,
+        )
+        assert not any(
+            isinstance(value, Variable)
+            for value in (modifier.__pydantic_private__ or {}).values()
+        )
+
+    def test_normsys_expression_reads_the_current_data(self):
+        """expression() uses hi/lo as they are when it is built, not at validation."""
+        modifier = NormSysModifier(
+            name="lumi",
+            parameters=["alpha_lumi"],
+            data=NormSysData(hi=1.1, lo=0.9),
+            interpolation=CODE1,
+        )
+        modifier.data.hi = 1.3
+        context = Context({"alpha_lumi": pt.constant(1.0)})
+        assert modifier.expression(context).eval() == pytest.approx(1.3, rel=1e-14)
 
     def test_normsys_apply_positive_alpha(self):
         """Test applying normsys modifier with positive alpha."""

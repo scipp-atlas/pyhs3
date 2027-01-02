@@ -453,12 +453,21 @@ def _constraint_terms(
     # Stack the existing log densities by type. The rewrite below can
     # then batch common operations all the way to their scalar inputs.
     stacks: dict[type[Distribution], list[TensorVar]] = {}
+    # id() of each global observable auxdata_terms holds, so that finding
+    # whether an earlier term holds one is not a scan of every term.
+    claimed: set[int] = {id(term.observable) for term in auxdata_terms.values()}
     for aux in likelihood.aux_distributions or []:
         name = ref_name(aux)
         dist = distributions[name]
         term = log_distributions[name]
         register_auxdata_term(
-            auxdata_terms, unsampleable_auxdata_terms, name, dist, context, term
+            auxdata_terms,
+            unsampleable_auxdata_terms,
+            claimed,
+            name,
+            dist,
+            context,
+            term,
         )
         if dist.stackable(context):
             stacks.setdefault(type(dist), []).append(term)
@@ -472,6 +481,7 @@ def _constraint_terms(
 def register_auxdata_term(
     auxdata_terms: dict[str, AuxdataTerm],
     unsampleable_auxdata_terms: dict[str, str],
+    claimed: set[int],
     name: str,
     dist: Distribution,
     context: Context,
@@ -484,7 +494,9 @@ def register_auxdata_term(
     that is a constant ``log_term`` depends on; for a Gaussian written as
     Gauss(alpha | nom_alpha, sigma), as ROOT does, that is its ``mean``.
     A term without one, or whose observable an earlier term already
-    holds, is recorded as unsampleable.
+    holds, is recorded as unsampleable.  ``claimed`` holds the ``id()`` of
+    the observable of every term in ``auxdata_terms``, and is updated with
+    it.
     """
     if isinstance(dist, SampleableDistribution):
         graph = set(ancestors([log_term]))
@@ -492,8 +504,11 @@ def register_auxdata_term(
             tensor = dist.field_tensor(context, field_name)
             if not isinstance(tensor, TensorConstant) or tensor not in graph:
                 continue
-            if any(term.observable is tensor for term in auxdata_terms.values()):
+            # By identity: TensorConstant compares equal by value, and two
+            # constraints may have equal global observables of their own.
+            if id(tensor) in claimed:
                 break
             auxdata_terms[name] = AuxdataTerm(dist, context, field_name, tensor)
+            claimed.add(id(tensor))
             return
     unsampleable_auxdata_terms[name] = type(dist).__name__

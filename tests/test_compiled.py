@@ -248,7 +248,7 @@ class TestCompilerOptimization:
     def test_compile_cache_load_and_hessian_use_o1(self, flags_seen, tmp_path):
         ws = _workspace()
         nll = ws.model("A", progress=False).compile_nll(cache=tmp_path)
-        nll.hessian(nll.initial)
+        nll.hessian(nll.initial, method="autodiff")
         ws.model("A", progress=False).compile_nll(cache=tmp_path)
         assert len(flags_seen) == 3
         assert all(flags.split()[-1] == "-O1" for flags in flags_seen)
@@ -682,13 +682,15 @@ class TestCompiledNLLHessian:
         assert np.isfinite(nll.value(nll.initial))
 
         with pytest.raises(AssertionError, match="Hessian built"):
-            nll.hessian(nll.initial)
+            nll.hessian(nll.initial, method="autodiff")
 
     def test_without_gradient(self, model):
         nll = model.compile_nll(gradient=False)
         x = nll.to_vector({"mu": 0.7, "sigma": 1.4})
         np.testing.assert_allclose(
-            nll.hessian(x), model.compile_nll().hessian(x), rtol=1e-12
+            nll.hessian(x),
+            model.compile_nll().hessian(x, method="autodiff"),
+            rtol=1e-12,
         )
 
     def test_is_not_served_stale(self, model):
@@ -708,7 +710,7 @@ class TestCompiledNLLHessian:
         """A second call at the same point returns the cached matrix as a copy."""
         nll = model.compile_nll()
         x = nll.to_vector({"mu": 0.7, "sigma": 1.4})
-        first = nll.hessian(x)
+        first = nll.hessian(x, method="autodiff")
 
         calls = []
         evaluate = nll._hessian_fn
@@ -719,7 +721,7 @@ class TestCompiledNLLHessian:
 
         nll._hessian_fn = counting
         first[0, 0] = np.nan  # the caller's copy, not the cache
-        second = nll.hessian(x)
+        second = nll.hessian(x, method="autodiff")
 
         assert calls == []
         assert np.isfinite(second).all()
@@ -731,7 +733,7 @@ class TestCompiledNLLHessian:
             ws.parameter_points["init"][name].const = True
         nll = ws.model("A", progress=False).compile_nll()
 
-        assert nll.hessian(np.array([])).shape == (0, 0)
+        assert nll.hessian(np.array([]), method="autodiff").shape == (0, 0)
 
     def test_wrong_length_vector_raises(self, model):
         nll = model.compile_nll()
@@ -754,14 +756,199 @@ class TestCompiledNLLHessian:
         ws = _workspace()
         first = ws.model("A", progress=False).compile_nll(cache=tmp_path)
         x = first.to_vector({"mu": 0.7, "sigma": 1.4})
-        expected = first.hessian(x)
+        expected = first.hessian(x, method="autodiff")
         assert len(list(tmp_path.glob("hessian-*"))) == 1
 
         second = ws.model("A", progress=False).compile_nll(cache=tmp_path)
         # A cache hit loads the Hessian instead of building it.
         monkeypatch.setattr(nll_build, "jacobian", None)
 
-        np.testing.assert_array_equal(second.hessian(x), expected)
+        np.testing.assert_array_equal(second.hessian(x, method="autodiff"), expected)
+
+
+def _python_nll(fn, bounds: list[tuple[float, float]], **kwargs) -> CompiledNLL:
+    """CompiledNLL of a Python ``fn(x) -> [value, grad]``, no PyTensor."""
+    names = [f"p{i}" for i in range(len(bounds))]
+    return CompiledNLL(
+        fn,
+        names,
+        np.zeros(len(names)),
+        bounds,
+        "float64",
+        has_gradient=True,
+        build_hessian=lambda: None,
+        hessian_method="gradient-differences",
+        **kwargs,
+    )
+
+
+def _quadratic_nll(
+    curvature: np.ndarray, bounds: list[tuple[float, float]], **kwargs
+) -> CompiledNLL:
+    """CompiledNLL of ``0.5 x^T A x`` with the analytic gradient ``A x``."""
+
+    def fn(x):
+        return [0.5 * x @ curvature @ x, curvature @ x]
+
+    nll = _python_nll(fn, bounds, **kwargs)
+    nll._build_hessian = lambda: lambda _x: [curvature]
+    return nll
+
+
+_CURVATURE = np.array([[4.0, 1.0], [1.0, 3.0]])
+
+
+class TestHessianMethod:
+    def test_default_is_gradient_differences_on_c(self, model):
+        assert model.compile_nll().hessian_method == "gradient-differences"
+
+    def test_default_is_autodiff_without_gradient(self, model):
+        assert model.compile_nll(gradient=False).hessian_method == "autodiff"
+
+    def test_gradient_differences_compile_no_hessian(self, model, monkeypatch):
+        """The default method evaluates the gradient only; nothing new is compiled."""
+
+        def fail(*_args, **_kwargs):
+            msg = "Hessian built"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(nll_build, "jacobian", fail)
+        nll = model.compile_nll()
+        point = {"mu": 0.7, "sigma": 1.4}
+
+        hessian = nll.hessian(nll.to_vector(point))
+
+        np.testing.assert_allclose(hessian, _reference_hessian(nll, **point), rtol=1e-6)
+        assert nll._hessian_fn is None
+
+    @pytest.mark.parametrize("method", ["autodiff", "gradient-differences"])
+    def test_both_methods_match_the_analytic_hessian(self, model, method):
+        nll = model.compile_nll()
+        point = {"mu": 0.7, "sigma": 1.4}
+
+        hessian = nll.hessian(nll.to_vector(point), method=method)
+
+        np.testing.assert_allclose(hessian, _reference_hessian(nll, **point), rtol=1e-6)
+        np.testing.assert_array_equal(hessian, hessian.T)
+        assert hessian.dtype == np.float64
+
+    def test_results_are_cached_per_method(self):
+        """The same point with another method is computed, not served from the cache."""
+        nll = _quadratic_nll(_CURVATURE, [(-5.0, 5.0)] * 2)
+        x = np.array([0.3, -0.2])
+        nll.hessian(x, method="autodiff")
+        calls = []
+        evaluate = nll._fn
+
+        def counting(*args):
+            calls.append(args)
+            return evaluate(*args)
+
+        nll._fn = counting
+
+        nll.hessian(x, method="gradient-differences")
+
+        assert len(calls) == 4  # two gradient evaluations per parameter
+
+    def test_at_a_bound_differences_stay_inside(self):
+        """At a bound the step on that side is dropped; no point outside is evaluated."""
+        bounds = [(0.0, 5.0), (-5.0, 5.0)]
+        nll = _quadratic_nll(_CURVATURE, bounds)
+        seen = []
+        evaluate = nll._fn
+
+        def recording(x):
+            seen.append(np.array(x))
+            return evaluate(x)
+
+        nll._fn = recording
+
+        hessian = nll.hessian(np.array([0.0, 1.0]))
+
+        np.testing.assert_allclose(hessian, _CURVATURE, rtol=1e-8)
+        assert min(point[0] for point in seen) >= 0.0
+
+    def test_zero_width_bounds_raise(self):
+        nll = _quadratic_nll(_CURVATURE, [(1.0, 1.0), (-5.0, 5.0)])
+
+        with pytest.raises(ValueError, match="p0"):
+            nll.hessian(np.array([1.0, 0.0]))
+
+    def test_unknown_method_raises(self, model):
+        nll = model.compile_nll()
+        with pytest.raises(ValueError, match="nope"):
+            nll.hessian(nll.initial, method="nope")
+
+    def test_gradient_differences_need_the_gradient(self, model):
+        nll = model.compile_nll(gradient=False)
+        with pytest.raises(RuntimeError, match="gradient=False"):
+            nll.hessian(nll.initial, method="gradient-differences")
+
+    def test_no_free_parameters(self):
+        nll = _quadratic_nll(np.zeros((0, 0)), [])
+        assert nll.hessian(np.array([]), method="gradient-differences").shape == (0, 0)
+
+    def test_no_free_parameters_still_need_the_gradient(self):
+        ws = _workspace()
+        for name in ("mu", "sigma"):
+            ws.parameter_points["init"][name].const = True
+        nll = ws.model("A", progress=False).compile_nll(gradient=False)
+
+        with pytest.raises(RuntimeError, match="gradient=False"):
+            nll.hessian(np.array([]), method="gradient-differences")
+
+    def test_small_scale_parameter(self):
+        """The step follows a parameter far smaller than 1 instead of swamping it.
+
+        NLL of a zero-mean Gaussian width s for the observations +-1e-8:
+        2 log s + S / (2 s^2), S = 2e-16, with second derivative
+        -2 / s^2 + 3 S / s^4 = 4e16 at s = 1e-8.
+        """
+        total = 2e-16
+
+        def fn(x):
+            (width,) = x
+            return [
+                2 * np.log(width) + total / (2 * width**2),
+                np.array([2 / width - total / width**3]),
+            ]
+
+        nll = _python_nll(fn, [(1e-9, 1e-6)])
+
+        hessian = nll.hessian(np.array([1e-8]))
+
+        np.testing.assert_allclose(hessian, [[4e16]], rtol=1e-6)
+
+    def test_interior_point_next_to_a_singular_bound(self):
+        """No evaluation lands on a bound where the NLL is singular.
+
+        Poisson-like NLL x - log(x) on (0, inf), second derivative 1 / x^2.
+        """
+
+        def fn(x):
+            return [x[0] - np.log(x[0]), np.array([1.0 - 1.0 / x[0]])]
+
+        nll = _python_nll(fn, [(0.0, np.inf)])
+
+        hessian = nll.hessian(np.array([1e-6]))
+
+        np.testing.assert_allclose(hessian, [[1e12]], rtol=1e-6)
+
+    def test_trial_points_do_not_round_past_a_bound(self):
+        bounds = [(-1.0, 1e-12), (-5.0, 5.0)]
+        nll = _quadratic_nll(_CURVATURE, bounds)
+        seen = []
+        evaluate = nll._fn
+
+        def recording(x):
+            seen.append(np.array(x))
+            return evaluate(x)
+
+        nll._fn = recording
+
+        nll.hessian(np.array([-1e-7, 0.0]))
+
+        assert max(point[0] for point in seen) <= 1e-12
 
 
 @pytest.mark.slow
@@ -799,7 +986,7 @@ def test_hessian_with_more_parameters_than_one_stack_holds():
     nll = pyhs3.from_hifa(spec).model("meas", progress=False).compile_nll()
     assert len(nll.parameter_names) == n
 
-    hessian = nll.hessian(nll.initial)
+    hessian = nll.hessian(nll.initial, method="autodiff")
 
     assert hessian.shape == (n, n)
     np.testing.assert_allclose(hessian, hessian.T, rtol=1e-12, atol=1e-12)

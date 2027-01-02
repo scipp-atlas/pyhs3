@@ -76,6 +76,7 @@ log = logging.getLogger(__name__)
 
 Bounds = tuple[float, float]
 Backend = Literal["c", "jax", "llvm"]
+HessianMethod = Literal["autodiff", "gradient-differences"]
 
 
 def default_nll_mode(*, fuse: bool = False) -> Mode:
@@ -245,8 +246,8 @@ class CompiledNLL:
     evaluation per parameter vector and data, so a minimizer that asks for
     the value and then the gradient at the same point (SciPy with separate
     ``fun`` and ``jac``, iminuit with ``grad``) pays for one evaluation.
-    :meth:`hessian` is a separate function, compiled at its first call and
-    cached the same way.
+    :meth:`hessian` is cached the same way, per method (see
+    :attr:`hessian_method`).
 
     Examples:
         With SciPy:
@@ -278,6 +279,7 @@ class CompiledNLL:
         *,
         has_gradient: bool,
         build_hessian: Callable[[], EvalFn],
+        hessian_method: HessianMethod = "autodiff",
         from_cache: bool = False,
         parameters_of_interest: Sequence[str] = (),
         data: Mapping[str, npt.ArrayLike] | None = None,
@@ -297,7 +299,8 @@ class CompiledNLL:
             has_gradient: Whether ``fn`` also returns the gradient.
             build_hessian: Compiles the Hessian, a function with the
                 arguments of ``fn`` returning ``[hessian]``; called at the
-                first call to :meth:`hessian`.
+                first call to :meth:`hessian` with ``method="autodiff"``.
+            hessian_method: Default ``method`` of :meth:`hessian`.
             from_cache: Whether ``fn`` was loaded from the on-disk cache.
             parameters_of_interest: Names of the parameters of interest; those
                 that are not free parameters are left out.
@@ -315,6 +318,12 @@ class CompiledNLL:
         #: an open side or a parameter outside the domain.
         self.bounds: list[Bounds] = list(bounds)
         self.has_gradient = has_gradient
+        #: Default ``method`` of :meth:`hessian`: ``"gradient-differences"``
+        #: for the C and LLVM backends, whose compile of the autodiff Hessian
+        #: can take minutes on a large workspace; ``"autodiff"`` for JAX,
+        #: which compiles it quickly, and for a likelihood compiled without
+        #: the gradient.
+        self.hessian_method: HessianMethod = hessian_method
         #: Whether the compiled function was loaded from the on-disk cache.
         self.from_cache = from_cache
         #: Parameters of interest that are free parameters, in the order given
@@ -479,28 +488,143 @@ class CompiledNLL:
         return float(out[0]), np.array(out[1])
 
     def hessian(
-        self, x: npt.ArrayLike, data: Mapping[str, npt.ArrayLike] | None = None
+        self,
+        x: npt.ArrayLike,
+        data: Mapping[str, npt.ArrayLike] | None = None,
+        *,
+        method: HessianMethod | None = None,
     ) -> npt.NDArray[np.float64]:
         """Hessian of the negative log-likelihood at ``x``, shape ``(P, P)``.
 
         Entry ``[i, j]`` is the second derivative with respect to parameters
         ``i`` and ``j`` of :attr:`parameter_names`.  The matrix is float64
         and exactly symmetric.  At a minimum, its inverse is the covariance
-        estimate of the fitted parameters.  The Hessian is compiled at the
-        first call, so a likelihood that never needs it pays nothing.
-        ``data`` is as for :meth:`value`.
+        estimate of the fitted parameters.  ``data`` is as for :meth:`value`.
+
+        Args:
+            x: Parameter vector, as for :meth:`value`.
+            data: Data to evaluate on, as for :meth:`value`.
+            method: ``"autodiff"`` differentiates the gradient symbolically
+                and compiles that Hessian at the first call, so a likelihood
+                that never needs it pays nothing; later calls are one
+                evaluation each.  ``"gradient-differences"`` takes central
+                differences of :meth:`grad`, ``2P`` gradient evaluations per
+                call and no compile.  The step for parameter ``i`` is
+                ``eps**(1/3)`` times its scale: ``|x_i|``, at least 1 or the
+                width of its bounds if narrower, and at most its distance to
+                the nearest bound.  Every evaluated point lies inside the
+                bounds; at a bound, the difference is one-sided.  A
+                parameter that varies on a much smaller scale than this,
+                with no bound near it to say so, needs ``"autodiff"``.
+                ``None`` uses :attr:`hessian_method`.
+
+        Raises:
+            ValueError: If ``method`` is unknown, or if
+                ``"gradient-differences"`` meets a parameter whose bounds
+                leave no room for a step.
+            RuntimeError: If ``"gradient-differences"`` is asked of a
+                likelihood compiled with ``gradient=False``.
         """
+        method = self.hessian_method if method is None else method
+        if method not in ("autodiff", "gradient-differences"):
+            msg = (
+                f"Unknown Hessian method {method!r}; use 'autodiff' or "
+                "'gradient-differences'."
+            )
+            raise ValueError(msg)
         key, arrays = self._arguments(x, data)
+        key = method.encode() + b"|" + key
         if key != self._last_hessian_x:
-            if self._hessian_fn is None:
-                self._hessian_fn = self._build_hessian()
-            out = np.asarray(self._hessian_fn(*arrays)[0], dtype=np.float64)
+            if method == "autodiff":
+                if self._hessian_fn is None:
+                    self._hessian_fn = self._build_hessian()
+                out = np.asarray(self._hessian_fn(*arrays)[0], dtype=np.float64)
+            else:
+                out = self._gradient_difference_hessian(arrays[0], data)
             # The two derivative orders agree only up to rounding; averaging
             # with the transpose (of the last two axes, for a batch) makes the
             # result exactly symmetric.
             self._last_hessian = 0.5 * (out + np.swapaxes(out, -1, -2))
             self._last_hessian_x = key
         return self._last_hessian.copy()
+
+    def _gradient_difference_hessian(
+        self,
+        x: npt.NDArray[np.float64],
+        data: Mapping[str, npt.ArrayLike] | None,
+    ) -> npt.NDArray[np.float64]:
+        """Central differences of :meth:`grad`, one column per parameter.
+
+        ``x`` is ``(P,)``, or ``(K, P)`` for a batch; the result is
+        ``x.shape + (P,)``, column ``i`` holding the derivative of the
+        gradient with respect to ``x_i``.
+        """
+        if not self.has_gradient:
+            msg = "This likelihood was compiled with gradient=False."
+            raise RuntimeError(msg)
+        n_params = len(self.parameter_names)
+        if n_params == 0:
+            return np.zeros((*x.shape, 0), dtype=np.float64)
+        # (P,) each; broadcast against the rows of a (K, P) batch.
+        lower, upper = np.asarray(self.bounds, dtype=np.float64).reshape(-1, 2).T
+        down_room = x - lower
+        up_room = upper - x
+        interior = (down_room > 0.0) & (up_room > 0.0)
+        # A parameter's scale is its magnitude, floored at 1 or, for
+        # narrower bounds, their width so that a parameter at 0 still gets
+        # a step.  Inside the bounds, the distance to the nearest bound caps
+        # it: a steep or singular NLL at the bound is then still resolved,
+        # and every evaluated point stays well inside.
+        scale = np.maximum(np.abs(x), np.minimum(1.0, upper - lower))
+        scale = np.where(
+            interior, np.minimum(scale, np.minimum(down_room, up_room)), scale
+        )
+        # Step eps**(1/3) * scale balances the O(h^2) truncation error of a
+        # central difference against its O(eps/h) rounding error (Nocedal &
+        # Wright, Numerical Optimization, 2nd ed., section 8.1).
+        step = np.finfo(x.dtype).eps ** (1 / 3) * scale
+        # On (or outside) a bound, a one-sided step into the domain, at most
+        # half the room to the other bound.
+        up_steps = np.where(
+            interior,
+            step,
+            np.where(up_room > 0.0, np.minimum(step, 0.5 * up_room), 0.0),
+        )
+        down_steps = np.where(
+            interior,
+            step,
+            np.where(down_room > 0.0, np.minimum(step, 0.5 * down_room), 0.0),
+        )
+        # Clipped so that rounding cannot carry a trial point past a bound;
+        # a point already outside stays where it is.
+        up_points = np.where(
+            up_room >= 0.0, np.minimum(x + up_steps, upper), x + up_steps
+        )
+        down_points = np.where(
+            down_room >= 0.0, np.maximum(x - down_steps, lower), x - down_steps
+        )
+        # The realised spacing, so that rounding of the trial points does
+        # not bias the difference quotient.
+        widths = up_points - down_points  # same shape as x
+        stuck = np.any(widths.reshape(-1, n_params) <= 0.0, axis=0)
+        if np.any(stuck):
+            names = [
+                name for name, s in zip(self.parameter_names, stuck, strict=True) if s
+            ]
+            msg = (
+                f"Cannot take differences of the gradient for {names}: their "
+                "bounds leave no room for a step. Use method='autodiff'."
+            )
+            raise ValueError(msg)
+        hessian = np.empty((*x.shape, n_params), dtype=np.float64)
+        for i in range(n_params):
+            up, down = x.copy(), x.copy()
+            up[..., i] = up_points[..., i]
+            down[..., i] = down_points[..., i]
+            hessian[..., :, i] = (self.grad(up, data) - self.grad(down, data)) / widths[
+                ..., i, None
+            ]
+        return hessian
 
 
 class BatchedCompiledNLL(CompiledNLL):
@@ -792,6 +916,9 @@ def compile_nll(
         dtype,
         has_gradient=gradient,
         build_hessian=build_hessian,
+        hessian_method="autodiff"
+        if backend == "jax" or not gradient
+        else "gradient-differences",
         from_cache=from_cache,
         parameters_of_interest=parameters_of_interest,
         data=defaults,

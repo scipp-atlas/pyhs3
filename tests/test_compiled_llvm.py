@@ -129,7 +129,7 @@ class TestLLVMCacheSkip:
         nll = model.compile_nll(backend="llvm", cache=tmp_path)
         point = {"mu": 0.7, "sigma": 1.4}
 
-        hessian = nll.hessian(nll.to_vector(point))
+        hessian = nll.hessian(nll.to_vector(point), method="autodiff")
 
         np.testing.assert_allclose(hessian, _reference_hessian(nll, **point), rtol=1e-7)
         assert list(tmp_path.iterdir()) == []
@@ -177,16 +177,20 @@ class TestLLVMBackend:
         nll = model.compile_nll(backend="llvm")
         x = nll.to_vector({"mu": -0.3, "sigma": 2.2})
 
-        hessian = nll.hessian(x)
+        hessian = nll.hessian(x, method="autodiff")
 
         assert hessian.shape == (2, 2)
         np.testing.assert_allclose(
             hessian, _finite_difference_hessian(nll, x), rtol=1e-6
         )
 
+    def test_default_method_is_gradient_differences(self, model):
+        nll = model.compile_nll(backend="llvm")
+        assert nll.hessian_method == "gradient-differences"
+
     def test_cache_is_skipped(self, model, tmp_path):
         nll = model.compile_nll(backend="llvm", cache=tmp_path)
-        nll.hessian(nll.initial)
+        nll.hessian(nll.initial, method="autodiff")
 
         assert not nll.from_cache
         assert list(tmp_path.iterdir()) == []

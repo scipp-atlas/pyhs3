@@ -230,10 +230,22 @@ square roots of its diagonal are their uncertainties:
     >>> {name: round(float(errors[name]), 3) for name in ("mu", "sigma")}
     {'mu': 0.43, 'sigma': 0.304}
 
-The Hessian is compiled at the first ``hessian`` call, so a fit that never asks
-for it does not pay for its compile. It takes the same ``data`` argument as
-``value`` (see `Fit other datasets without recompiling`_), and with
-``batched=True`` it returns one ``(P, P)`` matrix per row, shape ``(K, P, P)``.
+``hessian`` uses automatic differentiation or differences of the gradient,
+with a default per backend in ``nll.hessian_method``. Pass ``method=`` to
+choose the other; :meth:`~pyhs3.compiled.CompiledNLL.hessian` describes what
+each costs and when it applies:
+
+.. doctest:: minimize-nll
+
+    >>> nll.hessian_method
+    'gradient-differences'
+    >>> exact = nll.hessian(result.x, method="autodiff")  # compiled at this call
+    >>> bool(np.allclose(nll.hessian(result.x), exact, rtol=1e-6))
+    True
+
+``hessian`` takes the same ``data`` argument as ``value`` (see `Fit other
+datasets without recompiling`_), and with ``batched=True`` it returns one
+``(P, P)`` matrix per row, shape ``(K, P, P)``.
 The inverse is a covariance estimate only where the best fit lies inside the
 bounds; at a bound, the curvature there does not describe the uncertainty.
 
@@ -573,9 +585,10 @@ compiler can stop with:
 
 The gradient of a parameter that many terms depend on sums all their
 contributions in one operation, and the C code PyTensor generates for a very
-wide sum nests deeper than Apple clang's default limit. ``nll.hessian`` joins
-one column per free parameter in one operation, so with many free parameters
-its first call can stop with the same error. Raise the limit before
+wide sum nests deeper than Apple clang's default limit.
+``nll.hessian(x, method="autodiff")`` joins one column per free parameter in
+one operation, so with many free parameters its first call can stop with the
+same error. Raise the limit before
 the first compile, either in the environment:
 
 .. code-block:: bash

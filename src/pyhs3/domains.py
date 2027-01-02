@@ -160,7 +160,12 @@ class ProductDomain(Domain):
             exists, otherwise default. Fixed and categorical axes have no
             bounds.
         """
-        return self.bounds.get(axis_name, default)
+        # One lookup, not self.bounds: model building calls get() once per
+        # parameter, and building bounds for every axis each time is quadratic.
+        axis = self._axes_map.get(axis_name)
+        if axis is None or isinstance(axis, (FixedAxis, CategoricalAxis)):
+            return default
+        return (axis.min, axis.max)
 
     def __getitem__(self, axis_name: str) -> tuple[float | None, float | None]:
         """Get axis bounds for a parameter name (dict-like access)."""

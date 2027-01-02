@@ -205,14 +205,10 @@ square roots of its diagonal are their uncertainties:
     >>> {name: round(float(errors[name]), 3) for name in ("mu", "sigma")}
     {'mu': 0.43, 'sigma': 0.304}
 
-On the C and LLVM backends, ``hessian`` takes central differences of the
-gradient, ``2P`` gradient evaluations per call with nothing new to compile. On
-a workspace with hundreds of parameters, compiling the symbolic Hessian on
-these backends can take far longer than the fit. With JAX, ``hessian``
-differentiates the NLL twice, which XLA compiles quickly, and later calls are
-one evaluation each. Pass ``method="autodiff"`` or
-``method="gradient-differences"`` to choose; ``nll.hessian_method`` holds the
-default, and :meth:`~pyhs3.compiled.CompiledNLL.hessian` describes both:
+``hessian`` uses automatic differentiation or differences of the gradient,
+with a default per backend in ``nll.hessian_method``. Pass ``method=`` to
+choose the other; :meth:`~pyhs3.compiled.CompiledNLL.hessian` describes what
+each costs and when it applies:
 
 .. doctest:: minimize-nll
 

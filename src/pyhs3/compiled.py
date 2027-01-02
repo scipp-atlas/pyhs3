@@ -509,9 +509,14 @@ class CompiledNLL:
                 that never needs it pays nothing; later calls are one
                 evaluation each.  ``"gradient-differences"`` takes central
                 differences of :meth:`grad`, ``2P`` gradient evaluations per
-                call and no compile; next to a bound, the step on that side
-                shrinks so that every evaluated point stays inside the
-                bounds.  ``None`` uses :attr:`hessian_method`.
+                call and no compile.  The step for parameter ``i`` is
+                ``eps**(1/3)`` times its scale: ``|x_i|``, at least 1 or the
+                width of its bounds if narrower, and at most its distance to
+                the nearest bound.  Every evaluated point lies inside the
+                bounds; at a bound, the difference is one-sided.  A
+                parameter that varies on a much smaller scale than this,
+                with no bound near it to say so, needs ``"autodiff"``.
+                ``None`` uses :attr:`hessian_method`.
 
         Raises:
             ValueError: If ``method`` is unknown, or if
@@ -554,17 +559,54 @@ class CompiledNLL:
         ``x.shape + (P,)``, column ``i`` holding the derivative of the
         gradient with respect to ``x_i``.
         """
+        if not self.has_gradient:
+            msg = "This likelihood was compiled with gradient=False."
+            raise RuntimeError(msg)
         n_params = len(self.parameter_names)
+        if n_params == 0:
+            return np.zeros((*x.shape, 0), dtype=np.float64)
         # (P,) each; broadcast against the rows of a (K, P) batch.
         lower, upper = np.asarray(self.bounds, dtype=np.float64).reshape(-1, 2).T
-        # Step eps**(1/3) * max(1, |x_i|) balances the O(h^2) truncation
-        # error of a central difference against its O(eps/h) rounding error
-        # (Nocedal & Wright, Numerical Optimization, 2nd ed., section 8.1).
-        step = np.finfo(x.dtype).eps ** (1 / 3) * np.maximum(1.0, np.abs(x))
-        up_steps = np.clip(np.minimum(step, upper - x), 0.0, None)
-        down_steps = np.clip(np.minimum(step, x - lower), 0.0, None)
-        widths = up_steps + down_steps  # same shape as x
-        stuck = np.any(widths.reshape(-1, n_params) == 0.0, axis=0) if n_params else []
+        down_room = x - lower
+        up_room = upper - x
+        interior = (down_room > 0.0) & (up_room > 0.0)
+        # A parameter's scale is its magnitude, floored at 1 or, for
+        # narrower bounds, their width so that a parameter at 0 still gets
+        # a step.  Inside the bounds, the distance to the nearest bound caps
+        # it: a steep or singular NLL at the bound is then still resolved,
+        # and every evaluated point stays well inside.
+        scale = np.maximum(np.abs(x), np.minimum(1.0, upper - lower))
+        scale = np.where(
+            interior, np.minimum(scale, np.minimum(down_room, up_room)), scale
+        )
+        # Step eps**(1/3) * scale balances the O(h^2) truncation error of a
+        # central difference against its O(eps/h) rounding error (Nocedal &
+        # Wright, Numerical Optimization, 2nd ed., section 8.1).
+        step = np.finfo(x.dtype).eps ** (1 / 3) * scale
+        # On (or outside) a bound, a one-sided step into the domain, at most
+        # half the room to the other bound.
+        up_steps = np.where(
+            interior,
+            step,
+            np.where(up_room > 0.0, np.minimum(step, 0.5 * up_room), 0.0),
+        )
+        down_steps = np.where(
+            interior,
+            step,
+            np.where(down_room > 0.0, np.minimum(step, 0.5 * down_room), 0.0),
+        )
+        # Clipped so that rounding cannot carry a trial point past a bound;
+        # a point already outside stays where it is.
+        up_points = np.where(
+            up_room >= 0.0, np.minimum(x + up_steps, upper), x + up_steps
+        )
+        down_points = np.where(
+            down_room >= 0.0, np.maximum(x - down_steps, lower), x - down_steps
+        )
+        # The realised spacing, so that rounding of the trial points does
+        # not bias the difference quotient.
+        widths = up_points - down_points  # same shape as x
+        stuck = np.any(widths.reshape(-1, n_params) <= 0.0, axis=0)
         if np.any(stuck):
             names = [
                 name for name, s in zip(self.parameter_names, stuck, strict=True) if s
@@ -577,8 +619,8 @@ class CompiledNLL:
         hessian = np.empty((*x.shape, n_params), dtype=np.float64)
         for i in range(n_params):
             up, down = x.copy(), x.copy()
-            up[..., i] += up_steps[..., i]
-            down[..., i] -= down_steps[..., i]
+            up[..., i] = up_points[..., i]
+            down[..., i] = down_points[..., i]
             hessian[..., :, i] = (self.grad(up, data) - self.grad(down, data)) / widths[
                 ..., i, None
             ]

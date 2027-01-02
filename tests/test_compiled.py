@@ -733,7 +733,7 @@ class TestCompiledNLLHessian:
             ws.parameter_points["init"][name].const = True
         nll = ws.model("A", progress=False).compile_nll()
 
-        assert nll.hessian(np.array([])).shape == (0, 0)
+        assert nll.hessian(np.array([]), method="autodiff").shape == (0, 0)
 
     def test_wrong_length_vector_raises(self, model):
         nll = model.compile_nll()
@@ -766,17 +766,8 @@ class TestCompiledNLLHessian:
         np.testing.assert_array_equal(second.hessian(x, method="autodiff"), expected)
 
 
-def _quadratic_nll(
-    curvature: np.ndarray, bounds: list[tuple[float, float]], **kwargs
-) -> CompiledNLL:
-    """CompiledNLL of ``0.5 x^T A x`` with the analytic gradient ``A x``, no PyTensor."""
-
-    def fn(x):
-        return [0.5 * x @ curvature @ x, curvature @ x]
-
-    def build_hessian():
-        return lambda _x: [curvature]
-
+def _python_nll(fn, bounds: list[tuple[float, float]], **kwargs) -> CompiledNLL:
+    """CompiledNLL of a Python ``fn(x) -> [value, grad]``, no PyTensor."""
     names = [f"p{i}" for i in range(len(bounds))]
     return CompiledNLL(
         fn,
@@ -785,10 +776,23 @@ def _quadratic_nll(
         bounds,
         "float64",
         has_gradient=True,
-        build_hessian=build_hessian,
+        build_hessian=lambda: None,
         hessian_method="gradient-differences",
         **kwargs,
     )
+
+
+def _quadratic_nll(
+    curvature: np.ndarray, bounds: list[tuple[float, float]], **kwargs
+) -> CompiledNLL:
+    """CompiledNLL of ``0.5 x^T A x`` with the analytic gradient ``A x``."""
+
+    def fn(x):
+        return [0.5 * x @ curvature @ x, curvature @ x]
+
+    nll = _python_nll(fn, bounds, **kwargs)
+    nll._build_hessian = lambda: lambda _x: [curvature]
+    return nll
 
 
 _CURVATURE = np.array([[4.0, 1.0], [1.0, 3.0]])
@@ -883,6 +887,68 @@ class TestHessianMethod:
     def test_no_free_parameters(self):
         nll = _quadratic_nll(np.zeros((0, 0)), [])
         assert nll.hessian(np.array([]), method="gradient-differences").shape == (0, 0)
+
+    def test_no_free_parameters_still_need_the_gradient(self):
+        ws = _workspace()
+        for name in ("mu", "sigma"):
+            ws.parameter_points["init"][name].const = True
+        nll = ws.model("A", progress=False).compile_nll(gradient=False)
+
+        with pytest.raises(RuntimeError, match="gradient=False"):
+            nll.hessian(np.array([]), method="gradient-differences")
+
+    def test_small_scale_parameter(self):
+        """The step follows a parameter far smaller than 1 instead of swamping it.
+
+        NLL of a zero-mean Gaussian width s for the observations +-1e-8:
+        2 log s + S / (2 s^2), S = 2e-16, with second derivative
+        -2 / s^2 + 3 S / s^4 = 4e16 at s = 1e-8.
+        """
+        total = 2e-16
+
+        def fn(x):
+            (width,) = x
+            return [
+                2 * np.log(width) + total / (2 * width**2),
+                np.array([2 / width - total / width**3]),
+            ]
+
+        nll = _python_nll(fn, [(1e-9, 1e-6)])
+
+        hessian = nll.hessian(np.array([1e-8]))
+
+        np.testing.assert_allclose(hessian, [[4e16]], rtol=1e-6)
+
+    def test_interior_point_next_to_a_singular_bound(self):
+        """No evaluation lands on a bound where the NLL is singular.
+
+        Poisson-like NLL x - log(x) on (0, inf), second derivative 1 / x^2.
+        """
+
+        def fn(x):
+            return [x[0] - np.log(x[0]), np.array([1.0 - 1.0 / x[0]])]
+
+        nll = _python_nll(fn, [(0.0, np.inf)])
+
+        hessian = nll.hessian(np.array([1e-6]))
+
+        np.testing.assert_allclose(hessian, [[1e12]], rtol=1e-6)
+
+    def test_trial_points_do_not_round_past_a_bound(self):
+        bounds = [(-1.0, 1e-12), (-5.0, 5.0)]
+        nll = _quadratic_nll(_CURVATURE, bounds)
+        seen = []
+        evaluate = nll._fn
+
+        def recording(x):
+            seen.append(np.array(x))
+            return evaluate(x)
+
+        nll._fn = recording
+
+        nll.hessian(np.array([-1e-7, 0.0]))
+
+        assert max(point[0] for point in seen) <= 1e-12
 
 
 @pytest.mark.slow
